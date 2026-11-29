@@ -187,3 +187,15 @@ neither is an authorship probability. `--compare` evaluates a revision with
 the existing meaning-preservation and factual-fidelity checks. The method,
 thresholds and limitations are in [voice-intelligence.md](voice-intelligence.md).
 
+
+The cleanup summary shows how many words entered cleanup, how many survived,
+and why material was excluded. For a short discussion or peer reply, the
+input count starts after title and reference selection. For other modes it
+starts with the extracted document text. A fenced code example is excluded
+from the voice sample, and prose resumes after its closing fence. A fence
+left open extends through the end of the input.
+
+Use the cleanup counts to inspect the sample behind a score. Assignment
+length and individual scoring metrics use their own word-counting rules.
+Comparison reports include cleanup counts for both the original and the
+revision. The summary contains counts and reason labels only.

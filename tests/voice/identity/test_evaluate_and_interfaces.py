@@ -296,3 +296,51 @@ def test_scores_state_their_resolution(built):
         assert report["voice_match"]["resolution"] > 0
     if report["naturalness"]["status"] == "SCORED":
         assert report["naturalness"]["resolution"] > 0
+
+
+def test_evaluate_fence_cleanup_compares_the_same_prose(built, tmp_path, capsys):
+    first, rest = author_a(901, byline=False).split("\n\n", 1)
+    body = f"{first}\n\n{rest}"
+    markup = f"# Orchard notes\n\n{first}\n```text\nFenced sample.\n\n## References\n```\n{rest}"
+    markup += "\n\n## References\n\nReal citation."
+    options = {"identity": "william", "mode": "academic_discussion"}
+    plain = evaluate_text(body, **options)
+    comparison = compare_texts(body, markup, **options)
+    assert comparison["original"]["cleanup"] == plain["cleanup"]
+    revised = comparison["revised"]
+    assert revised["cleanup"] == {
+        "scope": "short_form_body",
+        "input_words": plain["cleanup"]["retained_words"] + 4,
+        "retained_words": plain["cleanup"]["retained_words"],
+        "removed_words": 4,
+        "removed_by_reason": {"code_block": {"blocks": 1, "words": 4}},
+    }
+    for metric in ("words", "naturalness", "voice_match", "drift"):
+        assert revised[metric] == plain[metric]
+    assert "Fenced sample" not in json.dumps(revised["cleanup"])
+
+    original_path = tmp_path / "original.md"
+    revised_path = tmp_path / "revised.md"
+    original_path.write_text(body, encoding="utf-8")
+    revised_path.write_text(markup, encoding="utf-8")
+    args = ["--identity", "william", "--mode", "academic_discussion"]
+    assert main(["evaluate", str(revised_path), *args]) == 0
+    out = capsys.readouterr().out
+    assert "Cleanup" in out and "code block" in out
+    assert main(["evaluate", str(original_path), "--compare", str(revised_path), *args]) in (0, 3)
+    out = capsys.readouterr().out
+    assert "Original cleanup" in out and "Revised cleanup" in out
+
+
+@pytest.mark.parametrize(("mode", "scope"), [("academic", "document"), ("academic_peer_reply", "short_form_body")])
+def test_code_only_evaluation_has_no_scoring_sample(env, mode, scope):
+    report = evaluate_text("~~~text\nOne example.\n~~~", mode=mode)
+    assert report["words"] == 0
+    assert report["naturalness"]["words"] == report["voice_match"]["words"] == 0
+    assert report["cleanup"] == {
+        "scope": scope,
+        "input_words": 3,
+        "retained_words": 0,
+        "removed_words": 3,
+        "removed_by_reason": {"code_block": {"blocks": 1, "words": 3}},
+    }

@@ -89,6 +89,19 @@ def _score_line(label: str, block: dict, extra: str = "") -> str:
     return f"{label:22}   n/a         {block['reason']}"
 
 
+def _cleanup_lines(label: str, cleanup: dict) -> list[str]:
+    scope = cleanup["scope"].replace("_", " ")
+    lines = [
+        f"{label} ({scope}) retained {cleanup['retained_words']} of "
+        f"{cleanup['input_words']} words and removed {cleanup['removed_words']}."
+    ]
+    for reason, counts in cleanup["removed_by_reason"].items():
+        name = reason.replace("_", " ")
+        blocks = "block" if counts["blocks"] == 1 else "blocks"
+        lines.append(f"  {name} ({counts['blocks']} {blocks}, {counts['words']} words)")
+    return lines
+
+
 def render(report: dict, display_name: str = "") -> str:
     lines: list[str] = []
     selection = report["profile_selection"]
@@ -97,6 +110,8 @@ def render(report: dict, display_name: str = "") -> str:
     lines.append(f"Evaluation ({report['context']} context, {report['words']} {word_label})")
     lines.append(f"Profile: {selection['voice'] or 'none'} -- {selection['reason']}")
     lines.append("")
+    if "cleanup" in report:
+        lines.extend(_cleanup_lines("Cleanup", report["cleanup"]))
     natural = report["naturalness"]
     voice = report["voice_match"]
     if short_form:
@@ -188,6 +203,10 @@ def render_comparison(report: dict, display_name: str = "") -> str:
     lines.append(
         row(f"{display_name} Voice Match" if display_name else "Voice Match", report["voice_match"])
     )
+    for version in ("original", "revised"):
+        cleanup = report[version].get("cleanup")
+        if cleanup is not None:
+            lines.extend(_cleanup_lines(f"{version.capitalize()} cleanup", cleanup))
     if report["changed_dimensions"]:
         lines += ["", "Changed dimensions"]
         for change in report["changed_dimensions"]:

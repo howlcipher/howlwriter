@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import re
 
 _SHORT_FORM_REFERENCES = re.compile(
@@ -13,6 +14,37 @@ _SHORT_FORM_REFERENCES = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _SHORT_FORM_TITLE = re.compile(r"^(?:#[ \t]+[^\n]+|[^\n]+\n[ \t]*=+[ \t]*)(?:\n|$)")
+_FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)", re.MULTILINE)
+
+
+def iter_fenced_blocks(text: str) -> Iterator[tuple[int, int]]:
+    """Yield source spans for whole Markdown fences in newline-normalized text."""
+    start = 0
+    opening = ""
+    for match in _FENCE_LINE.finditer(text):
+        marker, tail = match.groups()
+        if opening:
+            if marker[0] == opening[0] and len(marker) >= len(opening) and not tail.strip(" \t"):
+                yield start, match.end()
+                opening = ""
+        elif marker[0] == "~" or "`" not in tail:
+            opening = marker
+            start = match.start()
+
+    if opening:
+        yield start, len(text)
+
+
+def _mask_fences(text: str) -> str:
+    """Keep source offsets while hiding code from body and reference searches."""
+    pieces = []
+    offset = 0
+    for start, end in iter_fenced_blocks(text):
+        pieces.append(text[offset:start])
+        pieces.append(re.sub(r"[^\n]+", lambda line: " " * len(line[0]), text[start:end]))
+        offset = end
+    pieces.append(text[offset:])
+    return "".join(pieces)
 
 
 def strip_frontmatter(text: str) -> str:
@@ -27,14 +59,14 @@ def strip_frontmatter(text: str) -> str:
 
 def extract_body_text(text: str) -> str:
     """Extracts only the body of the academic paper, excluding References section."""
-    clean = strip_frontmatter(text)
+    clean = strip_frontmatter(text.replace("\r\n", "\n").replace("\r", "\n"))
 
     # Find where "# References" or "## References" or "### References" or "REFERENCES" starts
     ref_pattern = re.compile(
         r"(?:^|\n)(?:#{1,3}\s*|\*\*\s*)References(?:\s*\*\*)?(?:\s*\n|\Z)",
         re.IGNORECASE,
     )
-    match = ref_pattern.search(clean)
+    match = ref_pattern.search(_mask_fences(clean))
     if match:
         return clean[: match.start()].strip()
 
@@ -43,10 +75,14 @@ def extract_body_text(text: str) -> str:
 
 def split_short_form_document(text: str) -> tuple[str, str]:
     """Separate discussion prose from an initial Markdown title and terminal references."""
-    clean = strip_frontmatter(text.replace("\r\n", "\n"))
-    match = _SHORT_FORM_REFERENCES.search(clean)
-    body, references = (clean[:match.start()], clean[match.end():]) if match else (clean, "")
-    return _SHORT_FORM_TITLE.sub("", body, count=1).strip(), references
+    clean = strip_frontmatter(text.replace("\r\n", "\n").replace("\r", "\n"))
+    masked = _mask_fences(clean)
+    match = _SHORT_FORM_REFERENCES.search(masked)
+    body_end = match.start() if match else len(clean)
+    references = clean[match.end():] if match else ""
+    title = _SHORT_FORM_TITLE.match(masked, endpos=body_end)
+    body_start = title.end() if title else 0
+    return clean[body_start:body_end].strip(), references
 
 
 def count_body_words(text: str, *, short_form: bool = False) -> int:
@@ -59,14 +95,15 @@ def count_body_words(text: str, *, short_form: bool = False) -> int:
     if not body:
         return 0
 
+    body = _mask_fences(body)
+
     # Remove markdown links [text](url) -> text
     # Short-form review also processes untrusted replies. A new opening
     # delimiter bounds a failed match instead of scanning the same tail again.
     link_pattern = r"\[([^\[\]]+)\]\([^()\s]+\)" if short_form else r"\[([^\]]+)\]\([^)]+\)"
     body = re.sub(link_pattern, r"\1", body)
 
-    # Remove code blocks
-    body = re.sub(r"```[\s\S]*?```", "", body)
+    # Remove inline code.
     body = re.sub(r"`[^`]+`", "", body)
 
     # Remove markdown heading symbols (#, ##, etc.)
