@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Preserve prose after fenced code examples during voice evaluation and corpus builds. Evaluation and comparison reports now show how many words cleanup retained and why it excluded others.
+
 * Report deliverables with zero counted body words as `INCOMPLETE` and fail their word-count check.
 * Preserve voice document identity across unambiguous renames and keep distinct candidates with identical content separate. Resume interrupted scans, preserve entries when a scan cannot confirm their removal, and count only removals from the current scan.
 * Align discussion and peer-reply review on the same body text and assignment count. Report evaluation sample sizes separately and keep reference entries available for citation checks.

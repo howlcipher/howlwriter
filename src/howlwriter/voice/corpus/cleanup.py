@@ -24,6 +24,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import re
 
+from howlwriter.domain.markdown import iter_fenced_blocks
+
 #: Headings that begin a section whose entire remaining content is apparatus.
 _TERMINAL_SECTION = re.compile(
     r"^\s*(?:#+\s*)?(?:\d+[.)]\s*)?"
@@ -96,7 +98,6 @@ _HEADING = re.compile(r"^\s*#{1,6}\s+\S")
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+")
 _TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 _BLOCK_QUOTE = re.compile(r"^\s*>")
-_FENCE = re.compile(r"^\s*(?:```|~~~)")
 _TOC_ENTRY = re.compile(r"^\s*\S.*?(?:\.{4,}|\t|\s{4,})\s*\d+\s*$")
 _SENTENCE_END = re.compile(r"[.!?][\"')\]]?\s*$")
 _WORD = re.compile(r"[A-Za-z][A-Za-z'’-]*")
@@ -195,8 +196,6 @@ def _classify(block: str, *, index: int, total: int) -> str | None:
     if not stripped:
         return "blank"
 
-    if _FENCE.match(stripped):
-        return "code_block"
     if _BLOCK_QUOTE.match(stripped):
         return "block_quote"
     if _TABLE_ROW.match(stripped.splitlines()[0]):
@@ -239,30 +238,32 @@ def clean_document(text: str) -> CleanupResult:
     Headings are kept in the returned text so heading frequency stays
     measurable; `features.py` separates them from sentence statistics.
     """
-    blocks = re.split(r"\n\s*\n", text.replace("\r\n", "\n").replace("\r", "\n"))
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    blocks = []
+    offset = 0
+    for start, end in iter_fenced_blocks(normalized):
+        blocks.extend(
+            (block, False) for block in re.split(r"\n\s*\n", normalized[offset:start]) if block.strip()
+        )
+        blocks.append((normalized[start:end], True))
+        offset = end
+    blocks.extend(
+        (block, False) for block in re.split(r"\n\s*\n", normalized[offset:]) if not offset or block.strip()
+    )
     result = CleanupResult(total_blocks=len(blocks))
 
     kept: list[str] = []
     in_terminal_section = False
     in_toc = False
-    in_fence = False
 
-    for index, block in enumerate(blocks):
+    for index, (block, fenced) in enumerate(blocks):
         stripped = block.strip()
         if not stripped:
             continue
 
         first_line = stripped.splitlines()[0]
 
-        # A fenced code block can span blank lines; stay inside it until it
-        # closes so its contents never reach the statistics.
-        if _FENCE.match(first_line):
-            in_fence = not in_fence or _FENCE.search(stripped[3:]) is None
-            result.removed_words += _word_count(stripped)
-            _record(result, "code_block", _word_count(stripped))
-            continue
-        if in_fence:
-            result.removed_words += _word_count(stripped)
+        if fenced:
             _record(result, "code_block", _word_count(stripped))
             continue
 
@@ -272,32 +273,27 @@ def clean_document(text: str) -> CleanupResult:
         if _TERMINAL_SECTION.match(first_line):
             in_terminal_section = True
             _record(result, "references_section", _word_count(stripped))
-            result.removed_words += _word_count(stripped)
             continue
         if in_terminal_section:
             # A first-level heading that is clearly a new content section can
             # end an appendix; a references list never resumes prose.
             _record(result, "references_section", _word_count(stripped))
-            result.removed_words += _word_count(stripped)
             continue
 
         if _TOC_HEADING.match(first_line):
             in_toc = True
             _record(result, "table_of_contents", _word_count(stripped))
-            result.removed_words += _word_count(stripped)
             continue
         if in_toc:
             if _HEADING.match(first_line) and not _TOC_ENTRY.match(first_line):
                 in_toc = False
             else:
                 _record(result, "table_of_contents", _word_count(stripped))
-                result.removed_words += _word_count(stripped)
                 continue
 
         kind = _classify(stripped, index=index, total=len(blocks))
         if kind is not None:
             _record(result, kind, _word_count(stripped))
-            result.removed_words += _word_count(stripped)
             continue
 
         if _HEADING.match(first_line):
@@ -313,5 +309,6 @@ def clean_document(text: str) -> CleanupResult:
 
 
 def _record(result: CleanupResult, kind: str, words: int) -> None:
+    result.removed_words += words
     result.removed_kinds[kind] = result.removed_kinds.get(kind, 0) + 1
     result.removed_blocks.append(RemovedBlock(kind=kind, words=words))

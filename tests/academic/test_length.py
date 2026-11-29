@@ -205,3 +205,17 @@ def test_short_form_count_and_reference_section_use_the_same_boundary(heading):
     text = f"---\nkey: value\n---\n# Orchard notes\n\n{body}\n\n{heading}\n\n{refs}"
     assert split_short_form_document(text) == (body, "\n" + refs)
     assert count_body_words(text, short_form=True) == count_body_words(body) == 10
+
+
+@pytest.mark.parametrize("short_form", [False, True])
+def test_fenced_reference_heading_cannot_end_body(short_form):
+    text = (
+        "# Orchard notes\n\nWe tally the rows.\n"
+        "~~~~text\n\n## References\nFake citation.\n"
+        "~~~\nStill code.\n~~~~ extra\nStill code.\n~~~~~ \t\n"
+        "We check the totals.\n\n## References\n\nReal citation."
+    )
+    body, references = split_short_form_document(text)
+    assert "We check the totals." in body
+    assert references == "\nReal citation."
+    assert count_body_words(text, short_form=short_form) == (8 if short_form else 10)

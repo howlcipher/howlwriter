@@ -712,6 +712,8 @@ def test_a_changed_measurement_invalidates_the_cached_vectors(
     for index in range(12):
         (corpus_dir / f'doc{index}.md').write_text(synthetic_prose(index), encoding='utf-8')
 
+    current_revision = build_module.FEATURE_MEASUREMENT_REVISION
+    monkeypatch.setattr(build_module, "FEATURE_MEASUREMENT_REVISION", 1)
     build_voice("subject", [corpus_dir], store_root=store_root, deterministic_only=True)
     first = VoiceStore("subject", root=store_root).load_features()
     assert first, "the first build must populate the cache"
@@ -722,7 +724,7 @@ def test_a_changed_measurement_invalidates_the_cached_vectors(
     unchanged = VoiceStore("subject", root=store_root).load_features()
     assert any(entry["reused"] for entry in unchanged.values())
 
-    monkeypatch.setattr(build_module, "FEATURE_MEASUREMENT_REVISION", 2)
+    monkeypatch.setattr(build_module, "FEATURE_MEASUREMENT_REVISION", current_revision)
     build_voice("subject", [corpus_dir], store_root=store_root, deterministic_only=True)
     rebuilt = VoiceStore("subject", root=store_root).load_features()
 

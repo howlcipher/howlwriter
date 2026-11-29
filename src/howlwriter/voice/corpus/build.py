@@ -170,7 +170,7 @@ class BuildOutcome:
 #: current code would never produce. The profile then mixes two measurement
 #: regimes and nothing reports it. This constant is the manual half, and it is
 #: the only part anyone has to remember.
-FEATURE_MEASUREMENT_REVISION = 1
+FEATURE_MEASUREMENT_REVISION = 2
 
 
 def _feature_schema_fingerprint() -> str:

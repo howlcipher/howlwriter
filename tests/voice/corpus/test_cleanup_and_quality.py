@@ -361,3 +361,28 @@ def test_context_that_only_leads_because_of_the_path_is_rejected():
         text=cleaned.text, cleanup=cleaned, features=features,
     )
     assert result.context != ACADEMIC
+
+
+def test_fenced_code_is_removed_as_one_block_and_keeps_adjacent_prose():
+    first = "We checked the figures before submitting."
+    last = "The next shift verified those figures."
+    fence = " ````python\r\nfirst marker\r\n\r\n```\r\n~~~\r\n```` more code\r\n````` \t"
+    result = clean_document(f"{first}\r\n{fence}\r\n{last}")
+    assert result.text == f"{first}\n\n{last}"
+    assert result.removed_kinds == {"code_block": 1}
+    assert result.removed_words == 5
+    assert result.total_blocks == 3
+
+
+def test_unclosed_fence_removes_everything_through_end_of_input():
+    result = clean_document("The figures were verified this morning.\n~~~ text\n\n## References\nPending")
+    assert result.text == "The figures were verified this morning."
+    assert result.removed_kinds == {"code_block": 1}
+    assert clean_document("~~~text\nOne example.").text == ""
+
+
+def test_consecutive_empty_fences_do_not_create_phantom_blocks():
+    result = clean_document("```\n```\n\n~~~\n~~~\n")
+    assert result.total_blocks == 2
+    assert result.removed_kinds == {"code_block": 2}
+    assert result.removed_words == 0

@@ -231,7 +231,11 @@ def evaluate_text(
     )
     short_form = is_short_form_academic(mode)
     prose = split_short_form_document(text)[0] if short_form else text
-    cleaned = clean_document(prose).text
+    cleanup = clean_document(prose)
+    cleaned = cleanup.text
+    removed_words_by_reason = Counter()
+    for block in cleanup.removed_blocks:
+        removed_words_by_reason[block.kind] += block.words
 
     natural_cal = _naturalness_calibration(
         choice.context, choice.identity, naturalness_reference, identities_root
@@ -292,6 +296,16 @@ def evaluate_text(
             "document_category": choice.document_category,
         },
         "words": count_body_words(text, short_form=True) if short_form else len(cleaned.split()),
+        "cleanup": {
+            "scope": "short_form_body" if short_form else "document",
+            "input_words": cleanup.kept_words + cleanup.removed_words,
+            "retained_words": cleanup.kept_words,
+            "removed_words": cleanup.removed_words,
+            "removed_by_reason": {
+                kind: {"blocks": count, "words": removed_words_by_reason[kind]}
+                for kind, count in cleanup.removed_kinds.items()
+            },
+        },
         "naturalness": naturalness.to_dict(),
         "voice_match": voice_report.to_dict(),
         "drift": drift_result,
