@@ -116,7 +116,7 @@ Structure-preserving revision of an existing document is not implemented. A safe
 design needs, at minimum: reading the document structure, targeting a named range
 or bookmark rather than the whole body, applying paragraph/text styles through
 `updateParagraphStyle`/`updateTextStyle` requests, showing a dry-run diff, and a
-human approval gate. That is tracked as a follow-up milestone in `ROADMAP.md`.
+human approval gate. The root `.howlproject` marker identifies the canonical plan.
 
 ---
 

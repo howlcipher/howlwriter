@@ -21,7 +21,7 @@ include = [
     "setup.cfg",
     "docs/**/*.md",
     "README.md",
-    "ROADMAP.md",
+    ".howlproject",
 ]
 exclude = ["**/__pycache__/**", "*.howled.md"]
 

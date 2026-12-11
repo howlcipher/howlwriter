@@ -1,7 +1,8 @@
 # Vision
 
 This document is the north star, not the current state. For what actually
-exists today, see the root [README](../README.md) and [ROADMAP](../ROADMAP.md).
+exists today, see the root [README](../README.md). The root `.howlproject`
+marker identifies the canonical plan.
 
 ## The problem
 

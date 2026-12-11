@@ -1,5 +1,9 @@
 # Change Log
 
+## Planning placement
+
+The root project marker identifies the canonical HowlWriter plan.
+
 ## Unreleased
 
 * Preserve prose after fenced code examples during voice evaluation and corpus builds. Evaluation and comparison reports now show how many words cleanup retained and why it excluded others.

@@ -171,8 +171,7 @@ See [docs/architecture.md](docs/architecture.md) for the full walkthrough.
 - Drafting from nothing (`WRITER`) has no deterministic path at all
 
 **Deferred entirely, named rather than half-built:** MLA/Chicago/IEEE/
-Harvard citation styles, citation *validation*, multi-file/directory-wide operations. See
-[ROADMAP.md](ROADMAP.md).
+Harvard citation styles, citation *validation*, multi-file/directory-wide operations.
 
 ## Installation
 
@@ -503,10 +502,10 @@ cd frontend && npm install && npm run build
 See [docs/humanization.md](docs/humanization.md) and
 [docs/academic-paper.md](docs/academic-paper.md) for detailed discussions.
 
-## Roadmap
+## Project planning
 
-See [ROADMAP.md](ROADMAP.md) for the MVP scope checklist and the growth
-path toward the full pipeline described in [docs/vision.md](docs/vision.md).
+The root `.howlproject` marker identifies the canonical HowlWriter plan.
+[The product vision](docs/vision.md) describes the pipeline.
 
 The optional `plane` extra and real HowlPlane integration CI use the same reviewed
 immutable revision `4ba3e71a777747445173b381ca6db0a3d5366fe2`. This includes Mission007
