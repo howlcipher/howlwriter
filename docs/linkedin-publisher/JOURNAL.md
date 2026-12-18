@@ -224,3 +224,40 @@ The double slot check on FAILED reschedule was removed as part of fix 1. Tests: 
 regression tests; ten older tests that moved approved posts locally were changed to use
 unapproved dated drafts, `authorized=True` (standing in for the workflow) or a direct
 file edit (the untrusted move the gate must catch).
+
+## 2026-12-18: Engineering Field Notes V2 dogfood and reusable QA helpers
+
+Built the V2 publication package (`LINKEDIN_CAMPAIGN_ENGINEERING_FIELD_NOTES_2026_12_V2/`)
+covering Dec 22, 2026 through Jan 6, 2027, and landed three reusable helpers in
+`howlwriter.linkedin`:
+
+- `content_checks.check_series_diversity` now warns on collapsed post-length variance
+  (`SERIES_WORD_COUNT_COLLAPSED`, `>= 5` active posts within a `<= 20`-word span) and
+  repetitive closing-sentence cadence (`SERIES_REPEATED_CLOSING_CADENCE`, `>= 70%`
+  question endings or repeated closing two-word lead-in + terminal punctuation).
+- `visual_qa` adds zero-dependency image header/dimension/aspect checks plus optional
+  Pillow-backed `360px` mobile previews, contact sheets, and JSON QA reports.
+- `release_package` builds SHA-256 campaign manifests tied to
+  `models.content_fingerprint` and validates clean vs. tampered negative-control copies.
+
+Operational lessons recorded from the V2 build:
+
+1. **Seal manifests last:** generate `MANIFEST.json` only after every `VERIFICATION/`
+   report (`NEGATIVE_CONTROL_RESULTS.md`, `ADVERSARIAL_REVIEW.md`) is written, then run
+   isolated negative-control checks in a temporary copy without mutating the sealed tree.
+2. **Browser DOM-QA over static Pillow layout:** sequential headless Chromium rendering
+   with `page.evaluate()` checks for overflow, bounding-box overlaps, minimum font sizes,
+   WCAG contrast, and SVG `[data-qa-pill]` rectangles against polylines eliminates visual
+   collisions that Pillow pipelines miss.
+3. **Single source of truth for hashes and snippets:** generate `ALL_POSTS.md` directly
+   from canonical post data and derive quoted `content_fingerprint` digests and line
+   ranges from executed verification scripts (`verify_demos.py`) rather than hand-copying.
+4. **Public SHA and lockfile hygiene:** pin every GitHub citation to a verified 40-char
+   `origin/main` commit SHA returning HTTP 200; never link public GitHub URLs to local
+   `.git/info/exclude` files (`uv.lock` returns 404 on GitHub and predates `reportlab`).
+5. **SPA reference alignment:** raw HTTP 200 is not enough for JS-rendered pages (e.g.,
+   AWS Builders' Library returns `references-details-empty` until rendered in Chromium).
+6. **Local Python 3.14 runtime note:** system Python 3.15 broke `.venv`'s `python3.14`
+   symlink; run pytest with uv's Python 3.14 and `PYTHONNOUSERSITE=1` to avoid a broken
+   user-site `langsmith` pytest plugin.
+
