@@ -260,3 +260,127 @@ def test_invisible_and_bidi_sets_hold_exactly_the_expected_code_points():
         0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069,
     }
     assert {ord(c) for c in content_checks._INVISIBLE} == {0x200B, 0x2060, 0xFEFF, 0x00AD}
+
+
+def test_engineering_units_are_treated_as_measured_claims():
+    record = cc.check_claim_coverage(post("Throughput hit 250rps with 128kb payloads and 50us latency."), None)
+    assert record.status == cc.FAILED
+    assert [f.code for f in record.findings] == [
+        "CLAIM_UNDECLARED_METRIC",
+        "CLAIM_UNDECLARED_METRIC",
+        "CLAIM_UNDECLARED_METRIC",
+    ]
+
+
+def test_series_diversity_catches_collisions_and_repeated_openings_or_closings():
+    p1 = post(
+        "Twelve lines of authorization code can carry more risk than a refactor.\n\nWhat do you check?\n#Engineering",
+        id="post-001",
+        scheduled_date="2026-12-22",
+    )
+    p2 = post(
+        "Twelve lines of authorization code often hide subtle assumptions.\n\nWhat do you check?\n#DevOps",
+        id="post-002",
+        scheduled_date="2026-12-22",
+    )
+    p3 = post(
+        "A passing pipeline can still verify the wrong artifact.\n\nPin digests in CI.",
+        id="post-003",
+        scheduled_date="2026-12-23",
+    )
+    record = cc.check_series_diversity([p1, p2, p3])
+    assert record.status == cc.FAILED
+    assert codes(record) == {
+        "SERIES_SCHEDULE_COLLISION",
+        "SERIES_DUPLICATE_OPENING",
+        "SERIES_DUPLICATE_CLOSING",
+    }
+
+    clean = cc.check_series_diversity([
+        post("First unique topic about code review.\n\nCheck risk first.", id="post-001", scheduled_date="2026-12-22"),
+        post("Second unique topic about trace context.\n\nPropagate spans cleanly.", id="post-002", scheduled_date="2026-12-23"),
+    ])
+    assert clean.status == cc.PASSED and not clean.findings
+    assert cc.check_series_diversity([p1]).status == cc.NOT_APPLICABLE
+
+
+def test_series_diversity_warns_on_collapsed_word_counts_and_repeated_closings():
+    def varied_text(topic: str, tail: str, extra: str = "") -> str:
+        return f"Observation about {topic} in production services.\n\n{extra}\n\n{tail}".strip()
+
+    # 5 posts within an 8-word span -> length collapse; 4/5 ending in '?' -> cadence warning
+    collapsed = [
+        post(varied_text("alpha caching", "What breaks first?"), id="p-001", scheduled_date="2026-12-22"),
+        post(
+            varied_text("beta retries", "Which metric changes?"),
+            id="p-002",
+            scheduled_date="2026-12-23",
+        ),
+        post(
+            varied_text("gamma timeouts", "Where do limits live?"),
+            id="p-003",
+            scheduled_date="2026-12-24",
+        ),
+        post(
+            varied_text("delta schemas", "How do rollbacks work?"),
+            id="p-004",
+            scheduled_date="2026-12-25",
+        ),
+        post(
+            varied_text("epsilon configs", "Verify precedence early."),
+            id="p-005",
+            scheduled_date="2026-12-26",
+        ),
+    ]
+    rec = cc.check_series_diversity(collapsed)
+    assert rec.status == cc.PASSED
+    assert {"SERIES_WORD_COUNT_COLLAPSED", "SERIES_REPEATED_CLOSING_CADENCE"} <= codes(rec)
+
+    # Fewer than 5 posts does not trigger length collapse; repeated closing template triggers cadence
+    repeated_template = [
+        post(varied_text("alpha caching", "Check the boundary."), id="p-001", scheduled_date="2026-12-22"),
+        post(
+            varied_text("beta retries", "Check the logs.", "Extra detail " * 15),
+            id="p-002",
+            scheduled_date="2026-12-23",
+        ),
+        post(
+            varied_text("gamma timeouts", "Check the queue.", "More context " * 25),
+            id="p-003",
+            scheduled_date="2026-12-24",
+        ),
+        post(
+            varied_text("delta schemas", "Check the contract.", "Full example " * 35),
+            id="p-004",
+            scheduled_date="2026-12-25",
+        ),
+    ]
+    tmpl_rec = cc.check_series_diversity(repeated_template)
+    assert "SERIES_WORD_COUNT_COLLAPSED" not in codes(tmpl_rec)
+    assert "SERIES_REPEATED_CLOSING_CADENCE" in codes(tmpl_rec)
+
+    # 5 posts with varied lengths and varied closings pass cleanly
+    diverse = [
+        post(varied_text("alpha caching", "Pin the boundary."), id="p-001", scheduled_date="2026-12-22"),
+        post(
+            varied_text("beta retries", "Use idempotency keys.", "Details " * 12),
+            id="p-002",
+            scheduled_date="2026-12-23",
+        ),
+        post(
+            varied_text("gamma timeouts", "What changed in traces?", "Context " * 24),
+            id="p-003",
+            scheduled_date="2026-12-24",
+        ),
+        post(
+            varied_text("delta schemas", "Run restore drills.", "Walkthrough " * 36),
+            id="p-004",
+            scheduled_date="2026-12-25",
+        ),
+        post(
+            varied_text("epsilon configs", "Reject unknown keys at startup.", "Spec " * 48),
+            id="p-005",
+            scheduled_date="2026-12-26",
+        ),
+    ]
+    assert not cc.check_series_diversity(diverse).findings
