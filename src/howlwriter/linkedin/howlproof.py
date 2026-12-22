@@ -155,6 +155,12 @@ def _result_problem(result: Any) -> str:
     return ""
 
 
+def _start_error_detail(executable: str, error: OSError) -> str:
+    if isinstance(error, FileNotFoundError) and os.path.isfile(executable):
+        return "FileNotFoundError: executable exists but its interpreter or dynamic dependency was not found"
+    return type(error).__name__
+
+
 class HowlProofAdapter:
     def __init__(self, executable: str | None, runner: Runner | None = None) -> None:
         self.executable = executable
@@ -215,7 +221,7 @@ class HowlProofAdapter:
                 shown,
                 None,
                 None,
-                f"HowlProof could not be started ({type(error).__name__})",
+                f"HowlProof could not be started ({_start_error_detail(self.executable, error)})",
             )
 
         code = outcome.exit_code
@@ -274,7 +280,12 @@ class HowlProofAdapter:
         except TimeoutError as error:
             return AcquisitionRun(url, True, False, error=f"timed out: {error}")
         except OSError as error:
-            return AcquisitionRun(url, False, False, error=f"could not be started ({type(error).__name__})")
+            return AcquisitionRun(
+                url,
+                False,
+                False,
+                error=f"could not be started ({_start_error_detail(self.executable, error)})",
+            )
         if outcome.exit_code != 0:
             return AcquisitionRun(
                 url,
