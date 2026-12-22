@@ -17,8 +17,10 @@ import sys
 
 from howlwriter.linkedin.approval import ApprovalService
 from howlwriter.linkedin.checks import has_errors
+from howlwriter.linkedin.content_checks import MIN_IMAGE_EDGE
 from howlwriter.linkedin.models import (
     IllegalTransitionError,
+    LifecycleState,
     MediaRef,
     Post,
     PostValidationError,
@@ -26,9 +28,16 @@ from howlwriter.linkedin.models import (
 )
 from howlwriter.linkedin.howlproof import EXECUTABLE_ENV, HowlProofAdapter, find_executable
 from howlwriter.linkedin.config import ConfigError
+from howlwriter.linkedin.release_package import (
+    CampaignPostSpec,
+    _resolve_inside,
+    _resolve_writable_inside,
+    seal_and_verify_campaign,
+)
 from howlwriter.linkedin.service import DEFAULT, KEEP, OperationRefused, QueueService
 from howlwriter.linkedin.store import PostNotFoundError, QueueStore, StoreError
 from howlwriter.linkedin.verification import CONTRACT_FILENAME, DEFAULT_CONTRACT, VerificationService
+from howlwriter.linkedin.visual_qa import DEFAULT_DOM_VIEWPORT, build_qa_report
 from howlwriter.publishing.base import RevisionConflictError
 
 REPO_ENV = "HOWLWRITER_LINKEDIN_REPO"
@@ -205,6 +214,106 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
         "--published", metavar="LINKEDIN_ID", help="It is on LinkedIn; record its post ID or URL."
     )
     outcome.add_argument("--not-published", action="store_true", help="It is definitely not on LinkedIn.")
+
+    visual_qa = command(
+        "visual-qa",
+        _visual_qa,
+        "Run image dimension/aspect checks, optional previews/contact sheet, and optional HTML/SVG DOM QA.",
+    )
+    visual_qa.add_argument(
+        "--package-dir",
+        default=None,
+        help="Optional campaign package directory to scan for media/ and html/ assets.",
+    )
+    visual_qa.add_argument(
+        "--image",
+        action="append",
+        default=[],
+        metavar="LABEL=PATH",
+        help="Image asset to check (repeatable).",
+    )
+    visual_qa.add_argument(
+        "--html",
+        action="append",
+        default=[],
+        metavar="LABEL=PATH",
+        help="HTML/SVG card to inspect via optional Playwright DOM QA (repeatable).",
+    )
+    visual_qa.add_argument(
+        "--html-dir",
+        default=None,
+        help="Directory to scan for sorted *.html files for optional Playwright DOM QA.",
+    )
+    visual_qa.add_argument("--report", default=None, help="Optional JSON path to write the QA report.")
+    visual_qa.add_argument(
+        "--mobile-preview-dir",
+        default=None,
+        help="Optional directory for 360px mobile previews (skipped cleanly without Pillow).",
+    )
+    visual_qa.add_argument(
+        "--contact-sheet",
+        default=None,
+        help="Optional PNG path for a labeled contact sheet (skipped cleanly without Pillow).",
+    )
+    visual_qa.add_argument(
+        "--min-edge",
+        type=int,
+        default=MIN_IMAGE_EDGE,
+        help=f"Minimum allowed shortest image edge in pixels (default: {MIN_IMAGE_EDGE}).",
+    )
+    visual_qa.add_argument(
+        "--viewport",
+        default=f"{DEFAULT_DOM_VIEWPORT[0]}x{DEFAULT_DOM_VIEWPORT[1]}",
+        help="Viewport WxH for HTML/SVG DOM QA (default: 1080x1350).",
+    )
+
+    release = command(
+        "release-package",
+        _release_package,
+        "Generate derived campaign docs, run optional visual QA, seal MANIFEST.json last, and verify.",
+    )
+    release.add_argument(
+        "--package-dir",
+        required=True,
+        help="Target campaign package directory.",
+    )
+    release.add_argument(
+        "--spec",
+        default=None,
+        help="JSON file containing a list of CampaignPostSpec objects.",
+    )
+    release.add_argument(
+        "--from-repo",
+        action="store_true",
+        help="Materialize active queue posts from --repo into --package-dir before sealing.",
+    )
+    release.add_argument(
+        "--generate-docs",
+        action="store_true",
+        help="Generate ALL_POSTS.md and CALENDAR.md from canonical post.txt files before sealing.",
+    )
+    release.add_argument(
+        "--visual-qa",
+        action="store_true",
+        help="Run image and HTML DOM QA into VERIFICATION/visual_qa_report.json before sealing.",
+    )
+    release.add_argument(
+        "--require-report",
+        action="append",
+        default=[],
+        metavar="RELPATH",
+        help="Relative report path inside --package-dir that must exist before sealing (repeatable).",
+    )
+    release.add_argument(
+        "--manifest",
+        default="MANIFEST.json",
+        help="Relative manifest path inside --package-dir (default: MANIFEST.json).",
+    )
+    release.add_argument(
+        "--verify-only",
+        action="store_true",
+        help="Verify an existing sealed package and run negative controls without modifying it.",
+    )
 
     return parser
 
@@ -609,3 +718,407 @@ def _reconcile(args: argparse.Namespace) -> int:
         linkedin_post_id=args.published,
     )
     return _changed(args, post, "reconciled")
+
+
+def _parse_labeled_path(raw: str, flag: str) -> tuple[str, Path]:
+    if "=" not in raw:
+        raise ValueError(f"{flag} must be LABEL=PATH, got {raw!r}")
+    label, path_str = raw.split("=", 1)
+    label = label.strip()
+    path_str = path_str.strip()
+    if not label or not path_str:
+        raise ValueError(f"{flag} must have non-empty LABEL and PATH, got {raw!r}")
+    if "/" in label or "\\" in label or ".." in label:
+        raise ValueError(f"{flag} label must not contain path separators: {label!r}")
+    return label, Path(path_str).expanduser()
+
+
+def _parse_viewport(raw: str) -> tuple[int, int]:
+    parts = raw.lower().split("x")
+    if len(parts) != 2:
+        raise ValueError(f"--viewport must be WxH (for example 1080x1350), got {raw!r}")
+    try:
+        width, height = int(parts[0]), int(parts[1])
+    except ValueError:
+        raise ValueError(f"--viewport dimensions must be integers, got {raw!r}") from None
+    if width <= 0 or height <= 0:
+        raise ValueError(f"--viewport dimensions must be positive, got {raw!r}")
+    return width, height
+
+
+def _scan_package_images(package_dir: Path) -> list[tuple[str, Path]]:
+    root = package_dir.resolve()
+    media_dir = root / "media"
+    if not media_dir.is_dir() or media_dir.is_symlink():
+        return []
+    exts = {".png", ".jpg", ".jpeg", ".webp"}
+    found: list[tuple[str, Path]] = []
+    for path in sorted(media_dir.iterdir()):
+        if path.is_symlink() or not path.is_file() or path.suffix.lower() not in exts:
+            continue
+        resolved = path.resolve()
+        if root not in resolved.parents:
+            continue
+        found.append((path.stem, resolved))
+    return found
+
+
+def _scan_package_html(package_dir: Path) -> list[tuple[str, Path]]:
+    root = package_dir.resolve()
+    html_dir = root / "html"
+    if not html_dir.is_dir() or html_dir.is_symlink():
+        return []
+    found: list[tuple[str, Path]] = []
+    for path in sorted(html_dir.glob("*.html")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        resolved = path.resolve()
+        if root not in resolved.parents:
+            continue
+        found.append((path.stem, resolved))
+    return found
+
+
+def _visual_qa(args: argparse.Namespace) -> int:
+    if args.min_edge <= 0:
+        raise ValueError("--min-edge must be positive")
+    viewport = _parse_viewport(args.viewport)
+
+    image_entries: list[tuple[str, Path]] = [
+        _parse_labeled_path(raw, "--image") for raw in args.image
+    ]
+    html_entries: list[tuple[str, Path]] = [
+        _parse_labeled_path(raw, "--html") for raw in args.html
+    ]
+
+    if args.html_dir is not None:
+        html_dir = Path(args.html_dir).expanduser()
+        if not html_dir.is_dir():
+            raise ValueError(f"--html-dir does not exist or is not a directory: {html_dir}")
+        for path in sorted(html_dir.glob("*.html")):
+            if path.is_file():
+                html_entries.append((path.stem, path))
+
+    if args.package_dir is not None:
+        pkg = Path(args.package_dir).expanduser()
+        if not pkg.is_dir():
+            raise ValueError(f"--package-dir does not exist or is not a directory: {pkg}")
+        if not image_entries:
+            image_entries.extend(_scan_package_images(pkg))
+        if not html_entries:
+            html_entries.extend(_scan_package_html(pkg))
+
+    if not image_entries and not html_entries and (args.repo or os.environ.get(REPO_ENV)):
+        store = _store(args)
+        snapshot = store.load_snapshot()
+        if snapshot.invalid:
+            bad = ", ".join(item.path for item in snapshot.invalid)
+            raise ValueError(f"repository contains invalid post files: {bad}")
+        active = sorted(
+            (p for p in snapshot.posts if p.state != LifecycleState.ARCHIVED),
+            key=lambda p: (p.scheduled_date is None, p.scheduled_date or "", p.id),
+        )
+        for post in active:
+            for media in post.media:
+                image_entries.append((post.id, store.root / media.path))
+
+    if not image_entries and not html_entries:
+        raise ValueError(
+            "no images or HTML files given; pass --image, --html, --html-dir, --package-dir, or --repo"
+        )
+
+    report = build_qa_report(
+        image_entries,
+        output_path=Path(args.report).expanduser() if args.report else None,
+        mobile_preview_dir=Path(args.mobile_preview_dir).expanduser() if args.mobile_preview_dir else None,
+        contact_sheet_path=Path(args.contact_sheet).expanduser() if args.contact_sheet else None,
+        html_entries=html_entries if html_entries else None,
+        viewport=viewport,
+        min_edge=args.min_edge,
+    )
+
+    lines = [f"visual-qa: {'PASSED' if report['passed'] else 'FAILED'} ({report['count']} image(s))"]
+    for item in report["items"]:
+        verdict = "OK" if item["passed"] else "FAIL"
+        lines.append(f"  image  {verdict:<4} {item['label']}: {item['path']}")
+        for prob in item["problems"]:
+            lines.append(f"         - {prob}")
+    dom_qa = report.get("dom_qa")
+    if dom_qa is not None:
+        reason = f" ({dom_qa['reason']})" if dom_qa.get("reason") else ""
+        lines.append(f"  dom-qa {dom_qa['status'].upper()}{reason} ({dom_qa['count']} html file(s))")
+        for item in dom_qa["items"]:
+            item_reason = f" ({item['reason']})" if item.get("reason") else ""
+            lines.append(f"    {item['status'].upper():<7} {item['label']}{item_reason}: {item['path']}")
+            for prob in item["problems"]:
+                lines.append(f"            - {prob}")
+    if args.report:
+        lines.append(f"  report: {args.report}")
+
+    _emit(args, report, "\n".join(lines), status="ok" if report["passed"] else "blocked")
+    return EXIT_OK if report["passed"] else EXIT_NOT_READY
+
+
+_ALLOWED_SPEC_KEYS = frozenset(
+    {"id", "post_path", "urls", "media_path", "alt_text_path", "scheduled_date"}
+)
+
+
+def _load_campaign_specs(spec_path: Path) -> list[CampaignPostSpec]:
+    if not spec_path.is_file():
+        raise FileNotFoundError(f"spec file not found: {spec_path}")
+    try:
+        raw = json.loads(spec_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ValueError(f"invalid spec JSON ({spec_path}): {error}") from None
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("spec JSON must be a non-empty list of CampaignPostSpec objects")
+
+    specs: list[CampaignPostSpec] = []
+    seen_ids: set[str] = set()
+    for idx, entry in enumerate(raw):
+        if not isinstance(entry, dict):
+            raise ValueError(f"spec[{idx}] must be an object")
+        unknown = sorted(set(entry) - _ALLOWED_SPEC_KEYS)
+        if unknown:
+            raise ValueError(f"spec[{idx}] has unknown keys: {', '.join(unknown)}")
+        post_id = entry.get("id")
+        post_path = entry.get("post_path")
+        if not isinstance(post_id, str) or not post_id.strip():
+            raise ValueError(f"spec[{idx}].id must be a non-empty string")
+        if post_id in seen_ids:
+            raise ValueError(f"duplicate post id in spec: {post_id!r}")
+        seen_ids.add(post_id)
+        if not isinstance(post_path, str) or not post_path.strip():
+            raise ValueError(f"spec[{idx}].post_path must be a non-empty string")
+        urls_raw = entry.get("urls", [])
+        if not isinstance(urls_raw, list) or not all(isinstance(u, str) for u in urls_raw):
+            raise ValueError(f"spec[{idx}].urls must be a list of strings")
+        for opt_key in ("media_path", "alt_text_path", "scheduled_date"):
+            val = entry.get(opt_key)
+            if val is not None and (not isinstance(val, str) or not val.strip()):
+                raise ValueError(f"spec[{idx}].{opt_key} must be a non-empty string or null")
+        specs.append(
+            CampaignPostSpec(
+                id=post_id,
+                post_path=post_path,
+                urls=tuple(urls_raw),
+                media_path=entry.get("media_path"),
+                alt_text_path=entry.get("alt_text_path"),
+                scheduled_date=entry.get("scheduled_date"),
+            )
+        )
+    return specs
+
+
+def _paths_overlap(first: Path, second: Path) -> bool:
+    return first == second or first in second.parents or second in first.parents
+
+
+def _reject_symlink_ancestors(path: Path, label: str) -> None:
+    if path.is_symlink():
+        raise ValueError(f"{label} must not be a symlink: {path}")
+    # Also reject a non-existent path whose deepest existing parent is a symlink,
+    # while allowing OS mount symlinks like /home -> var/home on immutable Linux.
+    abs_path = Path(os.path.abspath(path))
+    if not abs_path.exists():
+        probe = abs_path
+        while not probe.exists() and not probe.is_symlink():
+            parent = probe.parent
+            if parent == probe:
+                break
+            probe = parent
+        if probe.is_symlink() and probe.resolve() != Path.home().resolve().parent:
+            raise ValueError(f"{label} must not live beneath a symlink: {probe}")
+
+
+def _materialize_from_repo(args: argparse.Namespace, package_dir: Path) -> list[CampaignPostSpec]:
+    store = _store(args)
+    _reject_symlink_ancestors(package_dir, "--package-dir")
+    lex_pkg = Path(os.path.abspath(package_dir))
+    lex_repo = Path(os.path.abspath(store.root))
+    repo_root = store.root.resolve()
+    pkg_resolved = package_dir.resolve()
+    if _paths_overlap(lex_pkg, lex_repo) or _paths_overlap(pkg_resolved, repo_root):
+        raise ValueError("--package-dir must be strictly separate from --repo")
+
+    snapshot = store.load_snapshot()
+    if snapshot.invalid:
+        bad = ", ".join(item.path for item in snapshot.invalid)
+        raise ValueError(f"repository contains invalid post files: {bad}")
+    active = sorted(
+        (p for p in snapshot.posts if p.state != LifecycleState.ARCHIVED),
+        key=lambda p: (p.scheduled_date is None, p.scheduled_date or "", p.id),
+    )
+    if not active:
+        raise ValueError("no active posts in repository to package")
+
+    package_dir.mkdir(parents=True, exist_ok=True)
+    repo_media_root = repo_root / "media"
+    claimed_media: dict[str, bytes] = {}
+    specs: list[CampaignPostSpec] = []
+
+    for post in active:
+        post_rel = f"POSTS/{post.id}/post.txt"
+        post_target = _resolve_writable_inside(package_dir, post_rel)
+        post_target.parent.mkdir(parents=True, exist_ok=True)
+        post_target.write_text(post.text.rstrip("\n") + "\n", encoding="utf-8")
+
+        media_rel: str | None = None
+        alt_rel: str | None = None
+        if post.media:
+            media = post.media[0]
+            raw_media_path = repo_root / media.path
+            if raw_media_path.is_symlink():
+                raise ValueError(f"post {post.id} references symlinked media: {media.path}")
+            src_media = raw_media_path.resolve()
+            if repo_media_root not in src_media.parents or not src_media.is_file():
+                raise ValueError(f"post {post.id} references missing or invalid media: {media.path}")
+            media_bytes = src_media.read_bytes()
+            actual_sha = hashlib.sha256(media_bytes).hexdigest()
+            if actual_sha != media.sha256:
+                raise ValueError(
+                    f"post {post.id} media sha256 mismatch for {media.path}"
+                )
+            dest_name = src_media.name
+            if dest_name in claimed_media and claimed_media[dest_name] != media_bytes:
+                dest_name = f"{post.id}_{src_media.name}"
+                suffix = 2
+                while dest_name in claimed_media and claimed_media[dest_name] != media_bytes:
+                    dest_name = f"{post.id}_{suffix}_{src_media.name}"
+                    suffix += 1
+            claimed_media[dest_name] = media_bytes
+            media_rel = f"media/{dest_name}"
+            media_target = _resolve_writable_inside(package_dir, media_rel)
+            media_target.parent.mkdir(parents=True, exist_ok=True)
+            media_target.write_bytes(media_bytes)
+
+            alt_rel = f"POSTS/{post.id}/alt_text.txt"
+            alt_target = _resolve_writable_inside(package_dir, alt_rel)
+            alt_target.parent.mkdir(parents=True, exist_ok=True)
+            alt_target.write_text(media.alt_text.rstrip("\n") + "\n", encoding="utf-8")
+
+        specs.append(
+            CampaignPostSpec(
+                id=post.id,
+                post_path=post_rel,
+                urls=tuple(post.urls),
+                media_path=media_rel,
+                alt_text_path=alt_rel,
+                scheduled_date=post.scheduled_date,
+            )
+        )
+    return specs
+
+
+def _release_package(args: argparse.Namespace) -> int:
+    if args.spec and args.from_repo:
+        raise ValueError("pass either --spec or --from-repo, not both")
+    if args.verify_only and (args.from_repo or args.generate_docs or args.visual_qa):
+        raise ValueError(
+            "--verify-only cannot be combined with --from-repo, --generate-docs, or --visual-qa"
+        )
+    if not args.verify_only and not args.spec and not args.from_repo:
+        raise ValueError("pass --spec or --from-repo unless --verify-only is set")
+
+    package_dir = Path(args.package_dir).expanduser()
+    posts: list[CampaignPostSpec] = []
+
+    if args.verify_only:
+        if not package_dir.is_dir():
+            raise FileNotFoundError(f"package directory not found: {package_dir}")
+        if args.spec:
+            posts = _load_campaign_specs(Path(args.spec).expanduser())
+    elif args.spec:
+        if not package_dir.is_dir():
+            raise FileNotFoundError(f"package directory not found: {package_dir}")
+        posts = _load_campaign_specs(Path(args.spec).expanduser())
+    else:
+        posts = _materialize_from_repo(args, package_dir)
+
+    required_reports = list(args.require_report)
+    qa_report: dict | None = None
+    qa_report_rel = "VERIFICATION/visual_qa_report.json"
+
+    if args.visual_qa and not args.verify_only:
+        pkg_root = package_dir.resolve()
+        manifest_target = _resolve_writable_inside(pkg_root, args.manifest)
+        qa_report_target = _resolve_writable_inside(pkg_root, qa_report_rel)
+        image_entries: list[tuple[str, Path]] = []
+        seen_paths: set[Path] = set()
+        for spec in posts:
+            if spec.media_path is not None:
+                resolved = _resolve_inside(pkg_root, spec.media_path)
+                if resolved not in seen_paths:
+                    seen_paths.add(resolved)
+                    image_entries.append((spec.id, resolved))
+        for stem, resolved in _scan_package_images(pkg_root):
+            if resolved not in seen_paths:
+                seen_paths.add(resolved)
+                image_entries.append((stem, resolved))
+        html_entries = _scan_package_html(pkg_root)
+        qa_report = build_qa_report(
+            image_entries,
+            output_path=qa_report_target,
+            html_entries=html_entries if html_entries else None,
+        )
+        if qa_report_rel not in required_reports:
+            required_reports.append(qa_report_rel)
+        if not qa_report["passed"]:
+            payload = {
+                "ok": False,
+                "sealed": False,
+                "manifest_path": str(manifest_target),
+                "generated_docs": None,
+                "missing_reports": [],
+                "verification": None,
+                "negative_controls": [],
+                "visual_qa": qa_report,
+                "errors": ["visual QA failed; manifest was not sealed"],
+            }
+            _emit(
+                args,
+                payload,
+                f"release-package: BLOCKED (visual QA failed; {args.manifest} was not sealed)",
+                status="blocked",
+            )
+            return EXIT_NOT_READY
+
+    result = seal_and_verify_campaign(
+        package_dir,
+        posts,
+        manifest_relpath=args.manifest,
+        required_reports=required_reports,
+        generate_docs=args.generate_docs,
+        verify_only=args.verify_only,
+    )
+    if qa_report is not None:
+        result["visual_qa"] = qa_report
+
+    lines = [
+        f"release-package: {'OK' if result['ok'] else 'BLOCKED'} "
+        f"(sealed={result['sealed']}, manifest={result['manifest_path']})"
+    ]
+    if result["generated_docs"]:
+        docs = result["generated_docs"]
+        lines.append(
+            f"  docs: {docs['all_posts_path']}, {docs['calendar_path']} ({docs['post_count']} post(s))"
+        )
+    if result["missing_reports"]:
+        lines.append(f"  missing reports: {', '.join(result['missing_reports'])}")
+    if result["verification"] is not None:
+        ver = result["verification"]
+        lines.append(
+            f"  verification: {'OK' if ver['ok'] else 'FAILED'} "
+            f"({ver['checked_files']} file(s), {ver['checked_posts']} post(s))"
+        )
+    if result["negative_controls"]:
+        passed_ctrl = sum(1 for item in result["negative_controls"] if item["passed"])
+        lines.append(
+            f"  negative controls: {passed_ctrl}/{len(result['negative_controls'])} passed"
+        )
+    for err in result["errors"]:
+        lines.append(f"  ERROR: {err}")
+
+    _emit(args, result, "\n".join(lines), status="ok" if result["ok"] else "blocked")
+    return EXIT_OK if result["ok"] else EXIT_NOT_READY

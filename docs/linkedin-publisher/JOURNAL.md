@@ -2,6 +2,22 @@
 
 Newest entry first. Read this and `ROADMAP.md` at the start of every session.
 
+## 2026-12-22: Campaign visual DOM-QA, derived Markdown docs, and release-package CLI
+
+Integrated campaign visual QA and release-package workflows directly into `howlwriter linkedin`:
+
+- `howlwriter.linkedin.visual_qa` adds optional offline headless-Chromium DOM-QA
+  (`playwright_available`, `check_html_dom_qa`, `run_dom_qa`, and `build_qa_report(..., html_entries=...)`)
+  covering viewport overflow, label overlaps, SVG line-label collisions, and true segment-vs-AABB
+  `[data-qa-pill]` overlaps against `<polyline>`/`<path>` geometry via `getScreenCTM()`, degrading
+  cleanly (`status="skipped"`, `passed=None`, `reason="playwright_unavailable"`) without Playwright or Chromium.
+- `howlwriter.linkedin.release_package` adds canonical derived doc generators
+  (`render_all_posts_markdown`, `render_calendar_markdown`, `generate_campaign_docs`) and a
+  seal-last workflow (`seal_and_verify_campaign`) that verifies all required non-symlink reports
+  exist before writing `MANIFEST.json`, then runs manifest verification and isolated negative controls.
+- `howlwriter linkedin visual-qa` and `howlwriter linkedin release-package` expose both workflows
+  through the CLI (`howl.result/v1` envelopes, exit `3` when blocked) and `howlwriter interop --json`.
+
 ## 2026-11-15, session 1 (Claude Fable 5.2): M0 and M1
 
 State at the end of the session

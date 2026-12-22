@@ -6,6 +6,8 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* Expose `howlwriter linkedin visual-qa` and `howlwriter linkedin release-package` (and list both in `howlwriter interop`), add optional offline Playwright DOM-QA (viewport overflow, label overlaps, SVG line-label collisions, and segment-accurate pill-vs-polyline/path checks) with clean degradation when Playwright or Pillow are absent, generate derived `ALL_POSTS.md` and `CALENDAR.md` directly from canonical `post.txt` files, and enforce seal-last `MANIFEST.json` creation with isolated negative-control verification.
+
 * Extend `howlwriter.linkedin.content_checks.check_series_diversity` with collapsed word-count variance (`SERIES_WORD_COUNT_COLLAPSED`) and repeated closing-cadence (`SERIES_REPEATED_CLOSING_CADENCE`) warnings, and add reusable Pillow-optional `howlwriter.linkedin.visual_qa` and `howlwriter.linkedin.release_package` manifest/negative-control helpers.
 
 * Preserve prose after fenced code examples during voice evaluation and corpus builds. Evaluation and comparison reports now show how many words cleanup retained and why it excluded others.

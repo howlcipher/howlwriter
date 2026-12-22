@@ -406,6 +406,29 @@ workflow (`authorize-schedule`). That workflow is built and tested locally but h
 GitHub yet. Nothing here can contact LinkedIn: the transport is a later milestone. See [docs/linkedin-publisher/](docs/linkedin-publisher/ROADMAP.md)
 for the roadmap, architecture, threat model, decisions and runbook.
 
+Campaign visual QA and sealed release packaging are also available from the CLI (both emit
+`howl.result/v1` under `--json`, exit `0` when ready, and exit `3` when blocked):
+
+```bash
+# Run deterministic image checks, optional Pillow previews/contact sheet, and optional Chromium DOM QA
+howlwriter linkedin visual-qa --package-dir ./campaign --report ./campaign/VERIFICATION/visual_qa_report.json
+
+# Derive ALL_POSTS.md and CALENDAR.md from post.txt, run visual QA, seal MANIFEST.json last, and verify
+howlwriter linkedin release-package --package-dir ./campaign --spec spec.json --generate-docs --visual-qa
+
+# Materialize active queue posts from --repo into a sealed campaign package
+howlwriter linkedin --repo ~/howlwriter-linkedin-private release-package --package-dir ./campaign --from-repo --generate-docs --visual-qa
+
+# Re-verify a sealed package and its isolated negative controls without modifying the tree
+howlwriter linkedin release-package --package-dir ./campaign --verify-only
+```
+
+Optional Playwright DOM-QA checks viewport overflow, label overlaps, SVG line-label collisions,
+and SVG pill-box overlaps against polyline/path segments offline; when Pillow or Playwright/Chromium
+are unavailable, those optional steps report `status="skipped"` cleanly rather than crashing or
+faking `"ok"`. `release-package` refuses to write `MANIFEST.json` if any `--require-report` file
+is missing (or symlinked) or if `--visual-qa` fails.
+
 ## Using the local web UI
 
 ```bash
