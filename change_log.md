@@ -6,6 +6,8 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* Run GitHub Actions CI on all pull requests, including stacked PRs targeting non-main feature branches, while keeping `push` limited to `main` and preserving `workflow_dispatch`, `workflow_call`, and the existing concurrency group.
+
 * Preserve prose after fenced code examples during voice evaluation and corpus builds. Evaluation and comparison reports now show how many words cleanup retained and why it excluded others.
 
 * Report deliverables with zero counted body words as `INCOMPLETE` and fail their word-count check.
