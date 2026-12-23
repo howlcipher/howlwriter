@@ -1,15 +1,20 @@
 """Contract tests against the REAL installed HowlProof program.
 
-Skipped when ``howlproof`` is not installed (it is not a HowlWriter dependency
-and is absent in HowlWriter's CI). Everything else in this directory uses a
-scripted stand-in; these tests are the evidence that the adapter matches the
-real program. They start one short process per evaluation and use no network.
+When ``HOWLWRITER_REQUIRE_HOWLPROOF=1`` is set (as in the pinned
+``howlproof-contract`` CI job), a missing ``howlproof`` executable fails
+explicitly instead of skipping so CI can never silently skip real integration
+coverage. When ``HOWLWRITER_REQUIRE_HOWLPROOF`` is unset or not ``"1"``, these
+tests skip normally if ``howlproof`` is not installed (it is not a HowlWriter
+dependency). Everything else in this directory uses a scripted stand-in; these
+tests are the evidence that the adapter matches the real program. They start
+one short process per evaluation and use no network.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 
 import pytest
@@ -26,7 +31,22 @@ from howlwriter.linkedin.verification import (
 )
 from tests.linkedin.helpers import FakeClock, check_envelope, make_service
 
+REQUIRE_HOWLPROOF_ENV = "HOWLWRITER_REQUIRE_HOWLPROOF"
+
+
+def require_howlproof_executable(executable: str | None) -> str | None:
+    """Fail explicitly instead of skipping when HowlProof is required but absent."""
+    if os.environ.get(REQUIRE_HOWLPROOF_ENV) == "1" and executable is None:
+        pytest.fail(
+            f"{REQUIRE_HOWLPROOF_ENV}=1 is set, but the howlproof executable was not found "
+            "(checked HOWLWRITER_HOWLPROOF and PATH). Install HowlProof before running the "
+            "real contract suite."
+        )
+    return executable
+
+
 EXECUTABLE = find_executable()
+require_howlproof_executable(EXECUTABLE)
 pytestmark = pytest.mark.skipif(EXECUTABLE is None, reason="the howlproof program is not installed")
 
 TEXT = "Shipping small changes every day keeps reviews short.\n\nWhat has worked for your team?"

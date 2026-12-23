@@ -6,6 +6,8 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* Add a pinned `howlproof-contract` CI job that checks out `howlcipher/howlproof` at a pinned commit into `deps/howlproof`, verifies `howlproof --version`, and runs `tests/linkedin/test_howlproof_contract.py` with `HOWLWRITER_REQUIRE_HOWLPROOF=1`. The contract test module now fails explicitly instead of skipping when `HOWLWRITER_REQUIRE_HOWLPROOF=1` is set and the `howlproof` executable is missing.
+
 * Preserve prose after fenced code examples during voice evaluation and corpus builds. Evaluation and comparison reports now show how many words cleanup retained and why it excluded others.
 
 * Report deliverables with zero counted body words as `INCOMPLETE` and fail their word-count check.
