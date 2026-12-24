@@ -411,13 +411,13 @@ Campaign visual QA and sealed release packaging are also available from the CLI 
 
 ```bash
 # Run deterministic image checks, optional Pillow previews/contact sheet, and optional Chromium DOM QA
-howlwriter linkedin visual-qa --package-dir ./campaign --report ./campaign/VERIFICATION/visual_qa_report.json
+howlwriter linkedin visual-qa --package-dir ./campaign --report ./campaign-visual-qa.json
 
 # Derive ALL_POSTS.md and CALENDAR.md from post.txt, run visual QA, seal MANIFEST.json last, and verify
 howlwriter linkedin release-package --package-dir ./campaign --spec spec.json --generate-docs --visual-qa
 
-# Materialize active queue posts from --repo into a sealed campaign package
-howlwriter linkedin --repo ~/howlwriter-linkedin-private release-package --package-dir ./campaign --from-repo --generate-docs --visual-qa
+# Materialize active queue posts from --repo into a sealed campaign package of its own
+howlwriter linkedin --repo ~/howlwriter-linkedin-private release-package --package-dir ./queue-package --from-repo --generate-docs --visual-qa
 
 # Re-verify a sealed package and its isolated negative controls without modifying the tree
 howlwriter linkedin release-package --package-dir ./campaign --verify-only
@@ -439,14 +439,70 @@ change.
 
 A card, and every file it loads, must lie below `--package-dir` (without it, below the card's own
 directory) after symlinks are resolved. Anything else, including a remote URL, is a
-`blocked_asset` failure. Cards checked by `release-package --visual-qa` are currently limited to
-their own directory.
+`blocked_asset` failure. `release-package --visual-qa` uses its `--package-dir` for this, so a card
+there can load `../media/...`.
 Paths in a `visual-qa` report, including those quoted in messages, are relative to `--package-dir`
-(else the current directory), or shortened outside it; a `release-package` report currently records
-file names only. Each checked image and card records its `sha256`.
+(else the current directory), or shortened outside it; a `release-package` report names files
+relative to the package. Each checked image and card records its `sha256`.
 
-`release-package` refuses to write `MANIFEST.json` if any `--require-report` file is missing (or
-symlinked), or if `--visual-qa` fails or did not run.
+### What `release-package` refuses
+
+The manifest is **not signed**. It shows that a package is unchanged since sealing, not who sealed
+it: anyone who can edit the package can also write a new manifest.
+
+`release-package` does not seal when any of these hold:
+
+- `ALL_POSTS.md` or `CALENDAR.md` exists and differs from a fresh render of the listed posts
+  (`DERIVED_DOC_DRIFT`; regenerate with `--generate-docs`). The manifest names these documents, and
+  verification renders them again, including one that was left off that list.
+- The package holds a `post.txt` that no listed post claims. With `--from-repo`, any other unclaimed
+  file below `POSTS/` or `media/` is refused too, for example after a post was archived. Remove the
+  files or use an empty directory; nothing is deleted for you.
+- A `--require-report` file is missing before the run, empty, a symlink, or a file that this run
+  would replace. A `.json` report must be an object with
+  `"passed": true`, `"ok": true` or `"status"` `"ok"` or `"passed"` (any letter case), and none of
+  those three keys may say otherwise. Files it lists in `items` or `dom_qa.items` with a `path` and
+  `sha256` must match what the package will hold after this run, and a report with `items` must
+  cover every post's image. No report can list the manifest or, with `--visual-qa`, the QA report
+  and `CREATED_BY_HOWLWRITER.json`, because this run writes them. A report that is not `.json`
+  cannot be judged: it is accepted and recorded as `not_machine_readable`. Verification judges the
+  recorded reports again. With `--visual-qa` the run writes its own QA report and then judges it, so
+  that one need not exist before.
+- `--visual-qa` fails or did not run.
+- The package holds a symlink, there is no post, or `--manifest` does not end in `.json`, names a
+  post, image, alt text, derived document or required report, or names an existing file that is not
+  a campaign manifest. With `--from-repo`, `--manifest` may not be below `POSTS/` or `media/`.
+- With `--from-repo`, two posts share a date or have identical text. Other series findings are
+  warnings. The result carries them as `series_diversity`.
+
+`--from-repo` writes each post's text and alt text exactly as the queue stores them, so the
+manifest's `queue_fingerprint` can be checked against an approval. It packages every post that is
+not archived, approved or not, and prints one line for each post without a current approval and a
+warning for each that may already be on LinkedIn (`PUBLISHING`, `PUBLISHED`, `FAILED`,
+`UNCERTAIN`). `--approved-only` packages only posts with a current approval. A post whose stored
+fingerprint is stale, or that has more than one media file, is refused.
+
+Apart from the manifest, which it recognises by its schema, `release-package` replaces only files
+that it wrote itself. It lists them, with their digests, in
+`CREATED_BY_HOWLWRITER.json` in the package, which the manifest seals like any other file. A post,
+alt text, image or visual QA report is replaced only while it is as last written. A derived document
+it wrote is also regenerated by `--generate-docs` after a hand edit, as long as its header is
+intact. A file that was already there is never replaced, even if an earlier manifest sealed it:
+move it aside or use an empty directory. That includes a report that `visual-qa --report` wrote to
+`VERIFICATION/visual_qa_report.json`. The list is not signed either: anyone who can edit the package
+can also claim a file there.
+
+Refusals are found before anything is written, except a `--visual-qa` failure, which leaves the
+materialized files and the QA report behind for you to read. A refused seal keeps an earlier
+manifest that still verifies, removes one that no longer does, and says so. It never removes a post,
+image, alt text, derived document or required report, even one named as `--manifest`. When a spec
+cannot be used, it keeps every file that the spec mentions. Options that contradict each other are an
+error that touches nothing. `--from-repo` refuses a `--package-dir` that overlaps `--repo`, is a
+symlink or would be created below one, without touching anything in it. Exit code `3` means the
+package was refused. Exit code `1` means the input could not be used, for example
+a bad spec, a missing post file, an unsafe path, or a queue post that cannot be packaged.
+
+Verification (`--verify-only`) ignores no file in the package except the manifest itself.
 
 ## Using the local web UI
 
