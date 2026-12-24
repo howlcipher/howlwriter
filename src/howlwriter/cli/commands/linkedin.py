@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
@@ -48,7 +49,12 @@ from howlwriter.linkedin.release_package import (
 from howlwriter.linkedin.service import DEFAULT, KEEP, OperationRefused, QueueService
 from howlwriter.linkedin.store import PostNotFoundError, QueueStore, StoreError
 from howlwriter.linkedin.verification import CONTRACT_FILENAME, DEFAULT_CONTRACT, VerificationService
-from howlwriter.linkedin.visual_qa import DEFAULT_DOM_VIEWPORT, build_qa_report
+from howlwriter.linkedin.visual_qa import (
+    CARD_SUFFIXES,
+    DEFAULT_DOM_VIEWPORT,
+    IMAGE_SUFFIXES,
+    build_qa_report,
+)
 from howlwriter.publishing.base import RevisionConflictError
 
 REPO_ENV = "HOWLWRITER_LINKEDIN_REPO"
@@ -253,7 +259,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
     visual_qa.add_argument(
         "--html-dir",
         default=None,
-        help="Directory to scan for sorted *.html files for optional Playwright DOM QA.",
+        help="Directory of HTML and SVG cards for optional Playwright DOM QA, subfolders included.",
     )
     visual_qa.add_argument("--report", default=None, help="Optional JSON path to write the QA report.")
     visual_qa.add_argument(
@@ -762,37 +768,86 @@ def _parse_viewport(raw: str) -> tuple[int, int]:
     return width, height
 
 
-def _scan_package_images(package_dir: Path) -> list[tuple[str, Path]]:
-    root = package_dir.resolve()
-    media_dir = root / "media"
-    if not media_dir.is_dir() or media_dir.is_symlink():
+def _scan_files(
+    top: Path, suffixes: tuple[str, ...], unchecked: list[tuple[Path, str]]
+) -> list[tuple[str, Path]]:
+    """(path below `top`, path) of every file there with one of `suffixes`, in any letter case.
+
+    Symlinks (`top` included) are never followed; they, and whatever cannot be listed or
+    read, are added to `unchecked` as (path, reason).
+    """
+    try:
+        mode = os.lstat(top).st_mode
+    except FileNotFoundError:
         return []
-    exts = {".png", ".jpg", ".jpeg", ".webp"}
+    except OSError as error:
+        unchecked.append((top, f"cannot be read ({type(error).__name__})"))
+        return []
+    if stat.S_ISLNK(mode):
+        unchecked.append((top, "symlink, not followed"))
+        return []
+
+    def _unlisted(error: OSError) -> None:
+        unchecked.append((Path(error.filename or top), f"cannot be listed ({type(error).__name__})"))
+
     found: list[tuple[str, Path]] = []
-    for path in sorted(media_dir.iterdir()):
-        if path.is_symlink() or not path.is_file() or path.suffix.lower() not in exts:
-            continue
-        resolved = path.resolve()
-        if root not in resolved.parents:
-            continue
-        found.append((path.stem, resolved))
-    return found
+    for current, dirnames, filenames in os.walk(top, onerror=_unlisted, followlinks=False):
+        for name in [*dirnames, *filenames]:
+            path = Path(current) / name
+            try:
+                mode = os.lstat(path).st_mode
+            except OSError as error:
+                unchecked.append((path, f"cannot be read ({type(error).__name__})"))
+                continue
+            if stat.S_ISLNK(mode):
+                unchecked.append((path, "symlink, not followed"))
+            elif stat.S_ISREG(mode):
+                if name.lower().endswith(suffixes):
+                    found.append((path.relative_to(top).as_posix(), path))
+            elif not stat.S_ISDIR(mode):
+                unchecked.append((path, "not a regular file"))
+    return sorted(found)
 
 
-def _scan_package_html(package_dir: Path) -> list[tuple[str, Path]]:
+def _label_files(
+    found: list[tuple[str, Path]], known: list[tuple[str, Path]]
+) -> list[tuple[str, Path]]:
+    """Label each file by its relative path without suffix.
+
+    Files already in `known`, a list of (label, path), are left out, and its labels are not reused.
+    """
+    named = {os.path.realpath(path) for _label, path in known}
+    found = [(relative, path) for relative, path in found if os.path.realpath(path) not in named]
+    taken = {label for label, _path in known}
+    full = [relative.replace("/", "-") for relative, _path in found]
+    short = [name[: name.rfind(".")] or name for name in full]
+    used = set(taken)
+    labeled: list[tuple[str, Path]] = []
+    for name, stem, (_relative, path) in zip(full, short, found):
+        label = name if short.count(stem) > 1 or stem in taken else stem
+        candidate, number = label, 2
+        while candidate in used:
+            candidate, number = f"{label}-{number}", number + 1
+        used.add(candidate)
+        labeled.append((candidate, path))
+    return labeled
+
+
+def _scan_package_images(
+    package_dir: Path, unchecked: list[tuple[Path, str]], known: list[tuple[str, Path]]
+) -> list[tuple[str, Path]]:
+    media_dir = package_dir.resolve() / "media"
+    return _label_files(_scan_files(media_dir, IMAGE_SUFFIXES, unchecked), known)
+
+
+def _scan_package_html(
+    package_dir: Path, unchecked: list[tuple[Path, str]], known: list[tuple[str, Path]]
+) -> list[tuple[str, Path]]:
+    """The package's cards: HTML and SVG below html/, and SVG below media/."""
     root = package_dir.resolve()
-    html_dir = root / "html"
-    if not html_dir.is_dir() or html_dir.is_symlink():
-        return []
-    found: list[tuple[str, Path]] = []
-    for path in sorted(html_dir.glob("*.html")):
-        if path.is_symlink() or not path.is_file():
-            continue
-        resolved = path.resolve()
-        if root not in resolved.parents:
-            continue
-        found.append((path.stem, resolved))
-    return found
+    found = _scan_files(root / "html", CARD_SUFFIXES, unchecked)
+    found += _scan_files(root / "media", (".svg",), unchecked)
+    return _label_files(found, known)
 
 
 def _visual_qa(args: argparse.Namespace) -> int:
@@ -807,22 +862,22 @@ def _visual_qa(args: argparse.Namespace) -> int:
         _parse_labeled_path(raw, "--html") for raw in args.html
     ]
 
+    unchecked: list[tuple[Path, str]] = []
     if args.html_dir is not None:
         html_dir = Path(args.html_dir).expanduser()
-        if not html_dir.is_dir():
+        # A symlink, dangling or not, is left to the scan, which records it as unchecked.
+        if not (os.path.islink(html_dir) or os.path.isdir(html_dir)):
             raise ValueError(f"--html-dir does not exist or is not a directory: {html_dir}")
-        for path in sorted(html_dir.glob("*.html")):
-            if path.is_file():
-                html_entries.append((path.stem, path))
+        found = _scan_files(html_dir, CARD_SUFFIXES, unchecked)
+        html_entries.extend(_label_files(found, html_entries))
 
     if args.package_dir is not None:
         pkg = Path(args.package_dir).expanduser()
         if not pkg.is_dir():
             raise ValueError(f"--package-dir does not exist or is not a directory: {pkg}")
-        if not image_entries:
-            image_entries.extend(_scan_package_images(pkg))
-        if not html_entries:
-            html_entries.extend(_scan_package_html(pkg))
+        # The package is searched whatever else was named.
+        image_entries.extend(_scan_package_images(pkg, unchecked, image_entries))
+        html_entries.extend(_scan_package_html(pkg, unchecked, html_entries))
 
     if not image_entries and not html_entries and (args.repo or os.environ.get(REPO_ENV)):
         store = _store(args)
@@ -857,6 +912,7 @@ def _visual_qa(args: argparse.Namespace) -> int:
         html_entries=html_entries if html_entries else None,
         viewport=viewport,
         min_edge=args.min_edge,
+        unchecked=unchecked,
     )
 
     verdict_line = report["status"].replace("_", " ").upper()
@@ -868,6 +924,8 @@ def _visual_qa(args: argparse.Namespace) -> int:
         lines.append(f"  image  {verdict:<4} {item['label']}: {item['path']}")
         for prob in item["problems"]:
             lines.append(f"         - {prob}")
+    for entry in report["unchecked"]:
+        lines.append(f"  unchecked {entry['path']}: {entry['reason']}")
     dom_qa = report.get("dom_qa")
     if dom_qa is not None:
         reason = f" ({dom_qa['reason']})" if dom_qa.get("reason") else ""
@@ -1244,16 +1302,15 @@ def _seal_package(
                 if resolved not in seen_paths:
                     seen_paths.add(resolved)
                     image_entries.append((spec.id, resolved))
-        for stem, resolved in _scan_package_images(pkg_root):
-            if resolved not in seen_paths:
-                seen_paths.add(resolved)
-                image_entries.append((stem, resolved))
-        html_entries = _scan_package_html(pkg_root)
+        unchecked: list[tuple[Path, str]] = []
+        image_entries.extend(_scan_package_images(pkg_root, unchecked, image_entries))
+        html_entries = _scan_package_html(pkg_root, unchecked, [])
         qa_report = build_qa_report(
             image_entries,
             html_entries=html_entries if html_entries else None,
             base_dir=pkg_root,
             asset_root=pkg_root,
+            unchecked=unchecked,
         )
         write_package_files(
             pkg_root, {qa_report_rel: (json.dumps(qa_report, indent=2) + "\n").encode("utf-8")}
