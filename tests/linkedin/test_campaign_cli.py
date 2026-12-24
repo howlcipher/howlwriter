@@ -10,6 +10,7 @@ from pathlib import Path
 from howlwriter.cli.main import main
 from howlwriter.linkedin import visual_qa
 from tests.linkedin.helpers import check_envelope
+from tests.linkedin.test_visual_qa import require_chromium
 
 
 def _png_bytes(width: int, height: int, color: tuple[int, int, int] = (20, 40, 80)) -> bytes:
@@ -60,6 +61,7 @@ def _run_linkedin_json(capsys, subcommand: str, *argv: str, expect: int = 0, sta
 
 
 def test_visual_qa_cli_pass_fail_html_dir_and_repo_fallback(tmp_path: Path, capsys):
+    require_chromium()
     img_ok = tmp_path / "good.png"
     img_ok.write_bytes(_png_bytes(800, 1000))
     img_bad = tmp_path / "tiny.png"
@@ -117,18 +119,11 @@ def test_visual_qa_cli_pass_fail_html_dir_and_repo_fallback(tmp_path: Path, caps
     assert pkg_qa["count"] == 1
     assert pkg_qa["dom_qa"]["count"] == 1
 
-    # Defective HTML fails visual-qa with exit 3 when Chromium is available (or skips cleanly)
+    # Defective HTML fails visual-qa with exit 3
     bad_html = tmp_path / "overflow.html"
     bad_html.write_text(_OVERFLOW_CARD_HTML, encoding="utf-8")
-    code = main(["linkedin", "visual-qa", "--html", f"BAD={bad_html}", "--json"])
-    payload = json.loads(capsys.readouterr().out)
-    if payload["data"]["dom_qa"]["status"] == "skipped":
-        assert code == 0
-        check_envelope(payload, "visual-qa", "ok")
-    else:
-        assert code == 3
-        check_envelope(payload, "visual-qa", "blocked")
-        assert payload["data"]["passed"] is False
+    bad = _run_linkedin_json(capsys, "visual-qa", "visual-qa", "--html", f"BAD={bad_html}", expect=3)
+    assert bad["passed"] is False and bad["status"] == "failed"
 
     # Fallback to --repo media when neither --image nor --html/--html-dir is passed
     repo = tmp_path / "repo"
@@ -179,15 +174,89 @@ def test_visual_qa_cli_degrades_without_playwright_and_pillow(tmp_path: Path, ca
         str(tmp_path / "mob"),
         "--contact-sheet",
         str(tmp_path / "sheet.png"),
-        expect=0,
+        expect=3,
     )
-    assert data["passed"] is True
+    assert data["passed"] is False
+    assert data["status"] == "not_executed" and data["reason"] == "playwright_unavailable"
     assert data["pillow_available"] is False
     assert data["dom_qa"]["status"] == "skipped"
     assert data["dom_qa"]["passed"] is None
 
+    text = _run_linkedin(capsys, "visual-qa", "--html", f"H1={html}", expect=3).out
+    assert "visual-qa: NOT EXECUTED: playwright_unavailable" in text
+
+    # Without HTML cards, a missing Pillow changes nothing.
+    text = _run_linkedin(capsys, "visual-qa", "--image", f"P1={img}", expect=0).out
+    assert "visual-qa: PASSED" in text
+
+
+def test_visual_qa_cli_empty_source_is_not_executed(tmp_path: Path, capsys, monkeypatch):
+    monkeypatch.delenv("HOWLWRITER_LINKEDIN_REPO", raising=False)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    repo = tmp_path / "repo"
+    _run_linkedin(capsys, "--repo", str(repo), "init")
+    report_file = tmp_path / "qa.json"
+
+    for argv in (
+        ["visual-qa", "--package-dir", str(empty)],
+        ["visual-qa", "--html-dir", str(empty)],
+        ["--repo", str(repo), "visual-qa"],
+    ):
+        data = _run_linkedin_json(capsys, "visual-qa", *argv, "--report", str(report_file), expect=3)
+        assert data["status"] == "not_executed" and data["passed"] is False, argv
+        assert json.loads(report_file.read_text(encoding="utf-8"))["status"] == "not_executed"
+        report_file.unlink()
+        text = _run_linkedin(capsys, *argv, expect=3).out
+        assert "visual-qa: NOT EXECUTED: no image or html card was checked" in text
+
+    # Naming no source at all is a usage error, not a QA run.
+    captured = _run_linkedin(capsys, "visual-qa", expect=1)
+    assert "no images or HTML files given" in captured.out + captured.err
+
+
+def test_release_package_cli_says_when_visual_qa_did_not_run(tmp_path: Path, capsys, monkeypatch):
+    pkg = tmp_path / "pkg"
+    (pkg / "POSTS" / "P1").mkdir(parents=True)
+    (pkg / "POSTS" / "P1" / "post.txt").write_text("Card post.\n", encoding="utf-8")
+    (pkg / "html").mkdir()
+    (pkg / "html" / "card.html").write_text(_CLEAN_CARD_HTML, encoding="utf-8")
+    spec_file = tmp_path / "spec.json"
+    spec_file.write_text(json.dumps([{"id": "P1", "post_path": "POSTS/P1/post.txt"}]), encoding="utf-8")
+    monkeypatch.setattr(visual_qa.importlib.util, "find_spec", lambda name: None)
+    argv = ["release-package", "--package-dir", str(pkg), "--spec", str(spec_file), "--visual-qa"]
+
+    blocked = _run_linkedin_json(capsys, "release-package", *argv, expect=3)
+    assert blocked["sealed"] is False
+    assert blocked["errors"] == [
+        "visual QA did not run (playwright_unavailable); manifest was not sealed"
+    ]
+    text = _run_linkedin(capsys, *argv, expect=3).out
+    assert "visual QA did not run (playwright_unavailable)" in text
+    assert not (pkg / "MANIFEST.json").exists()
+
+
+def test_visual_qa_cli_reports_package_relative_paths_and_script_notes(tmp_path: Path, capsys):
+    require_chromium()
+    pkg = tmp_path / "pkg"
+    (pkg / "media").mkdir(parents=True)
+    (pkg / "html").mkdir()
+    (pkg / "media" / "card.png").write_bytes(_png_bytes(800, 1000))
+    extra = '<img src="../media/card.png" width="80"><script></script></body>'
+    (pkg / "html" / "card.html").write_text(
+        _CLEAN_CARD_HTML.replace("</body>", extra), encoding="utf-8"
+    )
+
+    data = _run_linkedin_json(capsys, "visual-qa", "visual-qa", "--package-dir", str(pkg))
+    assert data["items"][0]["path"] == "media/card.png"
+    assert data["dom_qa"]["items"][0]["path"] == "html/card.html"
+    assert str(tmp_path) not in json.dumps(data)
+    text = _run_linkedin(capsys, "visual-qa", "--package-dir", str(pkg)).out
+    assert "note: card contains a script element; scripts were not run" in text
+
 
 def test_release_package_cli_with_spec_docs_visual_qa_and_verify_only(tmp_path: Path, capsys):
+    require_chromium()
     pkg = tmp_path / "pkg"
     post_dir = pkg / "POSTS" / "EFN_01"
     post_dir.mkdir(parents=True)
