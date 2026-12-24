@@ -26,6 +26,7 @@ from howlwriter.linkedin.checks import ERROR, INFO, WARNING, CheckFinding, check
 from howlwriter.linkedin.config import PublisherConfig
 from howlwriter.linkedin.models import LifecycleState, Post
 from howlwriter.linkedin.store import QueueStore, StoreError
+from howlwriter.linting.builtin_rules.banned_patterns import contrast_phrases
 
 PASSED = "PASSED"
 FAILED = "FAILED"
@@ -583,6 +584,9 @@ MAX_COLLAPSED_WORD_SPAN = 20
 MIN_POSTS_FOR_CLOSING_CADENCE = 4
 REPEATED_CLOSING_RATIO = 0.70
 MIN_REPEATED_CLOSING_TEMPLATE = 4
+MIN_POSTS_FOR_CONTRAST_PHRASING = 4
+REPEATED_CONTRAST_RATIO = 0.5
+_MAX_EXAMPLE_CHARS = 60
 _SENTENCE_SPLIT = re.compile(r"[^.!?]*[.!?]+|[^.!?]+$")
 
 
@@ -751,13 +755,31 @@ def check_series_diversity(posts: Iterable[Post]) -> CheckRecord:
                     )
                 )
 
+    if len(active) >= MIN_POSTS_FOR_CONTRAST_PHRASING:
+        contrasting: list[tuple[str, str]] = []
+        for item in active:
+            phrases = contrast_phrases("\n".join(_non_hashtag_lines(item.text)))
+            if phrases:
+                contrasting.append((item.id, phrases[0][:_MAX_EXAMPLE_CHARS]))
+        if len(contrasting) / len(active) >= REPEATED_CONTRAST_RATIO:
+            ids = ", ".join(post_id for post_id, _ in contrasting)
+            examples = ", ".join(repr(example) for _, example in contrasting[:2])
+            findings.append(
+                CheckFinding(
+                    "SERIES_REPEATED_CONTRAST_PHRASING",
+                    WARNING,
+                    f"{len(contrasting)} of {len(active)} posts use contrast phrasing ({ids}), "
+                    f"for example {examples}",
+                )
+            )
+
     return _record(
         "content.series_diversity",
         findings,
         f"all {len(active)} posts have distinct dates, openings, closings, length spread, and phrasing",
         "checks surface-level openings, closings, closing-sentence cadence, word-count span, "
-        "three-word shingle overlap, and schedule dates; it does not evaluate semantic originality "
-        "of arguments",
+        "three-word shingle overlap, schedule dates, and repeated contrast phrasing (fixed English "
+        "patterns that can miss or over-match); it does not evaluate semantic originality of arguments",
     )
 
 

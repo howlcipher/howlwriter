@@ -384,3 +384,66 @@ def test_series_diversity_warns_on_collapsed_word_counts_and_repeated_closings()
         ),
     ]
     assert not cc.check_series_diversity(diverse).findings
+
+
+CONTRAST_CODE = "SERIES_REPEATED_CONTRAST_PHRASING"
+_PLAIN_BODIES = (
+    "Pin digests before a release.",
+    "Run a restore drill each quarter.",
+    "Reject unknown keys at startup.",
+    "Propagate trace context through queues.",
+    "Write the rollback step first.",
+)
+_CONTRAST_BODIES = (
+    "Measure the outcome, not the activity.",
+    "This isn\u2019t a rename. It\u2019s a trust boundary.",
+    "It is not only quicker but also calmer.",
+    "Reviewers belong on the boundary, not on the line count.",
+)
+
+
+def _series(contrasting: int, total: int) -> list[Post]:
+    bodies = list(_CONTRAST_BODIES[:contrasting]) + list(_PLAIN_BODIES[: total - contrasting])
+    return [post(body, id=f"post-{index:03d}") for index, body in enumerate(bodies, start=1)]
+
+
+def _contrast_findings(posts: list[Post]) -> list:
+    return [f for f in cc.check_series_diversity(posts).findings if f.code == CONTRAST_CODE]
+
+
+@pytest.mark.parametrize(("contrasting", "total"), [(3, 3), (1, 4), (2, 5)])
+def test_series_contrast_phrasing_quiet_below_minimum_or_ratio(contrasting, total):
+    assert not _contrast_findings(_series(contrasting, total))
+
+
+def test_series_contrast_phrasing_warns_once_at_the_ratio():
+    record = cc.check_series_diversity(_series(2, 4))
+    found = [f for f in record.findings if f.code == CONTRAST_CODE]
+    assert record.status == cc.PASSED and len(found) == 1
+    assert found[0].severity == cc.WARNING
+    assert "2 of 4 posts" in found[0].message
+    assert "post-001, post-002" in found[0].message
+    assert "Measure the outcome, not the activity" in found[0].message
+    assert "contrast phrasing" in record.limitation
+
+
+def test_series_contrast_phrasing_ignores_archived_posts_and_hashtag_lines():
+    archived = [
+        post(body, id=f"old-{index}", state=LifecycleState.ARCHIVED)
+        for index, body in enumerate(_CONTRAST_BODIES)
+    ]
+    assert not _contrast_findings(_series(1, 4) + archived)
+    tagged = [
+        post(f"{body}\n#It #is, #not", id=f"post-{index}") for index, body in enumerate(_PLAIN_BODIES[:4])
+    ]
+    assert not _contrast_findings(tagged)
+
+
+def test_series_contrast_phrasing_cuts_examples_and_shows_at_most_two():
+    bodies = [
+        f"Spend the {word} review hour on the boundary that grants access to production, not on style."
+        for word in ("first", "second", "third", "fourth")
+    ]
+    message = _contrast_findings([post(b, id=f"post-{i}") for i, b in enumerate(bodies)])[0].message
+    assert repr(bodies[0][:60]) in message and repr(bodies[1][:60]) in message
+    assert bodies[0][:61] not in message and "third" not in message

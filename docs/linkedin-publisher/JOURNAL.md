@@ -2,6 +2,18 @@
 
 Newest entry first. Read this and `ROADMAP.md` at the start of every session.
 
+## 2026-12-24: Contrast phrasing across a series, and HowlProof start errors
+
+- `check_series_diversity` adds an advisory `SERIES_REPEATED_CONTRAST_PHRASING` warning:
+  `>= 4` active posts and a share of `>= 0.5` with a contrast phrase outside hashtag
+  lines. Matching is by fixed English patterns, so read the examples before rewriting.
+  Lint findings for ordinary text are unchanged.
+- The `not_x_but_y` and `formulaic_contrast` expressions no longer hang on long runs of
+  whitespace. Before, "not only" followed by 400 spaces took over four seconds.
+- A missing working directory is now reported as such by `evaluate` and `acquire`. The
+  interpreter hint from #61 is kept when the executable exists and the `FileNotFoundError`
+  does not name another path.
+
 ## 2026-12-22: Campaign visual DOM-QA, derived Markdown docs, and release-package CLI
 
 Integrated campaign visual QA and release-package workflows directly into `howlwriter linkedin`:

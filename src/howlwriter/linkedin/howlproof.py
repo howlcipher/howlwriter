@@ -156,8 +156,14 @@ def _result_problem(result: Any) -> str:
 
 
 def _start_error_detail(executable: str, error: OSError) -> str:
-    if isinstance(error, FileNotFoundError) and os.path.isfile(executable):
-        return "FileNotFoundError: executable exists but its interpreter or dynamic dependency was not found"
+    if isinstance(error, FileNotFoundError):
+        # subprocess names the working directory here when that is what is missing.
+        if error.filename is not None and error.filename != executable:
+            return "FileNotFoundError: the working directory was not found"
+        if os.path.isfile(executable):
+            return (
+                "FileNotFoundError: executable exists but its interpreter or dynamic dependency was not found"
+            )
     return type(error).__name__
 
 
