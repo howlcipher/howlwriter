@@ -7,6 +7,7 @@ The root project marker identifies the canonical HowlWriter plan.
 ## Unreleased
 
 * Report when `HowlProofAdapter` (`evaluate` and `acquire`) fails with `FileNotFoundError` on an existing executable because its interpreter or dynamic dependency was not found.
+* Run GitHub Actions CI on all pull requests, including stacked PRs targeting non-main feature branches, while keeping `push` limited to `main` and preserving `workflow_dispatch`, `workflow_call`, and the existing concurrency group.
 
 * Preserve prose after fenced code examples during voice evaluation and corpus builds. Evaluation and comparison reports now show how many words cleanup retained and why it excluded others.
 
