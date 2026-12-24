@@ -8,6 +8,7 @@ The root project marker identifies the canonical HowlWriter plan.
 
 * Report when `HowlProofAdapter` (`evaluate` and `acquire`) fails with `FileNotFoundError` on an existing executable because its interpreter or dynamic dependency was not found.
 * Run GitHub Actions CI on all pull requests, including stacked PRs targeting non-main feature branches, while keeping `push` limited to `main` and preserving `workflow_dispatch`, `workflow_call`, and the existing concurrency group.
+* Add a pinned `howlproof-contract` CI job that checks out `howlcipher/howlproof` at a pinned commit into `deps/howlproof`, verifies `howlproof --version`, and runs `tests/linkedin/test_howlproof_contract.py` with `HOWLWRITER_REQUIRE_HOWLPROOF=1`. The contract test module now fails explicitly instead of skipping when `HOWLWRITER_REQUIRE_HOWLPROOF=1` is set and the `howlproof` executable is missing.
 
 * Preserve prose after fenced code examples during voice evaluation and corpus builds. Evaluation and comparison reports now show how many words cleanup retained and why it excluded others.
 
