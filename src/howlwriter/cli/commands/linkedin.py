@@ -16,6 +16,7 @@ import stat
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
+import unicodedata
 
 from howlwriter.linkedin.approval import ApprovalService
 from howlwriter.linkedin.checks import has_errors
@@ -374,14 +375,16 @@ def _guarded(handler):
     def run(args: argparse.Namespace) -> int:
         try:
             return handler(args)
-        except (RevisionConflictError, ValueError, FileNotFoundError, RuntimeError) as error:
+        except (RevisionConflictError, ValueError, OSError, RuntimeError) as error:
             if not args.json:
-                if isinstance(error, RevisionConflictError):
+                if isinstance(error, (RevisionConflictError, OSError)):
                     print(f"error: {error}", file=sys.stderr)
                     return EXIT_ERROR
                 raise  # main() prints the one-line message and exits 1
             status = "denied" if isinstance(error, OperationRefused) else "failed"
-            failure = {"code": _error_code(error), "message": str(error)}
+            other_os_error = isinstance(error, OSError) and not isinstance(error, FileNotFoundError)
+            code = "io_error" if other_os_error else _error_code(error)
+            failure = {"code": code, "message": str(error)}
             print(json.dumps(_envelope(args, status, None, failure), indent=2, ensure_ascii=False))
             print(f"error: {error}", file=sys.stderr)
             return EXIT_ERROR
@@ -950,7 +953,12 @@ _ALLOWED_SPEC_KEYS = frozenset(
 
 
 def _load_campaign_specs(spec_path: Path) -> list[CampaignPostSpec]:
-    if not spec_path.is_file():
+    # Not Path.is_file, which from Python 3.14 calls a file it cannot examine missing.
+    try:
+        found = stat.S_ISREG(os.stat(spec_path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        found = False
+    if not found:
         raise FileNotFoundError(f"spec file not found: {spec_path}")
     try:
         raw = json.loads(spec_path.read_text(encoding="utf-8"))
@@ -983,6 +991,10 @@ def _load_campaign_specs(spec_path: Path) -> list[CampaignPostSpec]:
             val = entry.get(opt_key)
             if val is not None and (not isinstance(val, str) or not val.strip()):
                 raise ValueError(f"spec[{idx}].{opt_key} must be a non-empty string or null")
+        for key in ("id", "post_path", "media_path", "alt_text_path", "scheduled_date"):
+            # Zl and Zp are the Unicode line and paragraph separators.
+            if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in entry.get(key) or ""):
+                raise ValueError(f"spec[{idx}].{key} must not contain control characters or line breaks")
         specs.append(
             CampaignPostSpec(
                 id=post_id,
@@ -1207,9 +1219,17 @@ def _release_package(args: argparse.Namespace) -> int:
 
     package_dir = Path(args.package_dir).expanduser()
 
-    if args.verify_only:
-        if not package_dir.is_dir():
+    def require_package_dir() -> None:
+        # Not Path.is_dir, which from Python 3.14 calls a directory it cannot examine missing.
+        try:
+            found = stat.S_ISDIR(os.stat(package_dir).st_mode)
+        except (FileNotFoundError, NotADirectoryError):
+            found = False
+        if not found:
             raise FileNotFoundError(f"package directory not found: {package_dir}")
+
+    if args.verify_only:
+        require_package_dir()
         posts = _load_campaign_specs(Path(args.spec).expanduser()) if args.spec else []
         result = seal_and_verify_campaign(
             package_dir,
@@ -1221,10 +1241,11 @@ def _release_package(args: argparse.Namespace) -> int:
         return _emit_release(args, result)
 
     # Outside the guard below: it may delete a stale manifest, so never in the repository.
-    if args.from_repo:
+    # A repository named for a --spec run is just as much off limits.
+    if args.from_repo or args.repo or os.environ.get(REPO_ENV):
         _check_from_repo_location(args, package_dir)
-    elif not package_dir.is_dir():
-        raise FileNotFoundError(f"package directory not found: {package_dir}")
+    if not args.from_repo:
+        require_package_dir()
     reserved = reserved_paths(
         [],
         args.require_report,

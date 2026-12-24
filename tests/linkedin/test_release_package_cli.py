@@ -546,7 +546,7 @@ def test_calendar_cells_are_escaped(campaign: Campaign):
     campaign.pkg.mkdir()
     (campaign.pkg / "a.txt").write_text("Body.", encoding="utf-8")
     spec = campaign.tmp / "spec.json"
-    entry = {"id": "A|`B", "post_path": "a.txt", "scheduled_date": "soon\nlater"}
+    entry = {"id": "A|`B", "post_path": "a.txt", "scheduled_date": "soon later"}
     spec.write_text(json.dumps([entry]), encoding="utf-8")
     campaign.release("--spec", str(spec), "--generate-docs")
     calendar = (campaign.pkg / "CALENDAR.md").read_text(encoding="utf-8")

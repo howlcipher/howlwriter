@@ -5,13 +5,17 @@ The manifest is not signed. It shows that a package is unchanged since sealing, 
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
+import re
 import shutil
+import stat
 import tempfile
+import unicodedata
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +34,8 @@ _MAX_LISTED = 10
 _ALL_POSTS_MARKER = "Derived from canonical `post.txt` files ("
 _CALENDAR_HEADER = "| Scheduled Date | Post ID | Word Count | Media Path | URL Count |"
 _REPORT_OUTCOMES = ("passed", "not_machine_readable")
+# The name of a file `_write_atomic` has not renamed yet. A run that was killed leaves it behind.
+_UNFINISHED = re.compile(r"\.howlwriter-[0-9a-f]{32}\.tmp")
 
 
 @dataclass(frozen=True)
@@ -64,6 +70,39 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _is_absent(error: OSError) -> bool:
+    """True when the error says there is no such file, not that the file system failed."""
+    # A name too long to exist can only come from a manifest or report that lists it.
+    return isinstance(error, (FileNotFoundError, NotADirectoryError)) or error.errno == errno.ENAMETOOLONG
+
+
+def _mode(path: Path, *, follow_symlinks: bool = True) -> int | None:
+    """The mode of `path`, or None when there is nothing there.
+
+    Raises OSError when that cannot be told. The `pathlib` and `os.path` tests answer False
+    then (all of them from Python 3.14), which reads as "no such file".
+    """
+    try:
+        return os.stat(path, follow_symlinks=follow_symlinks).st_mode
+    except (FileNotFoundError, NotADirectoryError, ValueError):  # ValueError: a NUL in the name
+        return None
+
+
+def _is_regular_file(path: Path) -> bool:
+    mode = _mode(path)
+    return mode is not None and stat.S_ISREG(mode)
+
+
+def _is_directory(path: Path) -> bool:
+    mode = _mode(path)
+    return mode is not None and stat.S_ISDIR(mode)
+
+
+def _is_link(path: Path) -> bool:
+    mode = _mode(path, follow_symlinks=False)
+    return mode is not None and stat.S_ISLNK(mode)
+
+
 def _norm(relpath: str) -> str:
     return Path(relpath).as_posix()
 
@@ -86,7 +125,7 @@ def _has_symlink_component(root_resolved: Path, relpath: str) -> bool:
     current = root_resolved
     for part in Path(relpath).parts:
         current = current / part
-        if current.is_symlink():
+        if _is_link(current):
             return True
     return False
 
@@ -97,12 +136,15 @@ def resolve_writable_inside(root: Path, relpath: str) -> Path:
     resolved = resolve_inside(root_resolved, relpath)
     if _has_symlink_component(root_resolved, relpath):
         raise ValueError(f"path must not traverse or target a symlink: {relpath!r}")
-    if resolved == root_resolved or resolved.is_dir():
+    # Raises for a name the file system cannot take; pathlib may just answer "not there".
+    with suppress(FileNotFoundError, NotADirectoryError):
+        os.lstat(resolved)
+    if resolved == root_resolved or _is_directory(resolved):
         raise ValueError(f"path must target a file, not a directory: {relpath!r}")
     for parent in resolved.parents:
         if parent == root_resolved:
             break
-        if parent.exists() and not parent.is_dir():
+        if _mode(parent) is not None and not _is_directory(parent):
             raise ValueError(f"path runs through a file, not a directory: {relpath!r}")
     return resolved
 
@@ -110,13 +152,22 @@ def resolve_writable_inside(root: Path, relpath: str) -> Path:
 def _write_atomic(target: Path, data: bytes) -> None:
     """Replace `target` in one step, so a symlink or hard link is never written through."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.parent / f".{uuid.uuid4().hex}.tmp"
+    temporary = target.parent / f".howlwriter-{uuid.uuid4().hex}.tmp"
     try:
         with open(temporary, "xb") as handle:
             handle.write(data)
         os.replace(temporary, target)
+    except OSError as error:
+        # Name the file that was wanted, not the temporary one.
+        raise OSError(error.errno, error.strerror, str(target)) from error
     finally:
-        temporary.unlink(missing_ok=True)
+        # A failure here must not hide the first one; the next run removes what is left.
+        with suppress(OSError):
+            temporary.unlink(missing_ok=True)
+
+
+def _is_unfinished(relpath: str) -> bool:
+    return _UNFINISHED.fullmatch(Path(relpath).name) is not None
 
 
 def _raise_walk_error(error: OSError) -> None:
@@ -128,16 +179,16 @@ def _scan_tree(root: Path) -> tuple[list[str], list[str], list[str]]:
     files: list[str] = []
     links: list[str] = []
     others: list[str] = []
-    if not root.is_dir():
+    if not _is_directory(root):
         return files, links, others
     for current, dirnames, filenames in os.walk(root, onerror=_raise_walk_error, followlinks=False):
         for name in [*dirnames, *filenames]:
             path = Path(current) / name
             rel = path.relative_to(root).as_posix()
-            if path.is_symlink():
+            if _is_link(path):
                 links.append(rel)
             elif name in filenames:
-                (files if path.is_file() else others).append(rel)
+                (files if _is_regular_file(path) else others).append(rel)
     return sorted(files), sorted(links), sorted(others)
 
 
@@ -148,7 +199,7 @@ def _read_bytes(
     path = resolve_inside(root, relpath)
     if planned is not None and _norm(relpath) in planned:
         return planned[_norm(relpath)]
-    if not path.is_file():
+    if not _is_regular_file(path):
         raise FileNotFoundError(f"{what} not found: {relpath}")
     return path.read_bytes()
 
@@ -168,6 +219,11 @@ def _read_post_body(
 ) -> str:
     """The post text stripped, for display and word counts only."""
     return _read_text_exact(root, spec.post_path, planned, "post file").strip()
+
+
+def _shows_nothing(text: str) -> bool:
+    """Whether a text holds nothing but white space and invisible (format, control) characters."""
+    return all(char.isspace() or unicodedata.category(char) in ("Cf", "Cc") for char in text)
 
 
 def _named_paths(spec: CampaignPostSpec) -> list[str]:
@@ -302,28 +358,67 @@ def _doc_is_ours(kind: str, data: bytes) -> bool:
     return lines[2] == _CALENDAR_HEADER
 
 
-def _load_created(root: Path) -> dict[str, str] | None:
-    """{path: SHA-256 last written} from the record; {} without one, None if the file is foreign."""
+def _is_digest_map(value: Any) -> bool:
+    return isinstance(value, dict) and all(isinstance(item, str) for item in value.values())
+
+
+def _read_record(root: Path) -> tuple[dict[str, str], dict[str, str] | None] | None:
+    """(files, pending) as recorded; ({}, None) without a record, None if the file is foreign.
+
+    `pending` is there only while a run is writing, or after one was interrupted.
+    """
     path = root / CREATED_RECORD
-    if not os.path.lexists(path):
-        return {}
+    mode = _mode(path, follow_symlinks=False)
+    if mode is None:
+        return {}, None
+    if not stat.S_ISREG(mode):
+        return None
     try:
-        if path.is_symlink() or not path.is_file():
-            return None
         data = json.loads(path.read_bytes().decode("utf-8"))
-    except (OSError, ValueError, RecursionError):
+    except (ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or data.get("schema") != _CREATED_SCHEMA:
         return None
-    files = data.get("files")
-    if not isinstance(files, dict) or not all(isinstance(v, str) for v in files.values()):
+    files, pending = data.get("files"), data.get("pending")
+    if not _is_digest_map(files) or not (pending is None or _is_digest_map(pending)):
         return None
+    return files, pending
+
+
+def _load_created(root: Path) -> dict[str, str] | None:
+    """{path: SHA-256 last written}; {} without a record, None if the file is foreign.
+
+    A file that an interrupted run finished has the digest the record holds as pending.
+    """
+    record = _read_record(root)
+    if record is None:
+        return None
+    files, pending = record
+    for rel, digest in (pending or {}).items():
+        try:
+            target = resolve_writable_inside(root, rel)
+        except ValueError:
+            continue
+        if _is_regular_file(target) and _sha256_file(target) == digest:
+            files[rel] = digest
     return files
 
 
-def _record_bytes(created: Mapping[str, str]) -> bytes:
-    record = {"schema": _CREATED_SCHEMA, "files": dict(sorted(created.items()))}
+def _record_bytes(created: Mapping[str, str], pending: Mapping[str, str] | None = None) -> bytes:
+    record: dict[str, Any] = {"schema": _CREATED_SCHEMA, "files": dict(sorted(created.items()))}
+    if pending is not None:
+        record["pending"] = dict(sorted(pending.items()))
     return (json.dumps(record, indent=2) + "\n").encode("utf-8")
+
+
+def _settle(root: Path) -> None:
+    """Once the checks have passed: clear away what an interrupted run left."""
+    for rel in _scan_tree(root)[0]:
+        if _is_unfinished(rel):
+            (root / rel).unlink(missing_ok=True)
+    record = _read_record(root)
+    if record is not None and record[1] is not None:
+        _write_atomic(root / CREATED_RECORD, _record_bytes(_load_created(root) or {}))
 
 
 def _pending_writes(root: Path, writes: Mapping[str, bytes]) -> dict[str, bytes]:
@@ -331,25 +426,41 @@ def _pending_writes(root: Path, writes: Mapping[str, bytes]) -> dict[str, bytes]
     pending: dict[str, bytes] = {}
     for rel, data in writes.items():
         target = resolve_writable_inside(root, rel)
-        if not (target.is_file() and target.read_bytes() == data):
+        if not (_is_regular_file(target) and target.read_bytes() == data):
             pending[_norm(rel)] = data
     return pending
 
 
 def _write_and_record(root: Path, writes: Mapping[str, bytes]) -> None:
-    """Write the files that differ, and record exactly those as written by this module."""
+    """Write the files that differ, and record exactly those as written by this module.
+
+    The record names the coming digests before the first file changes, so a run that is
+    killed part way can still tell its own files from anyone else's.
+    """
     pending = _pending_writes(root, writes)
+    if pending and _read_record(root) is None:
+        raise ValueError(f"WOULD_OVERWRITE: {CREATED_RECORD} was not written by this command")
+    _settle(root)
     if not pending:
         return
-    created = _load_created(root)
-    if created is None:
-        raise ValueError(f"WOULD_OVERWRITE: {CREATED_RECORD} was not written by this command")
+    record_path = root / CREATED_RECORD
+    had_record = _mode(record_path, follow_symlinks=False) is not None
+    created = _load_created(root) or {}
+    digests = {rel: _sha256_bytes(data) for rel, data in pending.items()}
+    _write_atomic(record_path, _record_bytes(created, digests))
     try:
         for rel, data in pending.items():
             _write_atomic(resolve_writable_inside(root, rel), data)
-            created[rel] = _sha256_bytes(data)
-    finally:
-        _write_atomic(root / CREATED_RECORD, _record_bytes(created))
+            created[rel] = digests[rel]
+    except OSError:
+        # Leave the record as true as possible. If that fails too, `pending` still covers it.
+        with suppress(OSError):
+            if had_record or created:
+                _write_atomic(record_path, _record_bytes(created))
+            else:
+                record_path.unlink()
+        raise
+    _write_atomic(record_path, _record_bytes(created))
 
 
 def _foreign_doc_errors(root: Path, docs: Mapping[str, tuple[str, bytes]]) -> list[str]:
@@ -358,7 +469,7 @@ def _foreign_doc_errors(root: Path, docs: Mapping[str, tuple[str, bytes]]) -> li
     errors: list[str] = []
     for kind, (rel, fresh) in docs.items():
         target = resolve_writable_inside(root, rel)
-        if not target.is_file():
+        if not _is_regular_file(target):
             continue
         current = target.read_bytes()
         if current != fresh and not (_norm(rel) in created and _doc_is_ours(kind, current)):
@@ -407,11 +518,11 @@ def generate_campaign_docs(
 
 def _load_our_manifest(path: Path) -> dict[str, Any] | None:
     """The manifest at `path` when it is one of this schema, else None."""
+    if not _is_regular_file(path):
+        return None
     try:
-        if not path.is_file():
-            return None
         data = json.loads(path.read_bytes().decode("utf-8"))
-    except (OSError, ValueError, RecursionError):
+    except (ValueError, RecursionError):
         return None
     if isinstance(data, dict) and data.get("schema") == CAMPAIGN_MANIFEST_SCHEMA:
         return data
@@ -428,7 +539,11 @@ def _report_content(root: Path, rel: str, planned: Mapping[str, bytes]) -> bytes
     """The bytes a report lists a digest for, or None when there is no such package file."""
     try:
         return _read_bytes(root, rel, planned)
-    except (OSError, ValueError):
+    except ValueError:
+        return None
+    except OSError as error:
+        if not _is_absent(error):
+            raise
         return None
 
 
@@ -474,6 +589,9 @@ def _judge_report(
         if not isinstance(entry, dict) or "path" not in entry or "sha256" not in entry:
             continue
         path, digest = entry["path"], entry["sha256"]
+        if isinstance(path, str) and _is_unfinished(path):
+            errors.append(f"REPORT_OUTDATED: {rel} lists {path}, an unfinished write that a run removes")
+            continue
         if isinstance(path, str) and _norm(path) in unsettled:
             errors.append(f"REPORT_OUTDATED: {rel} lists a digest of {path}, which this run writes")
             continue
@@ -521,7 +639,7 @@ def _check_required_reports(
             errors.append(f"required report must not be a symlink: {rel}")
             continue
         # Judged as this run leaves it, but it must exist: a run cannot supply its own report.
-        if not resolved.is_file():
+        if not _is_regular_file(resolved):
             missing.append(rel)
             errors.append(f"missing required report: {rel}")
             continue
@@ -548,7 +666,9 @@ def _same_file(first: Path, second: Path) -> bool:
         return True
     try:
         return first.samefile(second)
-    except OSError:
+    except OSError as error:
+        if not _is_absent(error):
+            raise  # "cannot tell" must not let a reserved file pass as another one
         return False
 
 
@@ -583,7 +703,7 @@ def _manifest_path_errors(root: Path, manifest_relpath: str, reserved: Sequence[
             continue
         if _same_file(target, other) or other in target.parents:
             return [f"MANIFEST_PATH: {manifest_relpath} is reserved for the package ({rel})"]
-    if target.exists() and _load_our_manifest(target) is None:
+    if _mode(target) is not None and _load_our_manifest(target) is None:
         return [f"MANIFEST_PATH: {manifest_relpath} exists and is not a campaign manifest"]
     return []
 
@@ -607,7 +727,7 @@ def preflight_campaign(
     """
     root = package_dir.resolve()
     planned = dict(planned or {})
-    if root.exists() and not root.is_dir():
+    if _mode(root) is not None and not _is_directory(root):
         raise ValueError(f"package path is not a directory: {package_dir}")
     files, links, others = _scan_tree(root)
     errors = [f"UNSAFE_SYMLINK: {rel}" for rel in links]
@@ -634,7 +754,14 @@ def preflight_campaign(
                 f"QUEUE_FINGERPRINT_MISMATCH: {spec.id} (the packaged files differ from the queue post)"
             )
         claimed.update(_named_paths(spec))
+        if _shows_nothing(_read_post_body(root, spec, planned)):
+            errors.append(f"EMPTY_POST: {_norm(spec.post_path)}")
 
+    errors += [
+        f"RESERVED_NAME: {rel} is named like an unfinished write of this command"
+        for rel in sorted({*claimed, *map(_norm, required_reports), _norm(manifest_relpath)})
+        if _is_unfinished(rel)
+    ]
     docs = _DERIVED_DOCS
     created = _load_created(root)
     # A report is judged against what the package will hold once this run has written it, so
@@ -644,7 +771,9 @@ def preflight_campaign(
         for kind, rel in docs.items():
             upcoming[rel] = _RENDERERS[kind](root, posts, planned=planned).encode("utf-8")
     pending = _pending_writes(root, upcoming)
-    if pending and created is not None:
+    record = _read_record(root)
+    interrupted = record is not None and record[1] is not None
+    if (pending or interrupted) and created is not None:
         digests = {rel: _sha256_bytes(data) for rel, data in pending.items()}
         upcoming[CREATED_RECORD] = _record_bytes({**created, **digests})
     unsettled = {_norm(manifest_relpath)}
@@ -668,6 +797,7 @@ def preflight_campaign(
         rel
         for rel in files
         if rel not in claimed
+        and not _is_unfinished(rel)
         and (Path(rel).name == "post.txt" or (exact_tree and rel.startswith(("POSTS/", "media/"))))
     ]
     if leftovers:
@@ -685,7 +815,7 @@ def preflight_campaign(
 
     def changed_since_written(rel: str) -> bool:
         target = resolve_writable_inside(root, rel)
-        return target.is_file() and created.get(_norm(rel)) != _sha256_file(target)
+        return _is_regular_file(target) and created.get(_norm(rel)) != _sha256_file(target)
 
     for rel, data in planned.items():
         target = resolve_writable_inside(root, rel)
@@ -710,7 +840,7 @@ def preflight_campaign(
     else:
         for kind, rel in docs.items():
             target = resolve_inside(root, rel)
-            if not target.is_file():
+            if not _is_regular_file(target):
                 continue
             fresh = _RENDERERS[kind](root, posts, planned=planned).encode("utf-8")
             current = target.read_bytes()
@@ -742,6 +872,7 @@ def build_campaign_manifest(
     )
     if errors:
         raise ValueError("; ".join(errors))
+    _settle(root)
 
     post_entries: list[dict[str, Any]] = []
     for spec in posts:
@@ -784,7 +915,7 @@ def build_campaign_manifest(
 
 def write_campaign_manifest(manifest: dict[str, Any], path: Path) -> None:
     """Atomically write a campaign manifest, never over a file that is not one."""
-    if path.is_symlink() or (path.exists() and _load_our_manifest(path) is None):
+    if _is_link(path) or (_mode(path) is not None and _load_our_manifest(path) is None):
         raise ValueError(f"refusing to replace a file that is not a campaign manifest: {path}")
     _write_atomic(path, (json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
 
@@ -873,19 +1004,26 @@ def _result(errors: list[str], checked_files: int = 0, checked_posts: int = 0) -
 
 
 def verify_campaign_manifest(package_dir: Path, manifest_path: Path) -> dict[str, Any]:
-    """Verify inventory, digests, post fingerprints, derived documents and report records."""
+    """Verify inventory, digests, post fingerprints, derived documents and report records.
+
+    Raises OSError when the file system fails: that is not a finding about the package.
+    """
     try:
         return _verify_manifest(package_dir.resolve(), manifest_path)
-    except (OSError, ValueError, RuntimeError) as error:  # RuntimeError: symlink loop, deep JSON
+    except (ValueError, RuntimeError) as error:  # RuntimeError: symlink loop, deep JSON
+        return _result([f"VERIFY_ERROR: {type(error).__name__}: {error}"])
+    except OSError as error:
+        if not _is_absent(error):
+            raise
         return _result([f"VERIFY_ERROR: {type(error).__name__}: {error}"])
 
 
 def _verify_manifest(root: Path, manifest_path: Path) -> dict[str, Any]:
-    if not manifest_path.is_file():
+    if not _is_regular_file(manifest_path):
         return _result(["missing manifest"])
     try:
         manifest = json.loads(manifest_path.read_bytes().decode("utf-8"))
-    except (OSError, ValueError, RecursionError) as error:
+    except (ValueError, RecursionError) as error:
         return _result([f"invalid manifest JSON ({type(error).__name__})"])
     if not isinstance(manifest, dict):
         return _result(["manifest JSON root must be an object"])
@@ -949,6 +1087,8 @@ def _verify_manifest(root: Path, manifest_path: Path) -> dict[str, Any]:
         try:
             fingerprint, media_sha, queued = _compute_post_fingerprints(root, spec)
         except (OSError, ValueError, RuntimeError) as error:
+            if isinstance(error, OSError) and not _is_absent(error):
+                raise
             errors.append(f"POST_READ_ERROR: {spec.id}: {error}")
             continue
         if fingerprint != entry["content_fingerprint"]:
@@ -970,6 +1110,8 @@ def _verify_manifest(root: Path, manifest_path: Path) -> dict[str, Any]:
             if _read_bytes(root, rel) != fresh:
                 errors.append(f"DERIVED_DOC_DRIFT: {rel}")
         except (OSError, ValueError, RuntimeError) as error:
+            if isinstance(error, OSError) and not _is_absent(error):
+                raise
             errors.append(f"DERIVED_DOC_ERROR: {rel}: {error}")
 
     # Judged again: the record alone must not turn a failing report into a passed one.
@@ -987,6 +1129,43 @@ def _verify_manifest(root: Path, manifest_path: Path) -> dict[str, Any]:
     return _result(errors, checked_files, checked_posts)
 
 
+def _spec_mismatches(manifest_path: Path, posts: Sequence[CampaignPostSpec]) -> list[str]:
+    """How the posts of a readable manifest differ from `posts`, normalised as sealing does."""
+    if not _is_regular_file(manifest_path):
+        return []  # verification has already said why
+    try:
+        manifest = json.loads(manifest_path.read_bytes().decode("utf-8"))
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(manifest, dict) or _shape_errors(manifest):
+        return []
+
+    def fields(post_path, media_path, alt_text_path, urls, scheduled_date) -> tuple:
+        return (
+            _norm(post_path),
+            _norm(media_path) if media_path else None,
+            _norm(alt_text_path) if alt_text_path else None,
+            list(urls),
+            scheduled_date,
+        )
+
+    keys = ("post_path", "media_path", "alt_text_path", "urls", "scheduled_date")
+    sealed = {entry["id"]: fields(*(entry.get(key) for key in keys)) for entry in manifest["posts"]}
+    wanted = {spec.id: fields(*(getattr(spec, key) for key in keys)) for spec in posts}
+    groups = (
+        ("missing from the manifest", wanted.keys() - sealed.keys()),
+        ("extra in the manifest", sealed.keys() - wanted.keys()),
+        ("different", {key for key in wanted.keys() & sealed.keys() if wanted[key] != sealed[key]}),
+    )
+    parts = [
+        # Every id, however many: the reader has to know which posts to look at.
+        f"{label}: {', '.join(i if i.isprintable() else repr(i) for i in sorted(ids))}"
+        for label, ids in groups
+        if ids
+    ]
+    return [f"SPEC_MISMATCH: {'; '.join(parts)}"] if parts else []
+
+
 def discard_stale_manifest(
     package_dir: Path, manifest_relpath: str, reserved: Sequence[str]
 ) -> list[str]:
@@ -1000,14 +1179,26 @@ def discard_stale_manifest(
     for rel in dict.fromkeys((manifest_relpath, DEFAULT_MANIFEST)):
         try:
             path = resolve_writable_inside(root, rel)
-            if not path.is_file() or _manifest_path_errors(root, rel, reserved):
+            if not _is_regular_file(path) or _manifest_path_errors(root, rel, reserved):
                 continue
-        except (OSError, ValueError):
+        except ValueError:
             continue
-        if verify_campaign_manifest(root, path)["ok"]:
+        except OSError as error:
+            # Only "there is no such file" is silent. Otherwise one may well be there.
+            if not _is_absent(error):
+                notes.append(f"could not check manifest {rel}, so any manifest there was kept: {error}")
             continue
-        path.unlink()
-        notes.append(f"removed stale manifest {rel}: it no longer verified")
+        try:
+            if verify_campaign_manifest(root, path)["ok"]:
+                continue
+        except OSError:
+            pass  # a package that cannot be read does not verify
+        try:
+            path.unlink()
+        except OSError as error:
+            notes.append(f"could not remove stale manifest {rel}, which no longer verifies: {error}")
+        else:
+            notes.append(f"removed stale manifest {rel}: it no longer verified")
     return notes
 
 
@@ -1023,9 +1214,12 @@ def stale_manifest_guard(
         yield
     except (OSError, ValueError, RuntimeError) as error:
         notes = discard_stale_manifest(package_dir, manifest_relpath, reserved)
+        # A guard inside this one may have said it already.
+        notes = [note for note in notes if note not in str(error)]
         if not notes:
             raise
-        kind = FileNotFoundError if isinstance(error, FileNotFoundError) else ValueError
+        kinds = (FileNotFoundError, OSError)
+        kind = next((item for item in kinds if isinstance(error, item)), ValueError)
         raise kind("; ".join([str(error), *notes])) from error
 
 
@@ -1096,7 +1290,7 @@ def run_negative_controls(package_dir: Path, manifest_path: Path) -> list[dict[s
             if mutator is not None:
                 try:
                     mutator(copy_dir, rel_manifest)
-                except (OSError, ValueError, KeyError, IndexError, TypeError, StopIteration) as err:
+                except (ValueError, KeyError, IndexError, TypeError, StopIteration) as err:
                     results.append(
                         {
                             "name": name,
@@ -1173,13 +1367,17 @@ def seal_and_verify_campaign(
             write_campaign_manifest(manifest, manifest_path)
             reports = manifest["reports"]
             sealed = True
+            # Inside the guard: a manifest that cannot be read back must not stay.
+            verification = verify_campaign_manifest(root, manifest_path)
     else:
         manifest_path = resolve_writable_inside(root, manifest_relpath)
+        verification = verify_campaign_manifest(root, manifest_path)
 
-    verification = verify_campaign_manifest(root, manifest_path)
     if not verification["ok"]:
         errors.extend(verification["errors"])
     if verify_only:
+        if posts:
+            errors.extend(_spec_mismatches(manifest_path, posts))
         sealed_data = None
         if verification["ok"]:
             sealed_data = json.loads(manifest_path.read_bytes().decode("utf-8"))
@@ -1205,7 +1403,10 @@ def seal_and_verify_campaign(
                 )
     elif sealed:
         errors.extend(discard_stale_manifest(root, manifest_relpath, reserved))
-        sealed = manifest_path.is_file()
+        try:
+            sealed = _is_regular_file(manifest_path)
+        except OSError:
+            sealed = True  # it cannot be told that it is gone; the errors say why
 
     controls_ok = bool(negative_controls) and all(ctrl["passed"] for ctrl in negative_controls)
     ok = (not missing_reports) and verification["ok"] and controls_ok and (not errors)

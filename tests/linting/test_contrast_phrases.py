@@ -96,6 +96,16 @@ def test_long_input_stays_fast(text):
     assert time.perf_counter() - started < 2.0
 
 
+def test_repeated_trigger_phrases_stay_linear_in_the_lint_expressions():
+    phrases = ("not only ", "it isn't ", "it is not ", "this is not ", "this isn't ", "it's not ")
+    texts = [(phrase * (100_000 // len(phrase) + 1))[:100_000] for phrase in (*phrases, "its not ")]
+    started = time.perf_counter()
+    for text in texts:
+        for pattern in (_NOT_X_BUT_Y, _FORMULAIC_CONTRAST):
+            list(pattern.finditer(text))
+    assert time.perf_counter() - started < 1.0
+
+
 def test_new_forms_add_no_lint_findings():
     config = HowlWriterConfig(banned_patterns=["not_x_but_y", "formulaic_contrast"])
     text = "Measure the outcome, not the activity. This isn't a rename. It's a trust boundary."

@@ -19,6 +19,22 @@ Newest entry first. Read this and `ROADMAP.md` at the start of every session.
   fails.
 - Still open: a cut-off picture or drawing is not caught.
 
+## 2026-12-24: Release package recovery and input checks
+
+- A killed run can be run again. The creation record holds `pending` digests while files are being
+  written, and temporary files are named `.howlwriter-<32 hex digits>.tmp`. Each group of writes
+  (queue posts, visual QA report, derived documents) notes its own files before writing them,
+  because the QA report is not known until the images are in place.
+- `--verify-only --spec` refuses a spec that does not match the manifest (`SPEC_MISMATCH`).
+- A `--spec` run keeps out of a named repository. Empty posts and control characters in a spec are
+  refused. A spec with a line break in `scheduled_date` was accepted before and is not now.
+- File system errors end in one `error:` line, exit 1. This includes `--verify-only`, which used to
+  report an unreadable file as `VERIFY_ERROR` (exit 3).
+- From Python 3.14, `is_file`, `exists` and `lexists` answer False when a file cannot be examined,
+  so a locked stale manifest was skipped without a word. The package checks now tell that apart from
+  a missing file.
+- The two contrast lint expressions have bounded runs (300 characters).
+
 ## 2026-12-24: Release package refuses what it cannot vouch for
 
 - `release-package` now refuses drifted derived documents, leftover files, reports that do not say
