@@ -434,8 +434,8 @@ The report's `status` is `passed`, `failed` or `not_executed`, and `passed` is t
 checked (for example without Playwright or Chromium), or there was no image or card to check.
 `visual-qa` exits `0` only for `passed` and `3` otherwise. That includes a `--package-dir`,
 `--html-dir` or repository with nothing to check; naming no input at all is a usage error and
-exits `1`. Without Pillow, only the previews and contact sheet are skipped, and the status does not
-change.
+exits `1`. Without Pillow, the previews and contact sheet are skipped, which does not change the
+status by itself; images are then checked for completeness but not decoded (see below).
 
 A card, and every file it loads, must lie below `--package-dir` (without it, below the card's own
 directory) after symlinks are resolved. Anything else, including a remote URL, is a
@@ -444,6 +444,39 @@ there can load `../media/...`.
 Paths in a `visual-qa` report, including those quoted in messages, are relative to `--package-dir`
 (else the current directory), or shortened outside it; a `release-package` report names files
 relative to the package. Each checked image and card records its `sha256`.
+
+Folders are searched at any depth, in any letter case. Below `html/` (or `--html-dir`), every
+`.html`, `.htm` and `.svg` file is a card. Below `media/`, every `.png`, `.jpg`, `.jpeg`, `.gif`,
+`.webp`, `.bmp`, `.tif`, `.tiff`, `.avif` and `.heic` file is an image, and every `.svg` file is a
+card. Only PNG, JPEG and GIF images can be checked, so the other types fail. Symlinks in these
+folders are not followed: each one, a `media/`, `html/` or `--html-dir` that is itself a symlink,
+and any folder that cannot be listed is named under `unchecked`, and the run fails. A label is the
+file's path inside the folder without its suffix, with `/` written as `-`. Files that would share a
+label keep the suffix, and a number is added if they still match.
+
+`--package-dir` is always searched, also when `--image`, `--html` or `--html-dir` are given, and a
+package file that is also named that way is checked once. `--repo` media is used only when none of
+those options yields a file.
+
+An SVG card whose root has absolute `width` and `height` is checked at that size instead of
+`--viewport`; a side above 8192 px fails. An empty card fails, and so does an SVG file that browsers
+do not draw: malformed XML, or a root without `xmlns="http://www.w3.org/2000/svg"`. Pictures
+embedded as base64 `data:` URLs are checked like files. A card also fails with `missing_asset` when
+a file it asks for is not there, and with `broken_asset` when an image or font cannot be used.
+
+An image fails when its data is incomplete. With Pillow it is also decoded in full, unless it is
+already over a size limit, and a picture a card loads that Pillow cannot decode (for example an AVIF
+or HEIC file it has no support for) is broken. Without Pillow only PNG, JPEG and GIF can be checked,
+so any other raster picture a card loads (WebP, BMP, TIFF, AVIF, HEIC, ICO) is broken, even a sound
+one. An image over a size limit is not opened for a preview or the contact sheet: its preview says
+`error`, and the sheet lists it under `skipped`.
+
+`--report`, `--contact-sheet` and `--mobile-preview-dir` never overwrite an input or a file that
+`visual-qa` did not write, and two outputs may not be the same file. Such a run stops with exit `1`
+before anything is checked or written. A report or PNG from a version before this rule carries no
+mark, so move it aside first. An output that a card loads is refused too, after the cards are
+inspected and before anything is written. An image that cannot be read or is damaged is a failed
+item; its preview says `error`, and the contact sheet lists it under `skipped`.
 
 ### What `release-package` refuses
 

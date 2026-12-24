@@ -6,6 +6,7 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* `linkedin visual-qa` no longer passes files it skipped or that are broken: it searches `media/`, `html/` and `--html-dir` at any depth, fails on symlinks and unreadable folders (`unchecked`), checks SVG cards at their own size, reports missing and damaged assets and incomplete images, and refuses to overwrite inputs or files it did not write. Reports and previews from earlier versions must be moved aside before writing to the same path.
 * `linkedin release-package` refuses to seal drifted docs, leftover files, failing or outdated reports, symlinks and stale posts, keeps the queue's exact text, adds `--approved-only`, and checks more when verifying (the manifest stays unsigned).
 * Campaign visual QA no longer passes unchecked or cut-off cards: add `status` (`not_executed` exits 3), a `clipped_text` check, per-package asset limits, scripts off, relative report paths with `sha256`, and one browser per batch.
 * Warn on repeated X-not-Y phrasing in a series; report a missing HowlProof working directory correctly.

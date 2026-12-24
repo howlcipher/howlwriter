@@ -6,13 +6,22 @@ unavailable.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import importlib.util
+import io
 import json
+import math
+import os
 import re
+import stat
+import struct
+import uuid
+import zlib
 from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import unquote, urlsplit
+from xml.etree import ElementTree
 
 from howlwriter.linkedin.content_checks import MAX_IMAGE_PIXELS, MIN_IMAGE_EDGE, image_info
 
@@ -25,6 +34,35 @@ except ImportError:  # pragma: no cover - tested via monkeypatching Image = None
 DEFAULT_ALLOWED_RATIOS: tuple[tuple[int, int], ...] = ((1, 1), (4, 5), (16, 9), (191, 100))
 DEFAULT_MAX_IMAGE_BYTES = 8 * 1024 * 1024
 DEFAULT_DOM_VIEWPORT: tuple[int, int] = (1080, 1350)
+CARD_SUFFIXES = (".html", ".htm", ".svg")
+IMAGE_SUFFIXES = (
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".avif", ".heic",
+)
+REPORT_SCHEMA = "howlwriter.linkedin_visual_qa/v1"
+MAX_SVG_SIDE = 8192
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_SOFTWARE = "howlwriter visual-qa"
+_DAMAGED = "image data is incomplete or damaged"
+_STRUCTURE_CHECKED = ("png", "jpeg", "gif")  # the types that can be checked without Pillow
+_ISOBMFF_BRANDS = (
+    b"avif", b"avis", b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1",
+)
+_NOT_RENDERED = (  # how the problems of an image that must not be opened for drawing start
+    "file not found",
+    "unreadable file",
+    "unsupported or corrupted image header",
+    "file size ",
+    "invalid dimensions ",
+    _DAMAGED,
+)
+# CSS pixels per unit for the absolute lengths an SVG root may declare.
+_SVG_UNITS = {
+    "": 1.0, "px": 1.0, "pt": 96 / 72, "pc": 16.0, "in": 96.0,
+    "cm": 96 / 2.54, "mm": 96 / 25.4, "q": 96 / 101.6,
+}
+_SVG_LENGTH_RE = re.compile(
+    r"\s*\+?((?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(px|pt|pc|in|cm|mm|q)?\s*", re.IGNORECASE
+)
 _PAGE_TIMEOUT_MS = 15_000
 _SCRIPT_NOTE = "card contains a script element; scripts were not run"
 _FILE_URL_RE = re.compile(r"file://[^\s\"'<>]*")
@@ -768,6 +806,296 @@ _DOM_QA_JS = r"""
 """
 
 
+# Images the browser cannot decode, and fonts it could not load. Kept apart from the layout
+# checks above.
+_ASSET_QA_JS = r"""
+async () => {
+  await document.fonts.ready;
+  const images = [];
+  for (const img of document.querySelectorAll("img")) {
+    const src = img.getAttribute("src");
+    if (src === null && !img.getAttribute("srcset") && !img.currentSrc) continue;
+    try {
+      await img.decode();
+    } catch (_err) {
+      images.push(img.currentSrc || (src ? img.src : ""));
+    }
+  }
+  const fonts = [];
+  for (const face of document.fonts) {
+    if (face.status === "error") fonts.push(face.family);
+  }
+  // Embedded images make no request, and a browser draws a truncated one without an error.
+  const embedded = new Set();
+  const note = (value) => {
+    for (const url of (value || "").match(/data:image\/[\w.+-]+;base64,[^"')]*/gi) || []) embedded.add(url);
+  };
+  for (const el of document.querySelectorAll("*")) {
+    if (el.localName === "img") note(el.currentSrc);
+    if (el.localName === "image" && el.href) note(el.href.baseVal);
+    for (const pseudo of [null, "::before", "::after"]) {
+      const style = getComputedStyle(el, pseudo);
+      for (const value of [style.backgroundImage, style.maskImage, style.borderImageSource, style.content]) {
+        note(value);
+      }
+    }
+  }
+  return { images, fonts, embedded: [...embedded] };
+}
+"""
+
+# True when the browser accepts these bytes as a font.
+_FONT_PROBE_JS = r"""
+async (encoded) => {
+  const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+  try {
+    await new FontFace("visual-qa-probe", bytes.buffer).load();
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
+"""
+
+
+def _png_chunks(data: bytes):
+    """Yield (tag, payload, crc_ok) for each whole chunk of a PNG, up to IEND."""
+    offset = len(_PNG_SIGNATURE)
+    while offset + 12 <= len(data):
+        (length,) = struct.unpack(">I", data[offset:offset + 4])
+        end = offset + 12 + length
+        if end > len(data):
+            return
+        tag = data[offset + 4:offset + 8]
+        payload = data[offset + 8:end - 4]
+        (crc,) = struct.unpack(">I", data[end - 4:end])
+        yield tag, payload, zlib.crc32(tag + payload) == crc
+        if tag == b"IEND":
+            return
+        offset = end
+
+
+def _png_complete(data: bytes) -> bool:
+    has_data = False
+    for index, (tag, payload, crc_ok) in enumerate(_png_chunks(data)):
+        if not crc_ok or (index == 0 and (tag != b"IHDR" or len(payload) != 13)):
+            return False
+        has_data = has_data or tag == b"IDAT"
+        if tag == b"IEND":
+            return has_data and not payload
+    return False
+
+
+def _jpeg_complete(data: bytes) -> bool:
+    """True when an end-of-image marker follows a start of scan. Segments are skipped whole, so
+    the end marker of an embedded thumbnail does not count."""
+    offset, scanned = 2, False
+    while True:
+        offset = data.find(b"\xff", offset)
+        if offset < 0 or offset + 1 >= len(data):
+            return False
+        marker = data[offset + 1]
+        if marker == 0xFF:
+            offset += 1
+        elif marker == 0xD9:
+            return scanned
+        elif marker in (0x00, 0x01) or 0xD0 <= marker <= 0xD8:
+            offset += 2
+        else:
+            if offset + 4 > len(data):
+                return False
+            (length,) = struct.unpack(">H", data[offset + 2:offset + 4])
+            if length < 2:
+                return False
+            scanned = scanned or marker == 0xDA
+            offset += 2 + length
+
+
+def _sniff(data: bytes) -> str | None:
+    """The raster format the first bytes announce, or None."""
+    if data.startswith(_PNG_SIGNATURE):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    if data[4:8] == b"ftyp" and data[8:12] in _ISOBMFF_BRANDS:
+        return "isobmff"
+    if data[:2] == b"BM" and data[6:10] == b"\x00\x00\x00\x00":
+        return "bmp"
+    if data[:4] in (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+"):
+        return "tiff"
+    if data[:4] == b"\x00\x00\x01\x00":
+        return "ico"
+    return None
+
+
+def _image_complete(data: bytes, *, decode: bool = True) -> bool:
+    """Whether the file holds the whole image. With Pillow (and `decode`), every frame is decoded.
+
+    Without Pillow only PNG, JPEG and GIF can be checked, so no other type counts as complete.
+    """
+    kind = _sniff(data)
+    if kind in _STRUCTURE_CHECKED and image_info(data) is None:
+        return False
+    if kind == "png" and not _png_complete(data):
+        return False
+    if kind == "jpeg" and not _jpeg_complete(data):
+        return False
+    if kind == "gif" and not data.rstrip(b"\x00").endswith(b";"):
+        return False
+    if not decode:
+        return True
+    if Image is None:
+        return kind in _STRUCTURE_CHECKED  # anything else is unverified
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            for frame in range(getattr(im, "n_frames", 1)):
+                im.seek(frame)
+                im.load()
+    except Exception:  # including a type this Pillow cannot read: unverified is not complete
+        return False
+    return True
+
+
+def _broken_image(path: Path, data: bytes) -> bool:
+    """Whether a file a card loads is an image (by content or name) that is not usable."""
+    suffix = path.name.lower()
+    if suffix.endswith(".svg"):
+        return _svg_root(data) is None
+    if _sniff(data) is None:
+        if not suffix.endswith(IMAGE_SUFFIXES):
+            return False
+        if suffix.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")):
+            return True
+    return not _image_complete(data)
+
+
+def _write_atomic(target: Path, data: bytes) -> None:
+    """Replace `target` in one step through a temporary file next to it."""
+    temporary = target.parent / f".{uuid.uuid4().hex}.tmp"
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(temporary, "xb") as handle:
+                handle.write(data)
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+    except OSError as error:
+        raise ValueError(f"cannot write {target.name} ({type(error).__name__})") from None
+
+
+def _save_png(image: Any, target: Path) -> None:
+    """Write a PNG marked as made by this command, so a later run may replace it."""
+    from PIL.PngImagePlugin import PngInfo
+
+    marker = PngInfo()
+    marker.add_text("Software", _SOFTWARE)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG", optimize=True, pnginfo=marker)
+    _write_atomic(target, buffer.getvalue())
+
+
+def _written_by_us(path: Path) -> bool:
+    """Whether an existing file is a report or PNG that this command wrote."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return False
+    if data.startswith(_PNG_SIGNATURE):
+        wanted = b"Software\x00" + _SOFTWARE.encode("ascii")
+        return any(tag == b"tEXt" and payload == wanted for tag, payload, _crc in _png_chunks(data))
+    try:
+        report = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(report, dict) and report.get("schema") == REPORT_SCHEMA
+
+
+def _same_target(first: Path, second: Path) -> bool:
+    if os.path.realpath(first) == os.path.realpath(second):
+        return True
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return False
+
+
+def _check_outputs(inputs: Sequence[Path], outputs: Sequence[Path]) -> None:
+    """Raise ValueError if writing `outputs` could destroy anything. Writes nothing."""
+    for index, output in enumerate(outputs):
+        if any(_same_target(output, source) for source in inputs):
+            raise ValueError(f"refusing to write {output}: it is one of the inputs")
+        real = Path(os.path.realpath(output))
+        for other in outputs[index + 1:]:
+            other_real = Path(os.path.realpath(other))
+            if _same_target(output, other) or real in other_real.parents or other_real in real.parents:
+                raise ValueError(f"refusing to write {output}: it collides with another output, {other}")
+        if os.path.lexists(output) and not _written_by_us(output):
+            raise ValueError(f"refusing to overwrite {output}: visual-qa did not write it")
+        parent = next((p for p in Path(os.path.abspath(output)).parents if os.path.lexists(p)), None)
+        if parent is not None and not parent.is_dir():
+            raise ValueError(f"refusing to write {output}: {parent} is not a directory")
+
+
+def _preview_names(labels: Sequence[str]) -> list[str]:
+    """One preview file name per label, never the same twice (ignoring letter case)."""
+    used: set[str] = set()
+    names: list[str] = []
+    for label in labels:
+        raw = label.encode("utf-8", "surrogateescape")
+        if len(raw) > 200:
+            label = f"{raw[:180].decode('utf-8', 'ignore')}-{hashlib.sha256(raw).hexdigest()[:8]}"
+        name, number = f"{label}_mobile.png", 2
+        while name.casefold() in used:
+            name, number = f"{label}-{number}_mobile.png", number + 1
+        used.add(name.casefold())
+        names.append(name)
+    return names
+
+
+def _broken_data_image(url: str) -> bool:
+    """Whether a base64 ``data:image/`` URL holds an image that is not usable."""
+    header, _comma, encoded = url.partition(",")
+    encoded = "".join(unquote(encoded).split())
+    try:
+        data = base64.b64decode(encoded + "=" * (-len(encoded) % 4), validate=True)
+    except ValueError:
+        return True
+    if "svg" in header.lower():
+        return _svg_root(data) is None
+    return not data or not _image_complete(data)
+
+
+def _svg_root(data: bytes) -> ElementTree.Element | None:
+    """The root element of a file that browsers draw as SVG, else None.
+
+    Without well-formed XML and the SVG namespace they show an error page or the source text,
+    and no layout check objects to either.
+    """
+    try:
+        root = ElementTree.fromstring(data)
+    except (ElementTree.ParseError, LookupError, ValueError):
+        return None
+    return root if root.tag == "{http://www.w3.org/2000/svg}svg" else None
+
+
+def _svg_canvas(root: ElementTree.Element) -> tuple[float, float] | None:
+    """The size in pixels of an SVG whose root has absolute width and height, else None."""
+    sides: list[float] = []
+    for name in ("width", "height"):
+        match = _SVG_LENGTH_RE.fullmatch(root.get(name, ""))
+        if match is None:
+            return None
+        sides.append(float(match.group(1)) * _SVG_UNITS[(match.group(2) or "").lower()])
+    return (sides[0], sides[1]) if min(sides) > 0 else None
+
+
 def pillow_available() -> bool:
     """Return True when Pillow's Image and ImageDraw modules are available."""
     return Image is not None and ImageDraw is not None
@@ -890,24 +1218,111 @@ def _asset_problem(url: str, card: Path, root: Path) -> str | None:
     return f"blocked_asset: {name} (outside the card's asset root)"
 
 
+def _asset_path(url: str) -> Path | None:
+    """The resolved file behind a ``file:`` URL, or None for anything else."""
+    parts = urlsplit(url)
+    if parts.scheme != "file":
+        return None
+    try:
+        return Path(unquote(parts.path)).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _asset_name(target: Path, root: Path) -> str:
+    return target.relative_to(root).as_posix() if root in target.parents else target.name
+
+
+def _is_regular_file(path: Path) -> bool:
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except (OSError, ValueError):
+        return False
+
+
+def _check_assets(page: Any, card: Path, root: Path, fonts: set[Path], refused_font: bool) -> list[str]:
+    """Problems with images and fonts that only the browser can see, after the page loaded."""
+    problems: list[str] = []
+    for frame in getattr(page, "frames", None) or [page]:
+        found = frame.evaluate(_ASSET_QA_JS)
+        for url in found.get("images", []):
+            if not url:
+                problems.append("broken_asset: empty src")
+            elif url.startswith("data:"):
+                problems.append("broken_asset: data: URL")
+            elif _asset_problem(url, card, root) is None:
+                target = _asset_path(url)
+                if target is None:
+                    problems.append(f"broken_asset: {_file_name(url)}")
+                elif _is_regular_file(target):  # a missing file is already reported
+                    problems.append(f"broken_asset: {_asset_name(target, root)}")
+        if any(_broken_data_image(url) for url in found.get("embedded", [])):
+            problems.append("broken_asset: data: URL")
+        families = found.get("fonts", [])
+        if not families:
+            continue
+        damaged = []
+        for path in sorted(fonts):
+            try:
+                encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+            except OSError:
+                encoded = ""
+            if not frame.evaluate(_FONT_PROBE_JS, encoded):
+                damaged.append(f"broken_asset: {_asset_name(path, root)}")
+        # A face without a damaged file of its own (a data: URL, say) is named by family.
+        if not damaged and not refused_font:
+            damaged = [f"broken_asset: font {family}" for family in families]
+        problems += damaged
+    return problems
+
+
 def _inspect_card(
     browser: Any,
     card: Path,
     root: Path,
     size: tuple[int, int],
     blocked: list[str],
+    requested: set[Path],
 ) -> tuple[dict[str, Any], bool]:
-    """Load one card in a fresh context; return (checks, has_script). Refusals go to `blocked`."""
+    """Load one card in a fresh context; return (checks, has_script).
+
+    Refusals go to `blocked`, and every local file the card asks for to `requested`.
+    """
     width, height = size
 
-    def _guard(route: Any) -> None:
-        problem = _asset_problem(route.request.url, card, root)
-        if problem is None:
-            route.continue_()
-            return
+    fonts: set[Path] = set()
+    refused_font = False
+
+    def _note(problem: str) -> None:
         if problem not in blocked:
             blocked.append(problem)
-        route.abort()
+
+    def _guard(route: Any) -> None:
+        nonlocal refused_font
+        url = route.request.url
+        asked = _asset_path(url)
+        if asked is not None:
+            requested.add(asked)
+        is_font = getattr(route.request, "resource_type", "") == "font"
+        problem = _asset_problem(url, card, root)
+        target = _asset_path(url) if problem is None else None
+        if target is not None and not _is_regular_file(target):
+            problem = f"missing_asset: {_asset_name(target, root)}"
+        if problem is not None:
+            refused_font = refused_font or is_font
+            _note(problem)
+            route.abort()
+            return
+        if target is not None:
+            if is_font:
+                fonts.add(target)
+            try:
+                broken = _broken_image(target, target.read_bytes())
+            except OSError:
+                broken = True
+            if broken:
+                _note(f"broken_asset: {_asset_name(target, root)}")
+        route.continue_()
 
     context = browser.new_context(
         viewport={"width": width, "height": height},
@@ -921,6 +1336,9 @@ def _inspect_card(
         page.set_default_navigation_timeout(_PAGE_TIMEOUT_MS)
         page.goto(card.as_uri(), wait_until="load")
         has_script = bool(page.evaluate("() => document.querySelector('script') !== null"))
+        # First, so that fonts have finished loading before the layout is measured.
+        for problem in _check_assets(page, card, root, fonts, refused_font):
+            _note(problem)
         checks = page.evaluate(_DOM_QA_JS, {"width": width, "height": height, "tolerance": 1.0})
     finally:
         context.close()
@@ -933,13 +1351,16 @@ def check_html_dom_qa(
     viewport: tuple[int, int] = DEFAULT_DOM_VIEWPORT,
     asset_root: Path | None = None,
     _session: _BrowserSession | None = None,
+    _requested: set[Path] | None = None,
 ) -> dict[str, Any]:
     """Run offline headless-Chromium DOM-QA checks on a local HTML/SVG file.
 
     Checks viewport overflow, cut-off text, label overlaps, line-label collisions,
     and SVG pill-box overlaps against polyline/path segments, with the card's own
     scripts disabled. The card and every file it loads must lie below `asset_root`
-    (default: its parent directory); anything else is a ``blocked_asset`` problem. Degrades
+    (default: its parent directory); anything else is a ``blocked_asset`` problem. A file that
+    is not there is ``missing_asset``; an image or font that cannot be used is ``broken_asset``.
+    An SVG with absolute width and height is checked at that size, not at `viewport`. Degrades
     cleanly with ``status="skipped"`` and ``reason="playwright_unavailable"`` when
     Playwright or Chromium is unavailable.
     """
@@ -968,6 +1389,27 @@ def check_html_dom_qa(
         return _rejected(f"blocked_asset: {html_path.name} (path cannot be resolved)")
     if root not in card.parents:
         return _rejected(f"blocked_asset: {html_path.name} (outside the card's asset root)")
+
+    try:
+        data = card.read_bytes()
+    except OSError as error:
+        return _rejected(f"unreadable file ({type(error).__name__})")
+    if not data.strip():
+        return _rejected("file is empty")
+    canvas = None
+    if html_path.suffix.lower() == ".svg":
+        svg = _svg_root(data)
+        if svg is None:
+            return _rejected("not a usable SVG (malformed XML, or no svg root in the SVG namespace)")
+        canvas = _svg_canvas(svg)
+    if canvas is not None:
+        if all(math.isfinite(side) for side in canvas):
+            width, height = (max(1, math.ceil(side - 1e-6)) for side in canvas)
+            vp_dict = {"width": width, "height": height}
+        if max(canvas) > MAX_SVG_SIDE:
+            return _rejected(
+                f"svg canvas {canvas[0]:g}x{canvas[1]:g} has a side above {MAX_SVG_SIDE}px"
+            )
 
     if not playwright_available():
         return {
@@ -1013,7 +1455,8 @@ def check_html_dom_qa(
             }
         if not browser.is_connected():
             return _failed("dom qa execution error: the browser disconnected")
-        checks, has_script = _inspect_card(browser, card, root, (width, height), blocked)
+        requested = _requested if _requested is not None else set()
+        checks, has_script = _inspect_card(browser, card, root, (width, height), blocked, requested)
         if hashlib.sha256(card.read_bytes()).hexdigest() != digest:
             return _failed("card file changed while it was being checked")
     except Exception as error:
@@ -1062,6 +1505,7 @@ def run_dom_qa(
     viewport: tuple[int, int] = DEFAULT_DOM_VIEWPORT,
     output_path: Path | None = None,
     asset_root: Path | None = None,
+    _requested: set[Path] | None = None,
 ) -> dict[str, Any]:
     """Run DOM-QA across a sequence of (label, html_path) pairs, using one browser."""
     width, height = _validate_viewport(viewport)
@@ -1084,7 +1528,8 @@ def run_dom_qa(
         try:
             for label, path in entries:
                 res = check_html_dom_qa(
-                    path, viewport=(width, height), asset_root=asset_root, _session=session
+                    path, viewport=(width, height), asset_root=asset_root, _session=session,
+                    _requested=_requested,
                 )
                 items.append({"label": label, **res})
         finally:
@@ -1135,15 +1580,18 @@ def check_image_dimensions(
     allowed_ratios: tuple[tuple[int, int], ...] = DEFAULT_ALLOWED_RATIOS,
     ratio_tolerance: float = 0.03,
 ) -> dict[str, Any]:
-    """Validate image container dimensions, byte size, and aspect ratio without requiring Pillow."""
+    """Validate image dimensions, byte size, aspect ratio and completeness.
+
+    Pillow is not required; with it the image is also decoded, unless a size limit failed.
+    """
     problems: list[str] = []
-    if not path.is_file():
-        return {
-            "path": str(path),
-            "passed": False,
-            "problems": ["file not found"],
-        }
     try:
+        if not path.is_file():
+            return {
+                "path": str(path),
+                "passed": False,
+                "problems": ["file not found"],
+            }
         data = path.read_bytes()
     except OSError as error:
         return {
@@ -1168,6 +1616,7 @@ def check_image_dimensions(
         }
 
     kind, width, height = info
+    too_large = size_bytes > max_bytes or width * height > MAX_IMAGE_PIXELS
     if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
         problems.append(f"invalid dimensions {width}x{height}")
     else:
@@ -1182,6 +1631,9 @@ def check_image_dimensions(
             )
             if not matched:
                 problems.append(f"aspect ratio {width}:{height} ({actual_ratio:.3f}) not in allowed set")
+
+    if not _image_complete(data, decode=not too_large):
+        problems.append(_DAMAGED)
 
     return {
         "path": str(path),
@@ -1212,19 +1664,25 @@ def generate_mobile_preview(
         }
     if width <= 0:
         raise ValueError("preview width must be positive")
-    if not image_path.is_file():
+
+    def _error(reason: str) -> dict[str, Any]:
         return {
             "status": "error",
-            "reason": "source_missing",
+            "reason": reason,
             "source": str(image_path),
             "output": str(output_path),
         }
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with Image.open(image_path) as im:  # type: ignore[union-attr]
-        rgb = im.convert("RGB")
-        target_height = max(1, int(round(rgb.height * (width / rgb.width))))
-        resized = rgb.resize((width, target_height), Image.Resampling.LANCZOS)
-        resized.save(output_path, format="PNG", optimize=True)
+
+    try:
+        if not image_path.is_file():
+            return _error("source_missing")
+        with Image.open(image_path) as im:  # type: ignore[union-attr]
+            rgb = im.convert("RGB")
+            target_height = max(1, int(round(rgb.height * (width / rgb.width))))
+            resized = rgb.resize((width, target_height), Image.Resampling.LANCZOS)
+            _save_png(resized, output_path)
+    except Exception as error:
+        return _error(f"{type(error).__name__}: {_scrub_error(error, [image_path, output_path])}")
     return {
         "status": "ok",
         "source": str(image_path),
@@ -1242,9 +1700,15 @@ def build_contact_sheet(
     thumb_width: int = 360,
     padding: int = 16,
     background: str = "#F2F5F8",
+    skipped: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Build a labeled contact sheet image from (label, path) pairs, degrading without Pillow."""
-    if not entries:
+    """Build a labeled contact sheet image from (label, path) pairs, degrading without Pillow.
+
+    Images that cannot be opened are left out and named under ``skipped``, after the labels
+    the caller already passes there.
+    """
+    left_out = list(skipped)
+    if not entries and not left_out:
         return {"status": "skipped", "reason": "no_entries", "output": str(output_path)}
     if not pillow_available():
         return {
@@ -1252,6 +1716,7 @@ def build_contact_sheet(
             "reason": "pillow_unavailable",
             "output": str(output_path),
             "count": len(entries),
+            "skipped": left_out,
         }
     if columns <= 0 or thumb_width <= 0:
         raise ValueError("columns and thumb_width must be positive")
@@ -1259,11 +1724,21 @@ def build_contact_sheet(
     thumbs: list[tuple[str, Any]] = []
     max_h = 1
     for label, path in entries:
-        with Image.open(path) as im:  # type: ignore[union-attr]
-            rgb = im.convert("RGB")
-            th = max(1, int(round(rgb.height * (thumb_width / rgb.width))))
-            thumbs.append((label, rgb.resize((thumb_width, th), Image.Resampling.LANCZOS)))
-            max_h = max(max_h, th)
+        try:
+            with Image.open(path) as im:  # type: ignore[union-attr]
+                rgb = im.convert("RGB")
+                th = max(1, int(round(rgb.height * (thumb_width / rgb.width))))
+                thumbs.append((label, rgb.resize((thumb_width, th), Image.Resampling.LANCZOS)))
+                max_h = max(max_h, th)
+        except Exception:
+            left_out.append(label)
+    if not thumbs:
+        return {
+            "status": "skipped",
+            "reason": "no_usable_images",
+            "output": str(output_path),
+            "skipped": left_out,
+        }
 
     caption_h = 24
     cell_h = max_h + caption_h
@@ -1280,14 +1755,14 @@ def build_contact_sheet(
         draw.text((x, y), label, fill="#132238")
         sheet.paste(thumb, (x, y + caption_h))
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(output_path, format="PNG", optimize=True)
+    _save_png(sheet, output_path)
     return {
         "status": "ok",
         "output": str(output_path),
         "width": sheet_w,
         "height": sheet_h,
         "count": len(thumbs),
+        "skipped": left_out,
     }
 
 
@@ -1366,16 +1841,42 @@ def build_qa_report(
     allowed_ratios: tuple[tuple[int, int], ...] = DEFAULT_ALLOWED_RATIOS,
     base_dir: Path | None = None,
     asset_root: Path | None = None,
+    unchecked: Sequence[tuple[Path, str]] | None = None,
 ) -> dict[str, Any]:
     """Run image checks, optional previews/sheet, and optional HTML DOM-QA into a JSON report.
 
     ``status`` is "passed", "failed" or "not_executed" (nothing failed, but HTML cards
     were not all checked, or nothing was checked at all); ``passed`` is true only for
-    "passed". Recorded and quoted paths are relative to `base_dir`, or bare file names outside it.
+    "passed". `unchecked` lists (path, reason) for what the caller could not look at; any
+    entry fails the report. Recorded and quoted paths are relative to `base_dir`, or bare
+    file names outside it. Raises ValueError, before anything is checked or written, when an
+    output is an input, two outputs collide, or an output is a file this command did not write.
+    It also raises, after the cards are inspected and before anything is written, when a card
+    loads an output.
     """
+    previews: list[Path] = []
+    if mobile_preview_dir is not None:
+        names = _preview_names([label for label, _path in entries])
+        previews = [mobile_preview_dir / name for name in names]
+    outputs = [p for p in (output_path, contact_sheet_path) if p is not None] + previews
+    _check_outputs([path for _label, path in [*entries, *(html_entries or [])]], outputs)
+
+    # Cards first: what they load is only known afterwards, and must not be overwritten.
+    requested: set[Path] = set()
+    dom_qa: dict[str, Any] | None = None
+    if html_entries is not None:
+        dom_qa = run_dom_qa(
+            html_entries, viewport=viewport, asset_root=asset_root, _requested=requested
+        )
+        for output in outputs:
+            if any(_same_target(output, asked) for asked in requested):
+                raise ValueError(f"refusing to write {output}: a card loads it")
+
     items: list[dict[str, Any]] = []
+    usable: list[tuple[str, Path]] = []
+    unusable: list[str] = []
     passed = True
-    for label, path in entries:
+    for index, (label, path) in enumerate(entries):
         dim = check_image_dimensions(
             path,
             min_edge=min_edge,
@@ -1383,34 +1884,65 @@ def build_qa_report(
             allowed_ratios=allowed_ratios,
         )
         item: dict[str, Any] = {"label": label, **dim}
-        if mobile_preview_dir is not None:
-            item["mobile_preview"] = generate_mobile_preview(
-                path, mobile_preview_dir / f"{label}_mobile.png"
-            )
-        if not dim["passed"]:
-            passed = False
+        # Neither a broken image nor one over a size limit is opened again for a preview or sheet.
+        broken = next((p for p in dim["problems"] if p.startswith(_NOT_RENDERED)), None)
+        if broken is None:
+            usable.append((label, path))
+        else:
+            unusable.append(label)
+        if previews:
+            if broken is not None and pillow_available():
+                preview = {
+                    "status": "error",
+                    "reason": "source_missing" if broken == "file not found" else broken,
+                    "source": str(path),
+                    "output": str(previews[index]),
+                }
+            else:
+                preview = generate_mobile_preview(path, previews[index])
+            item["mobile_preview"] = preview
+            if preview["status"] == "error" and item["passed"]:
+                item["passed"] = False
+                item["problems"].append(f"mobile preview failed: {preview['reason']}")
+        passed = passed and item["passed"]
         items.append(item)
 
     sheet_result: dict[str, Any] | None = None
     if contact_sheet_path is not None:
-        valid_entries = [(label, path) for label, path in entries if path.is_file()]
-        sheet_result = build_contact_sheet(valid_entries, contact_sheet_path)
+        sheet_result = build_contact_sheet(usable, contact_sheet_path, skipped=unusable)
+        for item in items:
+            label = item["label"]
+            if item["passed"] and label not in unusable and label in sheet_result.get("skipped", []):
+                item["passed"] = passed = False
+                item["problems"].append("left out of the contact sheet: the image cannot be opened")
 
     report: dict[str, Any] = {
+        "schema": REPORT_SCHEMA,
         "pillow_available": pillow_available(),
         "passed": passed,
         "count": len(items),
         "items": items,
         "contact_sheet": sheet_result,
+        "unchecked": [],
     }
+    base = base_dir.resolve() if base_dir is not None else None
+    named: set[Path] = set()
+    for path, reason in unchecked or ():
+        # The parent is resolved, not the entry itself: a symlink is named, not its target.
+        where = path.parent.resolve() / path.name
+        if where in named:  # found by more than one search
+            continue
+        named.add(where)
+        inside = base is not None and base in where.parents
+        shown = where.relative_to(base).as_posix() if inside else path.name or "."
+        report["unchecked"].append({"path": shown, "reason": reason})
 
-    if html_entries is not None:
-        dom_qa = run_dom_qa(html_entries, viewport=viewport, asset_root=asset_root)
+    if dom_qa is not None:
         report["playwright_available"] = dom_qa["playwright_available"]
         report["dom_qa"] = dom_qa
 
     dom_status = report["dom_qa"]["status"] if html_entries else None
-    if not passed or dom_status == "failed":
+    if not passed or dom_status == "failed" or report["unchecked"]:
         status = "failed"
     elif html_entries and dom_status != "ok":
         status = "not_executed"
@@ -1427,12 +1959,15 @@ def build_qa_report(
     _make_portable(report, base_dir, checked)
 
     if output_path is not None:
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        _write_atomic(output_path, (json.dumps(report, indent=2) + "\n").encode("utf-8"))
     return report
 
 
 __all__ = [
+    "CARD_SUFFIXES",
+    "IMAGE_SUFFIXES",
+    "MAX_SVG_SIDE",
+    "REPORT_SCHEMA",
     "DEFAULT_ALLOWED_RATIOS",
     "DEFAULT_DOM_VIEWPORT",
     "DEFAULT_MAX_IMAGE_BYTES",

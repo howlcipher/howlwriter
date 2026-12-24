@@ -2,6 +2,23 @@
 
 Newest entry first. Read this and `ROADMAP.md` at the start of every session.
 
+## 2026-12-24: Visual QA looks at every input and overwrites nothing of yours
+
+- `media/`, `html/` and `--html-dir` are searched at any depth and in any letter case. Symlinks and
+  folders that cannot be listed are recorded as `unchecked` and fail the run.
+- Cards fail on missing or damaged pictures, stylesheets, backgrounds and fonts. Images must be
+  complete, not just have a good header. SVG cards are checked at their own size.
+- Outputs are refused before anything runs if they would hit an input, each other, or a file this
+  command did not write. Older reports and previews have no mark and must be moved aside.
+- `--package-dir` is searched even when other inputs are named. Images over a size limit are never
+  opened for previews or the contact sheet.
+- An output that a card loads is refused.
+- Empty cards, SVG files that browsers do not draw, and damaged pictures in `data:` URLs fail. The
+  browser itself reports none of them: it shows an error page, the source text, or half a picture.
+- Without Pillow, only PNG, JPEG and GIF can be checked. Any other raster picture a card loads
+  fails.
+- Still open: a cut-off picture or drawing is not caught.
+
 ## 2026-12-24: Release package refuses what it cannot vouch for
 
 - `release-package` now refuses drifted derived documents, leftover files, reports that do not say
