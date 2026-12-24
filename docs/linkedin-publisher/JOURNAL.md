@@ -2,6 +2,18 @@
 
 Newest entry first. Read this and `ROADMAP.md` at the start of every session.
 
+## 2026-12-24: Release package refuses what it cannot vouch for
+
+- `release-package` now refuses drifted derived documents, leftover files, reports that do not say
+  pass or are outdated, symlinks, stale or multi-media posts and series errors. See the README.
+- `--from-repo` keeps the queue's exact text and records state, approval and `queue_fingerprint`;
+  `--approved-only` narrows the package. The manifest layout changed (`derived_documents`,
+  `reports`, no `exclude_relpaths`), so packages sealed earlier must be sealed again.
+- Only files listed in `CREATED_BY_HOWLWRITER.json` may be written again. A manifest entry or a
+  familiar header no longer counts, so files already in a package are left alone. A hand edit ends
+  that permission, except that `--generate-docs` renews a derived document whose header is intact.
+- The manifest is not signed: it shows that a package is unchanged since sealing, not who sealed it.
+
 ## 2026-12-24: Campaign visual QA correctness
 
 - A QA run that did not check every card is `not_executed`, not a pass: `visual-qa` exits 3 and
@@ -10,8 +22,8 @@ Newest entry first. Read this and `ROADMAP.md` at the start of every session.
   so a cut-off image or drawing is not caught.
 - Cards run with scripts off and may load only files below their asset root. Report paths are
   relative or bare names, with `sha256` for each checked image and card.
-- Open: `release-package` does not yet pass `asset_root` or `base_dir` to `build_qa_report`, so a
-  card there cannot load `../media/...` and its report records bare file names.
+- `release-package` passes its package directory as `asset_root` and `base_dir`, so a card there
+  can load `../media/...` and its report names files relative to the package.
 
 ## 2026-12-24: Contrast phrasing across a series, and HowlProof start errors
 

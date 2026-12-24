@@ -11,13 +11,19 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
 from howlwriter.linkedin.approval import ApprovalService
 from howlwriter.linkedin.checks import has_errors
-from howlwriter.linkedin.content_checks import MIN_IMAGE_EDGE
+from howlwriter.linkedin.content_checks import (
+    CHECK_ERROR,
+    MIN_IMAGE_EDGE,
+    check_series_diversity,
+    run_guarded,
+)
 from howlwriter.linkedin.models import (
     IllegalTransitionError,
     LifecycleState,
@@ -30,9 +36,14 @@ from howlwriter.linkedin.howlproof import EXECUTABLE_ENV, HowlProofAdapter, find
 from howlwriter.linkedin.config import ConfigError
 from howlwriter.linkedin.release_package import (
     CampaignPostSpec,
-    _resolve_inside,
-    _resolve_writable_inside,
+    discard_stale_manifest,
+    preflight_campaign,
+    reserved_paths,
+    resolve_inside,
+    resolve_writable_inside,
     seal_and_verify_campaign,
+    stale_manifest_guard,
+    write_package_files,
 )
 from howlwriter.linkedin.service import DEFAULT, KEEP, OperationRefused, QueueService
 from howlwriter.linkedin.store import PostNotFoundError, QueueStore, StoreError
@@ -288,6 +299,11 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
         help="Materialize active queue posts from --repo into --package-dir before sealing.",
     )
     release.add_argument(
+        "--approved-only",
+        action="store_true",
+        help="With --from-repo, package only posts that have a current approval.",
+    )
+    release.add_argument(
         "--generate-docs",
         action="store_true",
         help="Generate ALL_POSTS.md and CALENDAR.md from canonical post.txt files before sealing.",
@@ -302,7 +318,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
         action="append",
         default=[],
         metavar="RELPATH",
-        help="Relative report path inside --package-dir that must exist before sealing (repeatable).",
+        help="Relative report path inside --package-dir that must pass before sealing (repeatable).",
     )
     release.add_argument(
         "--manifest",
@@ -922,6 +938,12 @@ def _load_campaign_specs(spec_path: Path) -> list[CampaignPostSpec]:
     return specs
 
 
+def _quoted_strings(spec_path: Path) -> list[str]:
+    """Every quoted string of a spec that cannot be used, readable as JSON or not."""
+    text = spec_path.read_text(encoding="utf-8", errors="replace").replace("\\/", "/")
+    return re.findall(r'"([^"\n]+)"', text)
+
+
 def _paths_overlap(first: Path, second: Path) -> bool:
     return first == second or first in second.parents or second in first.parents
 
@@ -943,15 +965,33 @@ def _reject_symlink_ancestors(path: Path, label: str) -> None:
             raise ValueError(f"{label} must not live beneath a symlink: {probe}")
 
 
-def _materialize_from_repo(args: argparse.Namespace, package_dir: Path) -> list[CampaignPostSpec]:
+def _check_from_repo_location(args: argparse.Namespace, package_dir: Path) -> None:
+    """Refuse a package directory that is, or touches, the repository."""
     store = _store(args)
     _reject_symlink_ancestors(package_dir, "--package-dir")
     lex_pkg = Path(os.path.abspath(package_dir))
     lex_repo = Path(os.path.abspath(store.root))
-    repo_root = store.root.resolve()
-    pkg_resolved = package_dir.resolve()
-    if _paths_overlap(lex_pkg, lex_repo) or _paths_overlap(pkg_resolved, repo_root):
+    if _paths_overlap(lex_pkg, lex_repo) or _paths_overlap(package_dir.resolve(), store.root.resolve()):
         raise ValueError("--package-dir must be strictly separate from --repo")
+
+
+_MAY_BE_ON_LINKEDIN = frozenset(
+    state.value
+    for state in (
+        LifecycleState.PUBLISHING,
+        LifecycleState.PUBLISHED,
+        LifecycleState.FAILED,
+        LifecycleState.UNCERTAIN,
+    )
+)
+
+
+def _materialize_from_repo(
+    args: argparse.Namespace, package_dir: Path
+) -> tuple[list[CampaignPostSpec], dict[str, bytes], list[Post]]:
+    """Plan the package for the queue's posts: (specs, file contents, posts). Writes nothing."""
+    store = _store(args)
+    repo_root = store.root.resolve()
 
     snapshot = store.load_snapshot()
     if snapshot.invalid:
@@ -963,20 +1003,34 @@ def _materialize_from_repo(args: argparse.Namespace, package_dir: Path) -> list[
     )
     if not active:
         raise ValueError("no active posts in repository to package")
+    if args.approved_only:
+        active = [p for p in active if p.approval_is_current]
+        if not active:
+            raise ValueError("no post with a current approval to package")
 
-    package_dir.mkdir(parents=True, exist_ok=True)
     repo_media_root = repo_root / "media"
     claimed_media: dict[str, bytes] = {}
+    planned: dict[str, bytes] = {}
     specs: list[CampaignPostSpec] = []
 
+    def plan(rel: str, data: bytes) -> None:
+        resolve_writable_inside(package_dir, rel)
+        planned[rel] = data
+
     for post in active:
+        if not post.fingerprint_is_current:
+            raise ValueError(
+                f"post {post.id} was changed outside the queue: its content fingerprint is stale"
+            )
+        if len(post.media) > 1:
+            raise ValueError(f"post {post.id} has more than one media file; a package holds one")
         post_rel = f"POSTS/{post.id}/post.txt"
-        post_target = _resolve_writable_inside(package_dir, post_rel)
-        post_target.parent.mkdir(parents=True, exist_ok=True)
-        post_target.write_text(post.text.rstrip("\n") + "\n", encoding="utf-8")
+        # Exactly as stored: the package carries the text an approval covers.
+        plan(post_rel, post.text.encode("utf-8"))
 
         media_rel: str | None = None
         alt_rel: str | None = None
+        queue_media_path: str | None = None
         if post.media:
             media = post.media[0]
             raw_media_path = repo_root / media.path
@@ -1000,14 +1054,11 @@ def _materialize_from_repo(args: argparse.Namespace, package_dir: Path) -> list[
                     suffix += 1
             claimed_media[dest_name] = media_bytes
             media_rel = f"media/{dest_name}"
-            media_target = _resolve_writable_inside(package_dir, media_rel)
-            media_target.parent.mkdir(parents=True, exist_ok=True)
-            media_target.write_bytes(media_bytes)
+            plan(media_rel, media_bytes)
+            queue_media_path = media.path
 
             alt_rel = f"POSTS/{post.id}/alt_text.txt"
-            alt_target = _resolve_writable_inside(package_dir, alt_rel)
-            alt_target.parent.mkdir(parents=True, exist_ok=True)
-            alt_target.write_text(media.alt_text.rstrip("\n") + "\n", encoding="utf-8")
+            plan(alt_rel, media.alt_text.encode("utf-8"))
 
         specs.append(
             CampaignPostSpec(
@@ -1017,12 +1068,74 @@ def _materialize_from_repo(args: argparse.Namespace, package_dir: Path) -> list[
                 media_path=media_rel,
                 alt_text_path=alt_rel,
                 scheduled_date=post.scheduled_date,
+                state=post.state.value,
+                approval_current=post.approval_is_current,
+                queue_fingerprint=post.content_fingerprint,
+                queue_media_path=queue_media_path,
             )
         )
-    return specs
+    return specs, planned, active
+
+
+def _state_notices(posts: list[CampaignPostSpec]) -> list[str]:
+    notices: list[str] = []
+    for spec in posts:
+        if spec.approval_current is False:
+            notices.append(f"not approved: {spec.id} (state {spec.state}) has no current approval")
+        if spec.state in _MAY_BE_ON_LINKEDIN:
+            notices.append(f"WARNING: {spec.id} is {spec.state}; it may already be on LinkedIn")
+    return notices
+
+
+def _release_detail_lines(result: dict) -> list[str]:
+    lines = [f"  {notice}" for notice in result.get("notices", [])]
+    series = result.get("series_diversity")
+    if series:
+        for finding in series["findings"]:
+            lines.append(
+                f"  series {finding['severity'].upper()} {finding['code']}: {finding['message']}"
+            )
+    for report in result.get("reports", []):
+        if report["outcome"] == "not_machine_readable":
+            lines.append(f"  report not_machine_readable (not judged): {report['path']}")
+    return lines
+
+
+def _release_refused(
+    args: argparse.Namespace,
+    manifest_path: Path,
+    errors: list[str],
+    details: dict,
+    *,
+    headline: str | None = None,
+) -> int:
+    """Emit a blocked result for a refusal found before the seal."""
+    payload = {
+        "ok": False,
+        "sealed": False,
+        "manifest_path": str(manifest_path),
+        "generated_docs": None,
+        "missing_reports": [],
+        "reports": [],
+        "verification": None,
+        "negative_controls": [],
+        "errors": errors,
+        **details,
+    }
+    lines = [f"release-package: BLOCKED ({headline or f'{args.manifest} was not sealed'})"]
+    lines += _release_detail_lines(payload)
+    if payload["missing_reports"]:
+        lines.append(f"  missing reports: {', '.join(payload['missing_reports'])}")
+    lines += [f"  ERROR: {err}" for err in errors]
+    _emit(args, payload, "\n".join(lines), status="blocked")
+    return EXIT_NOT_READY
+
+
+_QA_REPORT = "VERIFICATION/visual_qa_report.json"
 
 
 def _release_package(args: argparse.Namespace) -> int:
+    # A contradictory command line asks for nothing that can be refused, so nothing is touched.
     if args.spec and args.from_repo:
         raise ValueError("pass either --spec or --from-repo, not both")
     if args.verify_only and (args.from_repo or args.generate_docs or args.visual_qa):
@@ -1031,35 +1144,103 @@ def _release_package(args: argparse.Namespace) -> int:
         )
     if not args.verify_only and not args.spec and not args.from_repo:
         raise ValueError("pass --spec or --from-repo unless --verify-only is set")
+    if args.approved_only and not args.from_repo:
+        raise ValueError("--approved-only needs --from-repo")
 
     package_dir = Path(args.package_dir).expanduser()
-    posts: list[CampaignPostSpec] = []
 
     if args.verify_only:
         if not package_dir.is_dir():
             raise FileNotFoundError(f"package directory not found: {package_dir}")
+        posts = _load_campaign_specs(Path(args.spec).expanduser()) if args.spec else []
+        result = seal_and_verify_campaign(
+            package_dir,
+            posts,
+            manifest_relpath=args.manifest,
+            required_reports=args.require_report,
+            verify_only=True,
+        )
+        return _emit_release(args, result)
+
+    # Outside the guard below: it may delete a stale manifest, so never in the repository.
+    if args.from_repo:
+        _check_from_repo_location(args, package_dir)
+    elif not package_dir.is_dir():
+        raise FileNotFoundError(f"package directory not found: {package_dir}")
+    reserved = reserved_paths(
+        [],
+        args.require_report,
+        visual_qa_relpath=_QA_REPORT if args.visual_qa else None,
+        exact_tree=args.from_repo,
+    )
+
+    # A refusal from here on must not leave behind a manifest that no longer verifies.
+    with stale_manifest_guard(package_dir, args.manifest, reserved):
+        posts: list[CampaignPostSpec] = []
         if args.spec:
-            posts = _load_campaign_specs(Path(args.spec).expanduser())
-    elif args.spec:
-        if not package_dir.is_dir():
-            raise FileNotFoundError(f"package directory not found: {package_dir}")
-        posts = _load_campaign_specs(Path(args.spec).expanduser())
-    else:
-        posts = _materialize_from_repo(args, package_dir)
+            spec_path = Path(args.spec).expanduser()
+            try:
+                posts = _load_campaign_specs(spec_path)
+            except ValueError:
+                # Which files are posts is unknown, so none that the spec mentions may go.
+                reserved += _quoted_strings(spec_path)
+                raise
+            reserved += reserved_paths(posts)
+        return _seal_package(args, package_dir, posts, reserved)
 
-    required_reports = list(args.require_report)
-    qa_report: dict | None = None
-    qa_report_rel = "VERIFICATION/visual_qa_report.json"
 
-    if args.visual_qa and not args.verify_only:
-        pkg_root = package_dir.resolve()
-        manifest_target = _resolve_writable_inside(pkg_root, args.manifest)
-        qa_report_target = _resolve_writable_inside(pkg_root, qa_report_rel)
+def _seal_package(
+    args: argparse.Namespace,
+    package_dir: Path,
+    posts: list[CampaignPostSpec],
+    reserved: list[str],
+) -> int:
+    qa_report_rel = _QA_REPORT
+    pkg_root = package_dir.resolve()
+    manifest_target = resolve_writable_inside(pkg_root, args.manifest)
+    if args.visual_qa:
+        resolve_writable_inside(pkg_root, qa_report_rel)
+
+    planned: dict[str, bytes] = {}
+    details: dict = {}
+    series_errors: list[str] = []
+    if args.from_repo:
+        posts, planned, queue_posts = _materialize_from_repo(args, package_dir)
+        series = run_guarded("content.series_diversity", lambda: check_series_diversity(queue_posts))
+        details["notices"] = _state_notices(posts)
+        details["series_diversity"] = series.to_dict()
+        series_errors = [
+            f"{finding.code}: {finding.message}" for finding in series.findings if finding.severity == "error"
+        ]
+        if series.status == CHECK_ERROR:
+            series_errors.append(f"SERIES_CHECK_ERROR: {series.reason}")
+
+    required_reports = [
+        rel for rel in args.require_report if not (args.visual_qa and Path(rel).as_posix() == qa_report_rel)
+    ]
+    refusals, missing, _records = preflight_campaign(
+        package_dir,
+        posts,
+        manifest_relpath=args.manifest,
+        required_reports=required_reports,
+        generate_docs=args.generate_docs,
+        planned=planned,
+        exact_tree=args.from_repo,
+        visual_qa_relpath=qa_report_rel if args.visual_qa else None,
+    )
+    if refusals or series_errors:
+        errors = series_errors + refusals + discard_stale_manifest(package_dir, args.manifest, reserved)
+        return _release_refused(
+            args, manifest_target, errors, {**details, "missing_reports": missing}
+        )
+    write_package_files(package_dir, planned)
+
+    if args.visual_qa:
         image_entries: list[tuple[str, Path]] = []
         seen_paths: set[Path] = set()
         for spec in posts:
             if spec.media_path is not None:
-                resolved = _resolve_inside(pkg_root, spec.media_path)
+                resolved = resolve_inside(pkg_root, spec.media_path)
                 if resolved not in seen_paths:
                     seen_paths.add(resolved)
                     image_entries.append((spec.id, resolved))
@@ -1070,35 +1251,30 @@ def _release_package(args: argparse.Namespace) -> int:
         html_entries = _scan_package_html(pkg_root)
         qa_report = build_qa_report(
             image_entries,
-            output_path=qa_report_target,
             html_entries=html_entries if html_entries else None,
+            base_dir=pkg_root,
+            asset_root=pkg_root,
         )
-        if qa_report_rel not in required_reports:
-            required_reports.append(qa_report_rel)
+        write_package_files(
+            pkg_root, {qa_report_rel: (json.dumps(qa_report, indent=2) + "\n").encode("utf-8")}
+        )
+        details["visual_qa"] = qa_report
+        required_reports.append(qa_report_rel)
         if not qa_report["passed"]:
             refusal = (
                 f"visual QA did not run ({qa_report['reason']})"
                 if qa_report["status"] == "not_executed"
                 else "visual QA failed"
             )
-            payload = {
-                "ok": False,
-                "sealed": False,
-                "manifest_path": str(manifest_target),
-                "generated_docs": None,
-                "missing_reports": [],
-                "verification": None,
-                "negative_controls": [],
-                "visual_qa": qa_report,
-                "errors": [f"{refusal}; manifest was not sealed"],
-            }
-            _emit(
+            errors = [f"{refusal}; manifest was not sealed"]
+            errors += discard_stale_manifest(package_dir, args.manifest, reserved)
+            return _release_refused(
                 args,
-                payload,
-                f"release-package: BLOCKED ({refusal}; {args.manifest} was not sealed)",
-                status="blocked",
+                manifest_target,
+                errors,
+                details,
+                headline=f"{refusal}; {args.manifest} was not sealed",
             )
-            return EXIT_NOT_READY
 
     result = seal_and_verify_campaign(
         package_dir,
@@ -1106,11 +1282,13 @@ def _release_package(args: argparse.Namespace) -> int:
         manifest_relpath=args.manifest,
         required_reports=required_reports,
         generate_docs=args.generate_docs,
-        verify_only=args.verify_only,
+        exact_tree=args.from_repo,
     )
-    if qa_report is not None:
-        result["visual_qa"] = qa_report
+    result.update(details)
+    return _emit_release(args, result)
 
+
+def _emit_release(args: argparse.Namespace, result: dict) -> int:
     lines = [
         f"release-package: {'OK' if result['ok'] else 'BLOCKED'} "
         f"(sealed={result['sealed']}, manifest={result['manifest_path']})"
@@ -1120,6 +1298,7 @@ def _release_package(args: argparse.Namespace) -> int:
         lines.append(
             f"  docs: {docs['all_posts_path']}, {docs['calendar_path']} ({docs['post_count']} post(s))"
         )
+    lines += _release_detail_lines(result)
     if result["missing_reports"]:
         lines.append(f"  missing reports: {', '.join(result['missing_reports'])}")
     if result["verification"] is not None:
