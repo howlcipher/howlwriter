@@ -469,6 +469,9 @@ it: anyone who can edit the package can also write a new manifest.
   recorded reports again. With `--visual-qa` the run writes its own QA report and then judges it, so
   that one need not exist before.
 - `--visual-qa` fails or did not run.
+- A listed post is empty or holds only white space or invisible characters (`EMPTY_POST`).
+- A post, image, alt text, required report or `--manifest` is named like a temporary file of this
+  command (`.howlwriter-<32 hex digits>.tmp`; `RESERVED_NAME`).
 - The package holds a symlink, there is no post, or `--manifest` does not end in `.json`, names a
   post, image, alt text, derived document or required report, or names an existing file that is not
   a campaign manifest. With `--from-repo`, `--manifest` may not be below `POSTS/` or `media/`.
@@ -492,17 +495,40 @@ move it aside or use an empty directory. That includes a report that `visual-qa 
 `VERIFICATION/visual_qa_report.json`. The list is not signed either: anyone who can edit the package
 can also claim a file there.
 
+A run that was killed part way can be run again with the same options, also after a post's text was
+edited. As after any run, files left by a post that was since archived, or that got an image with
+another name, are refused as leftovers. Before writing files, the command notes in
+`CREATED_BY_HOWLWRITER.json`, under `pending`, what each one is about to hold, so it still knows
+them as its own. A temporary file that the killed run left, named
+`.howlwriter-<32 hex digits>.tmp`, is ignored by the checks and removed by the next run that passes
+them, before it writes or seals. A sealed package holds neither. `--verify-only` removes
+nothing and reports such a file as unlisted.
+
+`--verify-only --spec spec.json` also checks that the manifest lists the posts of the spec: the same
+ids, each with the same `post_path`, `media_path`, `alt_text_path`, `urls` and `scheduled_date`.
+Otherwise it refuses with `SPEC_MISMATCH` and names the ids that are missing, extra or different.
+
 Refusals are found before anything is written, except a `--visual-qa` failure, which leaves the
 materialized files and the QA report behind for you to read. A refused seal keeps an earlier
 manifest that still verifies, removes one that no longer does, and says so. It never removes a post,
 image, alt text, derived document or required report, even one named as `--manifest`. When a spec
 cannot be used, it keeps every file that the spec mentions. Options that contradict each other are an
-error that touches nothing. `--from-repo` refuses a `--package-dir` that overlaps `--repo`, is a
+error that touches nothing. A run that writes, with `--from-repo` or `--spec`, refuses a
+`--package-dir` that overlaps the repository named by `--repo` or `HOWLWRITER_LINKEDIN_REPO`, is a
 symlink or would be created below one, without touching anything in it. Exit code `3` means the
 package was refused. Exit code `1` means the input could not be used, for example
-a bad spec, a missing post file, an unsafe path, or a queue post that cannot be packaged.
+a bad spec, a missing post file, an unsafe path, or a queue post that cannot be packaged. A spec
+with a line break or other control character in an `id`, a path or a `scheduled_date` is a bad spec.
 
-Verification (`--verify-only`) ignores no file in the package except the manifest itself.
+A file system error, such as a permission that is missing or a name that is too long, also exits
+`1`, with one `error:` line naming the file and the reason (and the usual error result with
+`--json`). A file that cannot be examined is reported that way, not as missing. If a manifest that
+no longer verifies cannot be removed, or a manifest cannot be examined or read to check it, the
+message says so.
+
+Verification (`--verify-only`) ignores no file in the package except the manifest itself. A file or
+directory that it cannot read is a file system error like any other (exit `1`), not a finding about
+the package.
 
 ## Using the local web UI
 

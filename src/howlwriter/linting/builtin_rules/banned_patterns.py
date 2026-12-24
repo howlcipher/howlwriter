@@ -33,15 +33,16 @@ from howlwriter.linting.rules import (
 
 # [^,.;!?] already covers whitespace. Do not put \s* or \s+ beside it: the overlap made a
 # phrase followed by a few hundred spaces take seconds to reject.
+# Every run is bounded: an open-ended one made a repeated trigger phrase take quadratic time.
 _NOT_X_BUT_Y = re.compile(
-    r"\b(?:it'?s|it is) not (?:just |merely )?[^,.;!?]+(?:,\s*)?(?:it'?s|it is)\b",
+    r"\b(?:it'?s|it is) not (?:just |merely )?[^,.;!?]{1,300}(?:,\s{0,300})?(?:it'?s|it is)\b",
     re.IGNORECASE,
 )
 
 _FORMULAIC_CONTRAST = re.compile(
-    r"\bnot only\s[^,.;!?]+?(?:,\s*)?but also\b|"
-    r"\b(?:this|it)\s+is(?:n't| not)\s(?:just |merely |about )?"
-    r"[^,.;!?]+?[;:,]\s*(?:it is|it's)\s+"
+    r"\bnot only\s[^,.;!?]{1,300}?(?:,\s{0,300})?but also\b|"
+    r"\b(?:this|it)\s{1,300}is(?:n't| not)\s(?:just |merely |about )?"
+    r"[^,.;!?]{1,300}?[;:,]\s{0,300}(?:it is|it's)\s{1,300}"
     r"(?:about|a matter of|simply)\b",
     re.IGNORECASE,
 )
