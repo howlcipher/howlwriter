@@ -423,11 +423,30 @@ howlwriter linkedin --repo ~/howlwriter-linkedin-private release-package --packa
 howlwriter linkedin release-package --package-dir ./campaign --verify-only
 ```
 
-Optional Playwright DOM-QA checks viewport overflow, label overlaps, SVG line-label collisions,
-and SVG pill-box overlaps against polyline/path segments offline; when Pillow or Playwright/Chromium
-are unavailable, those optional steps report `status="skipped"` cleanly rather than crashing or
-faking `"ok"`. `release-package` refuses to write `MANIFEST.json` if any `--require-report` file
-is missing (or symlinked) or if `--visual-qa` fails.
+Optional Playwright DOM-QA checks, offline, viewport overflow, cut-off text (hidden or ellipsized
+by an element's overflow, or past the viewport), label overlaps, SVG line-label collisions, and SVG
+pill-box overlaps against polyline/path segments. An element without text of its own that is
+clipped inside the viewport is treated as decoration, so check images and drawings by eye. Card
+scripts are not run, and a card with a `<script>` element gets a note saying so.
+
+The report's `status` is `passed`, `failed` or `not_executed`, and `passed` is true only for
+`passed`. `not_executed` means nothing failed, but HTML cards were given and not all of them were
+checked (for example without Playwright or Chromium), or there was no image or card to check.
+`visual-qa` exits `0` only for `passed` and `3` otherwise. That includes a `--package-dir`,
+`--html-dir` or repository with nothing to check; naming no input at all is a usage error and
+exits `1`. Without Pillow, only the previews and contact sheet are skipped, and the status does not
+change.
+
+A card, and every file it loads, must lie below `--package-dir` (without it, below the card's own
+directory) after symlinks are resolved. Anything else, including a remote URL, is a
+`blocked_asset` failure. Cards checked by `release-package --visual-qa` are currently limited to
+their own directory.
+Paths in a `visual-qa` report, including those quoted in messages, are relative to `--package-dir`
+(else the current directory), or shortened outside it; a `release-package` report currently records
+file names only. Each checked image and card records its `sha256`.
+
+`release-package` refuses to write `MANIFEST.json` if any `--require-report` file is missing (or
+symlinked), or if `--visual-qa` fails or did not run.
 
 ## Using the local web UI
 

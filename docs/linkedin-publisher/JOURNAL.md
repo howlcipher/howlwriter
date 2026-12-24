@@ -2,6 +2,17 @@
 
 Newest entry first. Read this and `ROADMAP.md` at the start of every session.
 
+## 2026-12-24: Campaign visual QA correctness
+
+- A QA run that did not check every card is `not_executed`, not a pass: `visual-qa` exits 3 and
+  `release-package --visual-qa` does not seal. A package with no image and no card is refused too.
+- Cut-off text fails (`clipped_text`). Clipped elements without text are treated as decoration,
+  so a cut-off image or drawing is not caught.
+- Cards run with scripts off and may load only files below their asset root. Report paths are
+  relative or bare names, with `sha256` for each checked image and card.
+- Open: `release-package` does not yet pass `asset_root` or `base_dir` to `build_qa_report`, so a
+  card there cannot load `../media/...` and its report records bare file names.
+
 ## 2026-12-24: Contrast phrasing across a series, and HowlProof start errors
 
 - `check_series_diversity` adds an advisory `SERIES_REPEATED_CONTRAST_PHRASING` warning:

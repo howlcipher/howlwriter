@@ -6,6 +6,7 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* Campaign visual QA no longer passes unchecked or cut-off cards: add `status` (`not_executed` exits 3), a `clipped_text` check, per-package asset limits, scripts off, relative report paths with `sha256`, and one browser per batch.
 * Warn on repeated X-not-Y phrasing in a series; report a missing HowlProof working directory correctly.
 * Stop two contrast lint rules from hanging on "not only" or "it is not" before a long run of spaces.
 * Report when `HowlProofAdapter` (`evaluate` and `acquire`) fails with `FileNotFoundError` on an existing executable because its interpreter or dynamic dependency was not found.

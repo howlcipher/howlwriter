@@ -822,13 +822,19 @@ def _visual_qa(args: argparse.Namespace) -> int:
             for media in post.media:
                 image_entries.append((post.id, store.root / media.path))
 
-    if not image_entries and not html_entries:
+    # A named source that turns out to be empty is a run that checked nothing (not_executed);
+    # naming no source at all is a usage error.
+    named_source = args.html_dir or args.package_dir or args.repo or os.environ.get(REPO_ENV)
+    if not image_entries and not html_entries and not named_source:
         raise ValueError(
             "no images or HTML files given; pass --image, --html, --html-dir, --package-dir, or --repo"
         )
 
+    package_dir = Path(args.package_dir).expanduser() if args.package_dir is not None else None
     report = build_qa_report(
         image_entries,
+        base_dir=package_dir if package_dir is not None else Path.cwd(),
+        asset_root=package_dir,
         output_path=Path(args.report).expanduser() if args.report else None,
         mobile_preview_dir=Path(args.mobile_preview_dir).expanduser() if args.mobile_preview_dir else None,
         contact_sheet_path=Path(args.contact_sheet).expanduser() if args.contact_sheet else None,
@@ -837,7 +843,10 @@ def _visual_qa(args: argparse.Namespace) -> int:
         min_edge=args.min_edge,
     )
 
-    lines = [f"visual-qa: {'PASSED' if report['passed'] else 'FAILED'} ({report['count']} image(s))"]
+    verdict_line = report["status"].replace("_", " ").upper()
+    if report.get("reason"):
+        verdict_line += f": {report['reason']}"
+    lines = [f"visual-qa: {verdict_line} ({report['count']} image(s))"]
     for item in report["items"]:
         verdict = "OK" if item["passed"] else "FAIL"
         lines.append(f"  image  {verdict:<4} {item['label']}: {item['path']}")
@@ -852,6 +861,8 @@ def _visual_qa(args: argparse.Namespace) -> int:
             lines.append(f"    {item['status'].upper():<7} {item['label']}{item_reason}: {item['path']}")
             for prob in item["problems"]:
                 lines.append(f"            - {prob}")
+            for note in item.get("notes", []):
+                lines.append(f"            note: {note}")
     if args.report:
         lines.append(f"  report: {args.report}")
 
@@ -1065,6 +1076,11 @@ def _release_package(args: argparse.Namespace) -> int:
         if qa_report_rel not in required_reports:
             required_reports.append(qa_report_rel)
         if not qa_report["passed"]:
+            refusal = (
+                f"visual QA did not run ({qa_report['reason']})"
+                if qa_report["status"] == "not_executed"
+                else "visual QA failed"
+            )
             payload = {
                 "ok": False,
                 "sealed": False,
@@ -1074,12 +1090,12 @@ def _release_package(args: argparse.Namespace) -> int:
                 "verification": None,
                 "negative_controls": [],
                 "visual_qa": qa_report,
-                "errors": ["visual QA failed; manifest was not sealed"],
+                "errors": [f"{refusal}; manifest was not sealed"],
             }
             _emit(
                 args,
                 payload,
-                f"release-package: BLOCKED (visual QA failed; {args.manifest} was not sealed)",
+                f"release-package: BLOCKED ({refusal}; {args.manifest} was not sealed)",
                 status="blocked",
             )
             return EXIT_NOT_READY
