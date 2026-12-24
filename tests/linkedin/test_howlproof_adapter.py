@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -168,6 +169,37 @@ def test_broken_shebang_file_not_found_reports_interpreter_hint_on_acquire(tmp_p
     assert not run.executed and not run.ok
     assert "FileNotFoundError" in run.error
     assert "interpreter or dynamic dependency was not found" in run.error
+
+
+def _start_errors(script, cwd):
+    adapter = HowlProofAdapter(str(script))
+    run = adapter.evaluate(cwd, cwd=cwd, config="c", evidence_root="o")
+    acquisition = adapter.acquire("https://example.com/a", cwd=cwd, store="store")
+    assert not run.executed and run.verdict is None
+    assert not acquisition.executed and not acquisition.ok
+    return run.error, acquisition.error
+
+
+@pytest.mark.skipif(os.name != "posix", reason="shebang scripts need POSIX")
+@pytest.mark.parametrize(
+    ("shebang", "cwd_name", "detail"),
+    [
+        (
+            "#!/nonexistent/python",
+            ".",
+            "FileNotFoundError: executable exists but its interpreter or dynamic dependency was not found",
+        ),
+        ("#!/bin/sh", "absent", "FileNotFoundError: the working directory was not found"),
+    ],
+)
+def test_real_runner_names_the_right_start_failure(tmp_path, shebang, cwd_name, detail):
+    script = tmp_path / "howlproof"
+    script.write_text(f"{shebang}\n", encoding="utf-8")
+    script.chmod(0o755)
+    evaluated, acquired = _start_errors(script, tmp_path / cwd_name)
+    assert evaluated == f"HowlProof could not be started ({detail})"
+    assert acquired == f"could not be started ({detail})"
+    assert str(tmp_path) not in evaluated + acquired
 
 
 def test_missing_executable_file_not_found_reports_plain_error(tmp_path):

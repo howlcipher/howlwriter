@@ -31,18 +31,68 @@ from howlwriter.linting.rules import (
     RuleMatch,
 )
 
+# [^,.;!?] already covers whitespace. Do not put \s* or \s+ beside it: the overlap made a
+# phrase followed by a few hundred spaces take seconds to reject.
 _NOT_X_BUT_Y = re.compile(
-    r"\b(?:it'?s|it is) not (?:just |merely )?[^,.;!?]+,?\s*(?:it'?s|it is)\b",
+    r"\b(?:it'?s|it is) not (?:just |merely )?[^,.;!?]+(?:,\s*)?(?:it'?s|it is)\b",
     re.IGNORECASE,
 )
 
 _FORMULAIC_CONTRAST = re.compile(
-    r"\bnot only\s+[^,.;!?]+?\s*,?\s*but also\b|"
-    r"\b(?:this|it)\s+is(?:n't| not)\s+(?:just |merely |about )?"
-    r"[^,.;!?]+?\s*[;:,]\s*(?:it is|it's)\s+"
+    r"\bnot only\s[^,.;!?]+?(?:,\s*)?but also\b|"
+    r"\b(?:this|it)\s+is(?:n't| not)\s(?:just |merely |about )?"
+    r"[^,.;!?]+?[;:,]\s*(?:it is|it's)\s+"
     r"(?:about|a matter of|simply)\b",
     re.IGNORECASE,
 )
+
+# The two expressions below feed contrast_phrases() only; no lint rule uses them.
+# Each can start in one place per clause or sentence, which keeps them linear.
+# A dot or comma directly before a letter or digit ("3.11", "1,000") does not end a clause.
+_CLAUSE_CHAR = r"(?:[^,.;:!?\n]|[.,:](?=\w))"
+_SENTENCE_CHAR = r"(?:[^.!?\n]|[.!?](?=\w))"
+
+# "X, not Y". The lookahead skips asides that offer no rejected alternative.
+_TRAILING_CONTRAST = re.compile(
+    rf"(?:^|(?<=[,.;:!?]\s)|(?<=\n)){_CLAUSE_CHAR}+,\s+not\s+"
+    r"(?!(?:just|only|merely|simply|even|yet|least|really|quite|anymore|at\s+all|"
+    r"surprisingly|unexpectedly|coincidentally|incidentally|unreasonably|knowing|realizing|"
+    r"to\s+(?:mention|say)|that\s+(?:it|this|i|we|you|they))\b)"
+    rf"(?=[\w\"'`(]){_CLAUSE_CHAR}+",
+    re.IGNORECASE,
+)
+
+# "This isn't X. It's Y." The lookahead-plus-backreference stops at the first negation
+# without backtracking to later ones.
+_TWO_SENTENCE_CONTRAST = re.compile(
+    rf"(?:^|(?<=[.!?]\s)|(?<=\n))(?=({_SENTENCE_CHAR}*?\b(?:is\s+not|isn't|(?:it|that)'s\s+not)\b))\1"
+    rf"{_SENTENCE_CHAR}*[.!]\s+(?:it's|it\s+is)\b(?!\s+not\b){_SENTENCE_CHAR}*",
+    re.IGNORECASE,
+)
+
+
+def contrast_phrases(text: str) -> list[str]:
+    """Return X-not-Y contrast phrases in order of appearance, without overlaps.
+
+    Fixed English patterns, so both misses and false matches are possible. In the
+    trailing form the "X" clause, and in the two-sentence form the first sentence,
+    are read from one line only.
+    """
+    # One character for one character, so match offsets still index the original text.
+    plain = text.replace("\u2019", "'").replace("\u2018", "'")
+    patterns = (_NOT_X_BUT_Y, _FORMULAIC_CONTRAST, _TRAILING_CONTRAST, _TWO_SENTENCE_CONTRAST)
+    spans = sorted(
+        (match.span() for pattern in patterns for match in pattern.finditer(plain)),
+        key=lambda span: (span[0], -span[1]),
+    )
+    found: list[str] = []
+    covered = 0
+    for start, end in spans:
+        if start >= covered:
+            found.append(text[start:end].strip())
+            covered = end
+    return found
+
 
 # Public (not underscore-prefixed): reused by redpen/critic.py so filler
 # detection doesn't grow a second, drifting phrase list.
