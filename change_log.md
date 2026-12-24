@@ -6,6 +6,8 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* Report when `HowlProofAdapter` (`evaluate` and `acquire`) fails with `FileNotFoundError` on an existing executable because its interpreter or dynamic dependency was not found.
+
 * Preserve prose after fenced code examples during voice evaluation and corpus builds. Evaluation and comparison reports now show how many words cleanup retained and why it excluded others.
 
 * Report deliverables with zero counted body words as `INCOMPLETE` and fail their word-count check.
