@@ -1,30 +1,34 @@
-"""`howlwriter evaluate <file>` -- Naturalness and Voice Match, side by side.
+"""`howlwriter evaluate PATH [PATH ...]` -- Naturalness and Voice Match, side by side.
 
     howlwriter evaluate paper.md --mode academic --voice william-academic
     howlwriter evaluate article.md --mode professional --voice william-professional
     howlwriter evaluate document.md --identity william --auto-voice
     howlwriter evaluate original.md --compare revised.md --identity william --auto-voice
+    howlwriter evaluate drafts/ notes.md          # one row per document
 
 Deterministic and local: no model is called and nothing is rewritten. A
 score that the evidence does not support is shown as unavailable with the
 reason, never as a number.
 
-Exit codes: 0 report produced; 1 error; 3 (--compare) the revision changes
-substance (meaning, numbers, citations, or a requirement); 4 (--strict) a
-requested score was unavailable.
+Exit codes: 0 report produced; 1 error, or a document could not be read;
+3 (--compare) the revision changes substance (meaning, numbers, citations, or a
+requirement); 4 (--strict) a requested score was unavailable.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
+import sys
 
 import yaml
 
+from howlwriter.cli.documents import find_documents, is_one_file, printable, unreadable
 from howlwriter.domain.genres import is_short_form_academic
 from howlwriter.evaluation.personal import compare_texts, evaluate_text
-from howlwriter.voice.corpus.extract import extract
+from howlwriter.voice.corpus.extract import PLAIN_SUFFIXES, READABLE_SUFFIXES, extract
 
 EXIT_SUBSTANCE_CHANGED = 3
 EXIT_UNAVAILABLE = 4
@@ -35,7 +39,12 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
         "evaluate",
         help="Score a document's Human Naturalness and Personal Voice Match (calibrated, explainable).",
     )
-    parser.add_argument("path", help="Document to evaluate (.md, .txt, .docx, .odt, .html, .pdf).")
+    parser.add_argument(
+        "paths",
+        nargs="+",
+        metavar="PATH",
+        help="Documents (.md, .txt, .docx, .odt, .rtf, .html, .pdf), or folders of them.",
+    )
     parser.add_argument(
         "--mode",
         default=None,
@@ -52,7 +61,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
         "--compare",
         metavar="REVISED",
         default=None,
-        help="Evaluate a revision against PATH and check it preserved substance.",
+        help="Evaluate a revision against the one PATH and check it preserved substance.",
     )
     parser.add_argument(
         "--requirements",
@@ -74,7 +83,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
 
 def _read(path: str) -> str:
     target = Path(path).expanduser()
-    if target.suffix.lower() in (".md", ".txt", ".markdown", ".text"):
+    if target.suffix.lower() in PLAIN_SUFFIXES:
         return target.read_text(encoding="utf-8")
     result = extract(target)
     if not result.ok:
@@ -247,7 +256,55 @@ def _display_name(report: dict) -> str:
     return name.split()[0] if name else identity
 
 
+def _table(reports: list[tuple[str, dict]]) -> str:
+    def score(block: dict) -> str:
+        return f"{block['score']:.1f}" if block["status"] == "SCORED" else "n/a"
+
+    reports = [(printable(path), report) for path, report in reports]
+    width = max(len(path) for path, _ in [("Document", None), *reports])
+    row = "{:%d}  {:>6}  {:>17}  {:>11}  {}" % width
+    lines = [row.format("Document", "Words", "Human Naturalness", "Voice Match", "Profile")]
+    for path, report in reports:
+        lines.append(row.format(
+            path, report["words"], score(report["naturalness"]), score(report["voice_match"]),
+            report["profile_selection"]["voice"] or "none"))
+    disclaimers = dict.fromkeys(
+        report[key]["disclaimer"] for _, report in reports for key in ("naturalness", "voice_match"))
+    return "\n".join([*lines, "", *disclaimers])
+
+
+def _scores_missing(report: dict) -> bool:
+    return report["naturalness"]["status"] != "SCORED" or report["voice_match"]["status"] != "SCORED"
+
+
+def _run_several(args: argparse.Namespace, options: dict) -> int:
+    entries: list[dict] = []
+    reports: list[tuple[str, dict]] = []
+    for path, problem in find_documents(args.paths, READABLE_SUFFIXES, expand=os.path.expanduser):
+        try:
+            if problem:
+                raise problem
+            text = _read(path)
+        except (OSError, ValueError) as error:
+            entries.append(unreadable(path, error))
+            continue
+        report = evaluate_text(text, **options)
+        entries.append({"path": path, "report": report})
+        reports.append((path, report))
+    if args.json:
+        print(json.dumps({"files": entries}, indent=2))
+    elif reports:
+        print(_table(reports))
+    if len(reports) < len(entries):
+        return 1
+    return EXIT_UNAVAILABLE if args.strict and any(_scores_missing(r) for _, r in reports) else 0
+
+
 def run(args: argparse.Namespace) -> int:
+    one_file = is_one_file(args.paths, expand=os.path.expanduser)
+    if args.compare and not one_file:
+        print("error: --compare works with exactly one document", file=sys.stderr)
+        return 1
     options = dict(
         mode=args.mode,
         voice=args.voice,
@@ -257,7 +314,9 @@ def run(args: argparse.Namespace) -> int:
             Path(args.naturalness_reference) if args.naturalness_reference else None
         ),
     )
-    text = _read(args.path)
+    if not one_file:
+        return _run_several(args, options)
+    text = _read(args.paths[0])
     if args.compare:
         requirements = None
         if args.requirements:
@@ -276,8 +335,5 @@ def run(args: argparse.Namespace) -> int:
     else:
         report = evaluate_text(text, **options)
         print(json.dumps(report, indent=2) if args.json else render(report, _display_name(report)))
-        unavailable = (
-            report["naturalness"]["status"] != "SCORED"
-            or report["voice_match"]["status"] != "SCORED"
-        )
+        unavailable = _scores_missing(report)
     return EXIT_UNAVAILABLE if (args.strict and unavailable) else 0

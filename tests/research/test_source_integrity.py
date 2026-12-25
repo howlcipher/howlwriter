@@ -714,8 +714,8 @@ def test_crossref_user_agent_has_version_and_no_email():
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
+        seen.setdefault("url", str(request.url))  # Crossref is asked first, then DataCite
         seen["ua"] = request.headers["user-agent"]
-        seen["url"] = str(request.url)
         return httpx.Response(404, text="nope")
 
     verifier = SourceIntegrityVerifier(mock_transport=httpx.MockTransport(handler))

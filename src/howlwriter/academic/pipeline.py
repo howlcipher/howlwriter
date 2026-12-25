@@ -94,8 +94,8 @@ from howlwriter.linting.rules import AI_STYLE_BANNED_WORD, RuleMatch
 from howlwriter.citations.revalidation import citation_delta
 from howlwriter.citations.verification import (
     CitationState,
-    CrossrefProvider,
     RecordFileProvider,
+    registry_providers,
     verify_sources as verify_citation_metadata,
     worst_state,
 )
@@ -853,7 +853,7 @@ def _run_academic_pipeline(
     if verify_sources:
         providers = list(citation_providers) if citation_providers is not None else [
             *[RecordFileProvider(path, name=Path(path).name) for path in (citation_records or [])],
-            CrossrefProvider(),
+            *registry_providers(),
         ]
         verifications = verify_citation_metadata(list(citation_analysis.used_sources), providers)
         citation_metadata_summary = [v.to_summary() for v in verifications]

@@ -11,7 +11,7 @@ import html
 import ipaddress
 import re
 import socket
-from typing import Any
+from typing import Any, Callable
 import unicodedata
 import urllib.parse
 
@@ -262,8 +262,8 @@ def normalize_doi(raw_doi: str) -> str:
 _DOI_SYNTAX = re.compile(r"^10\.\d{4,9}/[^\s?#]+$")
 
 
-def crossref_works_url(raw_doi: str) -> str | None:
-    """The Crossref works URL for a DOI, or None if the string is not a plain DOI.
+def _registry_url(base: str, raw_doi: str) -> str | None:
+    """A registry's URL for a DOI, or None if the string is not a plain DOI.
 
     A DOI is data, not a URL: anything that could change the request (a query, a fragment, a
     dot-segment, whitespace) is refused, and the rest is percent-encoded.
@@ -271,9 +271,120 @@ def crossref_works_url(raw_doi: str) -> str | None:
     doi = normalize_doi(raw_doi)
     if not _DOI_SYNTAX.match(doi) or any(part in ("", ".", "..") for part in doi.split("/")):
         return None
-    from urllib.parse import quote
+    return base + urllib.parse.quote(doi, safe="/()-._:;<>@,")
 
-    return "https://api.crossref.org/works/" + quote(doi, safe="/()-._:;<>@,")
+
+def crossref_works_url(raw_doi: str) -> str | None:
+    return _registry_url("https://api.crossref.org/works/", raw_doi)
+
+
+def datacite_works_url(raw_doi: str) -> str | None:
+    return _registry_url("https://api.datacite.org/dois/", raw_doi)
+
+
+def doi_agency_url(raw_doi: str) -> str | None:
+    """Where the DOI foundation names the agency that registered a DOI."""
+    return _registry_url("https://doi.org/doiRA/", raw_doi)
+
+
+def datacite_attributes(payload: Any) -> dict:
+    """The record inside a DataCite answer. Raises ValueError if the answer holds none."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    attributes = data.get("attributes") if isinstance(data, dict) else None
+    if not isinstance(attributes, dict):
+        raise ValueError("the DataCite answer holds no record")
+    return attributes
+
+
+def _texts(value: Any) -> list[str]:
+    items = value if isinstance(value, list) else []
+    return [item.strip() for item in items if isinstance(item, str) and item.strip()]
+
+
+def _title_forms(mains: list[str], others: list[str], subtitles: list[str]) -> tuple[str, list[str]]:
+    """The main title ("" if none is stated), and every title a citation may give."""
+    joined = [f"{main}: {subtitle}" for main in mains for subtitle in subtitles]
+    return (mains[0] if mains else ""), [*mains, *joined, *others]
+
+
+def crossref_titles(message: dict) -> tuple[str, list[str]]:
+    return _title_forms(_texts(message.get("title")), [], _texts(message.get("subtitle")))
+
+
+def datacite_titles(attributes: dict) -> tuple[str, list[str]]:
+    """A title without a titleType is a main one; there is one per language."""
+    titles = attributes.get("titles")
+    entries = [
+        (entry.get("titleType"), entry["title"].strip())
+        for entry in (titles if isinstance(titles, list) else [])
+        if isinstance(entry, dict) and isinstance(entry.get("title"), str) and entry["title"].strip()
+    ]
+    return _title_forms(
+        [title for kind, title in entries if not kind],
+        [title for kind, title in entries if kind and kind != "Subtitle"],
+        [title for kind, title in entries if kind == "Subtitle"],
+    )
+
+
+def _doi_agency(payload: Any) -> str:
+    """The agency doi.org names for a DOI, or "" if it says the DOI does not exist."""
+    entry = payload[0] if isinstance(payload, list) and payload else None
+    if isinstance(entry, dict):
+        agency = entry.get("RA")
+        if isinstance(agency, str) and agency.strip():
+            return agency.strip()
+        if entry.get("status") == "DOI does not exist":
+            return ""
+    raise ValueError("the answer says neither which agency nor that the DOI does not exist")
+
+
+@dataclass(frozen=True)
+class _Registry:
+    name: str
+    url: Callable[[str], str | None]
+    read: Callable[[Any], Any]
+
+
+_CROSSREF = _Registry(
+    "Crossref", crossref_works_url, lambda payload: crossref_titles(payload.get("message", {})))
+_DATACITE = _Registry(
+    "DataCite", datacite_works_url, lambda payload: datacite_titles(datacite_attributes(payload)))
+_DOI_FOUNDATION = _Registry("doi.org", doi_agency_url, _doi_agency)
+
+
+@dataclass
+class _RegistryAnswer:
+    """What one registry said about a DOI: an answer, or the reason there is none."""
+
+    registry: str
+    http_status: int | None = None
+    record: Any = None  # what the registry's `read` found, set only when it answered
+    resolved_url: str | None = None
+    access_status: str = ACCESS_UNKNOWN
+    severity: str = SEV_WARNING
+    problem: str = ""
+
+    @property
+    def unknown_doi(self) -> bool:
+        return self.http_status == 404
+
+
+def _interpret_answer(registry: _Registry, response: Any, url: str) -> _RegistryAnswer:
+    name, status = registry.name, response.status_code
+    answer = _RegistryAnswer(name, http_status=status)
+    if status == 404:
+        answer.problem = f"{name} has no record of this DOI (HTTP 404)."
+    elif status == 429:
+        answer.problem = f"{name} registrar rate-limited request (HTTP 429)."
+    elif status >= 500:
+        answer.problem = f"{name} registrar service unavailable (HTTP {status})."
+    elif status != 200:
+        answer.access_status = ACCESS_BROKEN
+        answer.problem = f"{name} registrar returned non-200 status {status}."
+    else:
+        answer.record = registry.read(response.json())
+        answer.resolved_url = url
+    return answer
 
 
 @dataclass
@@ -434,217 +545,207 @@ class SourceIntegrityVerifier:
         return SourceIntegrityReport(findings=findings, status=status)
 
     def _verify_doi(self, source: Source) -> SourceIntegrityFinding:
-        """Verifies DOI against official Crossref registrar."""
+        """Verifies a DOI against Crossref, then DataCite if Crossref gives no record."""
         doi = source.doi.strip()  # type: ignore[union-attr]
 
-        evidence_support = getattr(source, "relevance", "UNVERIFIED")
-        api_url = crossref_works_url(doi)
-        if api_url is None:
-            return SourceIntegrityFinding(
-                source_id=source.id,
-                source_title=source.title,
-                url_or_doi=doi,
+        if crossref_works_url(doi) is None:
+            return self._doi_finding(
+                source,
                 access_status=ACCESS_BROKEN,
-                metadata_status=METADATA_UNKNOWN,
-                evidence_support=evidence_support,
                 severity=SEV_BLOCKING,
                 diagnostics=[f"'{doi}' is not a valid DOI; no registry lookup was made."],
             )
+
+        crossref = self._ask_registry(_CROSSREF, doi)
+        if crossref.record is not None:
+            return self._record_finding(source, crossref)
+        datacite = self._ask_registry(_DATACITE, doi)
+        if datacite.record is not None:
+            return self._record_finding(source, datacite)
+
+        if crossref.unknown_doi and datacite.unknown_doi:
+            return self._unrecorded_finding(source, doi)
+
+        # One registry's "no" settles nothing while the other could not answer.
+        failed = datacite if crossref.unknown_doi else crossref
+        return self._doi_finding(
+            source,
+            access_status=ACCESS_UNKNOWN if crossref.unknown_doi else failed.access_status,
+            severity=SEV_WARNING if crossref.unknown_doi else failed.severity,
+            http_status=failed.http_status,
+            diagnostics=[crossref.problem, datacite.problem],
+        )
+
+    def _unrecorded_finding(self, source: Source, doi: str) -> SourceIntegrityFinding:
+        """Neither registry has the DOI. Only the DOI foundation can say that nobody does."""
+        answer = self._ask_registry(_DOI_FOUNDATION, doi)
+        neither = f"DOI '{doi}' not found in Crossref registry (HTTP 404) or in DataCite (HTTP 404)"
+
+        if answer.unknown_doi or answer.record == "":
+            return self._doi_finding(
+                source,
+                access_status=ACCESS_BROKEN,
+                metadata_status=METADATA_MISMATCH,
+                severity=SEV_BLOCKING,
+                http_status=404,
+                diagnostics=[f"{neither}, and doi.org says it does not exist. Likely invalid or fabricated."],
+            )
+        agency = answer.record
+        if agency is None:
+            return self._doi_finding(
+                source,
+                access_status=ACCESS_UNKNOWN,
+                severity=SEV_WARNING,
+                http_status=answer.http_status,
+                diagnostics=[f"{neither}.", answer.problem],
+            )
+        unread = (
+            f"doi.org says {agency} registered this DOI, but {agency} returned no record of it."
+            if agency in (_CROSSREF.name, _DATACITE.name)
+            else f"The DOI is registered with {agency}, whose records are not read here."
+        )
+        return self._doi_finding(
+            source,
+            access_status=ACCESS_VALID,
+            severity=SEV_WARNING,
+            http_status=200,
+            diagnostics=[f"{neither}.", unread],
+        )
+
+    def _doi_finding(self, source: Source, **outcome: Any) -> SourceIntegrityFinding:
+        outcome.setdefault("metadata_status", METADATA_UNKNOWN)
+        return SourceIntegrityFinding(
+            source_id=source.id,
+            source_title=source.title,
+            url_or_doi=source.doi.strip(),  # type: ignore[union-attr]
+            evidence_support=getattr(source, "relevance", "UNVERIFIED"),
+            **outcome,
+        )
+
+    def _ask_registry(self, registry: _Registry, doi: str) -> _RegistryAnswer:
+        """One registry lookup, with each redirect hop checked. Never raises."""
         from howlwriter import __version__
 
-        headers = {"User-Agent": f"HowlWriter-SourceIntegrity/{__version__}"}
-
+        current_url = registry.url(doi)
         try:
             with self._build_client() as client:
-                client.headers.update(headers)
-                current_url = api_url
+                client.headers.update({"User-Agent": f"HowlWriter-SourceIntegrity/{__version__}"})
                 redirect_count = 0
                 visited = {current_url}
-
-                # Safe per-hop redirect resolution for Crossref endpoint
                 while True:
                     validate_url_security(current_url)
                     resp = client.get(current_url)
-                    if resp.status_code in (301, 302, 303, 307, 308):
-                        loc = resp.headers.get("Location")
-                        if not loc:
-                            break
-                        next_url = urllib.parse.urljoin(current_url, loc)
-                        redirect_count += 1
-                        if redirect_count > self.max_redirects:
-                            return SourceIntegrityFinding(
-                                source_id=source.id,
-                                source_title=source.title,
-                                url_or_doi=doi,
-                                access_status=ACCESS_BROKEN,
-                                metadata_status=METADATA_UNKNOWN,
-                                evidence_support=evidence_support,
-                                severity=SEV_WARNING,
-                                diagnostics=[
-                                    f"DOI lookup exceeded max redirects ({self.max_redirects})."
-                                ],
-                            )
-                        if next_url in visited:
-                            return SourceIntegrityFinding(
-                                source_id=source.id,
-                                source_title=source.title,
-                                url_or_doi=doi,
-                                access_status=ACCESS_BROKEN,
-                                metadata_status=METADATA_UNKNOWN,
-                                evidence_support=evidence_support,
-                                severity=SEV_BLOCKING,
-                                diagnostics=[f"DOI lookup encountered redirect loop: {next_url}"],
-                            )
-                        visited.add(next_url)
-                        validate_url_security(next_url)
-                        current_url = next_url
-                        continue
-                    break
-
-            if resp.status_code == 404:
-                return SourceIntegrityFinding(
-                    source_id=source.id,
-                    source_title=source.title,
-                    url_or_doi=doi,
-                    access_status=ACCESS_BROKEN,
-                    metadata_status=METADATA_MISMATCH,
-                    evidence_support=evidence_support,
-                    severity=SEV_BLOCKING,
-                    http_status=404,
-                    diagnostics=[
-                        f"DOI '{doi}' not found in Crossref registry (HTTP 404). "
-                        "Likely invalid or fabricated."
-                    ],
-                )
-
-            if resp.status_code == 429:
-                return SourceIntegrityFinding(
-                    source_id=source.id,
-                    source_title=source.title,
-                    url_or_doi=doi,
-                    access_status=ACCESS_UNKNOWN,
-                    metadata_status=METADATA_UNKNOWN,
-                    evidence_support=evidence_support,
-                    severity=SEV_WARNING,
-                    http_status=429,
-                    diagnostics=["Crossref registrar rate-limited request (HTTP 429)."],
-                )
-
-            if resp.status_code >= 500:
-                return SourceIntegrityFinding(
-                    source_id=source.id,
-                    source_title=source.title,
-                    url_or_doi=doi,
-                    access_status=ACCESS_UNKNOWN,
-                    metadata_status=METADATA_UNKNOWN,
-                    evidence_support=evidence_support,
-                    severity=SEV_WARNING,
-                    http_status=resp.status_code,
-                    diagnostics=[f"Crossref registrar service unavailable (HTTP {resp.status_code})."],
-                )
-
-            if resp.status_code != 200:
-                return SourceIntegrityFinding(
-                    source_id=source.id,
-                    source_title=source.title,
-                    url_or_doi=doi,
-                    access_status=ACCESS_BROKEN,
-                    metadata_status=METADATA_UNKNOWN,
-                    evidence_support=evidence_support,
-                    severity=SEV_WARNING,
-                    http_status=resp.status_code,
-                    diagnostics=[f"Crossref registrar returned non-200 status {resp.status_code}."],
-                )
-
-            data = resp.json()
-            work = data.get("message", {})
-            titles = work.get("title", [])
-            retrieved_title = titles[0] if titles else ""
-
-            if not retrieved_title:
-                return SourceIntegrityFinding(
-                    source_id=source.id,
-                    source_title=source.title,
-                    url_or_doi=doi,
-                    access_status=ACCESS_VALID,
-                    metadata_status=METADATA_UNKNOWN,
-                    evidence_support=evidence_support,
-                    severity=SEV_WARNING,
-                    http_status=200,
-                    resolved_url=current_url,
-                    retrieved_title="",
-                    diagnostics=["DOI resolved in Crossref, but metadata contains no title."],
-                )
-
-            if _is_placeholder_title(source.title):
-                # A DOI scraped out of prose or a References list carries no
-                # expected title, so there is nothing to compare: resolution
-                # in the registrar is the whole check. Comparing the
-                # placeholder used to report every real DOI as a BLOCKING
-                # "likely fabricated" mismatch.
-                return SourceIntegrityFinding(
-                    source_id=source.id,
-                    source_title=source.title,
-                    url_or_doi=doi,
-                    access_status=ACCESS_VALID,
-                    metadata_status=METADATA_UNKNOWN,
-                    evidence_support=evidence_support,
-                    severity=SEV_PASS,
-                    http_status=200,
-                    resolved_url=current_url,
-                    retrieved_title=retrieved_title,
-                    diagnostics=[
-                        "DOI resolved successfully in Crossref.",
-                        "No expected title was supplied for this DOI, so the registrar "
-                        f"title was not compared: '{retrieved_title}'.",
-                    ],
-                )
-
-            sim = _compute_string_similarity(source.title, retrieved_title)
-            meta_status = (
-                METADATA_MATCH
-                if sim >= 0.65
-                else (METADATA_PARTIAL if sim >= 0.35 else METADATA_MISMATCH)
-            )
-            severity = (
-                SEV_PASS
-                if meta_status == METADATA_MATCH
-                else (SEV_WARNING if meta_status == METADATA_PARTIAL else SEV_BLOCKING)
-            )
-
-            diags = [f"DOI resolved successfully in Crossref. Title similarity: {sim:.2f}"]
-            if meta_status == METADATA_MISMATCH:
-                diags.append(
-                    f"Metadata title mismatch: expected '{source.title}', "
-                    f"registrar returned '{retrieved_title}'."
-                )
-
-            return SourceIntegrityFinding(
-                source_id=source.id,
-                source_title=source.title,
-                url_or_doi=doi,
-                access_status=ACCESS_VALID,
-                metadata_status=meta_status,
-                evidence_support=evidence_support,
-                severity=severity,
-                http_status=200,
-                resolved_url=current_url,
-                title_match_ratio=sim,
-                retrieved_title=retrieved_title,
-                diagnostics=diags,
-            )
+                    location = resp.headers.get("Location")
+                    if resp.status_code not in (301, 302, 303, 307, 308) or not location:
+                        break
+                    next_url = urllib.parse.urljoin(current_url, location)
+                    redirect_count += 1
+                    if redirect_count > self.max_redirects:
+                        return _RegistryAnswer(
+                            registry.name,
+                            access_status=ACCESS_BROKEN,
+                            problem=f"{registry.name} DOI lookup exceeded {self.max_redirects} redirects.",
+                        )
+                    if next_url in visited:
+                        return _RegistryAnswer(
+                            registry.name,
+                            access_status=ACCESS_BROKEN,
+                            severity=SEV_BLOCKING,
+                            problem=f"{registry.name} DOI lookup encountered redirect loop: {next_url}",
+                        )
+                    visited.add(next_url)
+                    current_url = next_url
+            return _interpret_answer(registry, resp, current_url)
         except Exception as exc:
-            is_timeout = "timeout" in str(exc).lower()
-            return SourceIntegrityFinding(
-                source_id=source.id,
-                source_title=source.title,
-                url_or_doi=doi,
-                access_status=ACCESS_TIMEOUT if is_timeout else ACCESS_BROKEN,
-                metadata_status=METADATA_UNKNOWN,
-                evidence_support=evidence_support,
-                severity=SEV_WARNING,
-                diagnostics=[f"DOI lookup failed: {exc}"],
+            return _RegistryAnswer(
+                registry.name,
+                access_status=ACCESS_TIMEOUT if "timeout" in str(exc).lower() else ACCESS_BROKEN,
+                problem=f"{registry.name} DOI lookup failed: {exc}",
             )
+
+    def _record_finding(self, source: Source, answer: _RegistryAnswer) -> SourceIntegrityFinding:
+        """Compare the titles a registry records with the one the source states."""
+        registry = answer.registry
+        main_title, titles = answer.record
+        found = {
+            "access_status": ACCESS_VALID,
+            "http_status": 200,
+            "resolved_url": answer.resolved_url,
+        }
+
+        if not titles:
+            return self._doi_finding(
+                source,
+                severity=SEV_WARNING,
+                retrieved_title="",
+                diagnostics=[f"DOI resolved in {registry}, but metadata contains no title."],
+                **found,
+            )
+
+        if _is_placeholder_title(source.title):
+            # A DOI scraped out of prose or a References list carries no
+            # expected title, so there is nothing to compare: resolution
+            # in the registrar is the whole check. Comparing the
+            # placeholder used to report every real DOI as a BLOCKING
+            # "likely fabricated" mismatch.
+            shown = main_title or titles[0]
+            return self._doi_finding(
+                source,
+                severity=SEV_PASS,
+                retrieved_title=shown,
+                diagnostics=[
+                    f"DOI resolved successfully in {registry}.",
+                    "No expected title was supplied for this DOI, so the registrar "
+                    f"title was not compared: '{shown}'.",
+                ],
+                **found,
+            )
+
+        sim, closest = max(
+            ((_compute_string_similarity(source.title, title), title) for title in titles),
+            key=lambda pair: pair[0],
+        )
+        # Only a main title can contradict a citation.
+        if sim < 0.65 and not main_title:
+            return self._doi_finding(
+                source,
+                severity=SEV_WARNING,
+                title_match_ratio=sim,
+                retrieved_title="",
+                diagnostics=[
+                    f"DOI resolved in {registry}, but metadata contains no main title, "
+                    "so the title was not confirmed."
+                ],
+                **found,
+            )
+        retrieved_title = closest if sim >= 0.35 else main_title
+        meta_status = (
+            METADATA_MATCH
+            if sim >= 0.65
+            else (METADATA_PARTIAL if sim >= 0.35 else METADATA_MISMATCH)
+        )
+        severity = (
+            SEV_PASS
+            if meta_status == METADATA_MATCH
+            else (SEV_WARNING if meta_status == METADATA_PARTIAL else SEV_BLOCKING)
+        )
+
+        diags = [f"DOI resolved successfully in {registry}. Title similarity: {sim:.2f}"]
+        if meta_status == METADATA_MISMATCH:
+            diags.append(
+                f"Metadata title mismatch: expected '{source.title}', "
+                f"registrar returned '{retrieved_title}'."
+            )
+
+        return self._doi_finding(
+            source,
+            metadata_status=meta_status,
+            severity=severity,
+            title_match_ratio=sim,
+            retrieved_title=retrieved_title,
+            diagnostics=diags,
+            **found,
+        )
 
     def _verify_url(self, source: Source) -> SourceIntegrityFinding:
         """Verifies standard web URL with per-hop SSRF protection, bounded streaming,

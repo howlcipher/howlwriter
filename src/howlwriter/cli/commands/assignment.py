@@ -14,7 +14,7 @@ from pathlib import Path
 import sys
 
 from howlwriter.assignment.package import PackageState, check_package, load_package_spec
-from howlwriter.citations.verification import CrossrefProvider, RecordFileProvider
+from howlwriter.citations.verification import RecordFileProvider, registry_providers
 
 EXIT_NOT_READY = 3
 
@@ -26,7 +26,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
     check.add_argument("package_path", help="Path to the package YAML.")
     check.add_argument("--records", action="append", default=[], metavar="FILE",
                        help="Canonical records (publisher pages, document covers). May repeat.")
-    check.add_argument("--offline", action="store_true", help="Do not contact Crossref.")
+    check.add_argument("--offline", action="store_true", help="Do not contact Crossref or DataCite.")
     check.add_argument("--json", dest="output_json", action="store_true", help="Machine-readable report.")
     check.set_defaults(handler=run_check)
     return parser
@@ -40,7 +40,7 @@ def run_check(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     if not args.offline:
-        providers.append(CrossrefProvider())
+        providers.extend(registry_providers())
     try:
         report = check_package(spec, providers=providers)
     except (OSError, ValueError, KeyError) as exc:

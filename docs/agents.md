@@ -15,6 +15,8 @@ howlwriter --provider codex humanize draft.md
 # Read-only and deterministic: no model, nothing leaves the machine.
 howlwriter evaluate draft.md --identity william --mode academic --json
 howlwriter lint draft.md
+howlwriter lint drafts/ notes.md --json      # several documents or folders
+howlwriter evaluate drafts/ --json
 howlwriter project status <project> --json
 howlwriter project validate <project> draft.md --json
 howlwriter voice status --identity william --json
@@ -23,7 +25,8 @@ howlwriter voice review --identity william --json      # what awaits the owner's
 
 ```bash
 # Reliability checks: read-only and deterministic. With --offline (citations verify,
-# assignment check) nothing leaves the machine; paper --verify-sources always asks Crossref.
+# assignment check) nothing leaves the machine; paper --verify-sources always asks the DOI
+# registries (Crossref, then DataCite), and doi.org for a DOI that neither has.
 howlwriter citations verify sources.json --records records.json --offline --json
 howlwriter reply check reply.md --post "Author=post.md" --json
 howlwriter assignment check package.yaml --records records.json --offline --json
@@ -33,6 +36,19 @@ howlwriter lint draft.md --workflow-leakage --genre academic_discussion --json
 Use `--json` wherever a command offers it (`evaluate`, `lint`, `project`,
 `sources`, `benchmark`, `citations verify`, `reply check`, `assignment check`, and the `voice` identity commands) and read the exit
 code, not the prose.
+
+`lint` and `evaluate` take several documents and folders. A folder is read with its
+subfolders, without hidden files. With one file the output is that document's alone.
+Otherwise `--json` gives `{"files": [...]}`, each entry with a `path` and either the
+result (`findings` or `report`) or an `error`. A document that cannot be read is also
+named on stderr and makes the exit code 1. An empty folder, or one that cannot be
+listed, counts as a document that cannot be read. `evaluate --compare` takes one
+document.
+
+In `citations verify`, a citation is `VERIFIED` only when a record confirms authors,
+year and title. Any title the record states may match. A name in Latin letters against
+one in another script is `NEEDS_REVIEW`, and versions are compared only when both sides
+state one. See [reliability.md](reliability.md).
 
 ### Checkout runtime
 

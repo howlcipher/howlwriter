@@ -199,3 +199,26 @@ Use the cleanup counts to inspect the sample behind a score. Assignment
 length and individual scoring metrics use their own word-counting rules.
 Comparison reports include cleanup counts for both the original and the
 revision. The summary contains counts and reason labels only.
+
+### Several documents
+
+```bash
+howlwriter lint drafts/ notes.md
+howlwriter evaluate drafts/ notes.md --identity william
+```
+
+Both commands only read, so they take several documents and folders. A folder is read
+with its subfolders in sorted order. Hidden files and folders are skipped, links to
+folders are not followed, and a file reached twice counts once. `lint` takes `.md`,
+`.markdown`, `.txt` and `.text` files from a folder; `evaluate` takes every format it can
+read. A file named directly is always read.
+
+With one file, the output is the single report. With several files or a folder,
+`lint` prints each path with its findings and a closing count, and `evaluate` prints one
+row per document with its word count, scores and profile. A score that is unavailable
+shows as `n/a`. With `--json` the result is `{"files": [...]}`.
+
+A document that cannot be read is named on stderr, the others are still reported, and
+the exit code is 1. An empty folder, or one that cannot be listed, is reported the same
+way. In text output, bytes of a file name that are not valid text show as `\xNN`. `evaluate --strict` exits 4 when a score is missing. `--compare`
+works with exactly one document.

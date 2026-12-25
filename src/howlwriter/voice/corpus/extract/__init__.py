@@ -19,7 +19,11 @@ counted honestly in the corpus report rather than silently dropped.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import lzma
 from pathlib import Path
+import struct
+import zipfile
+import zlib
 
 #: Extraction outcomes. Only OK carries usable text.
 STATUS_OK = "ok"
@@ -28,6 +32,10 @@ STATUS_UNSUPPORTED = "unsupported_format"
 STATUS_UNAVAILABLE = "extraction_unavailable"
 STATUS_SCANNED = "scanned_no_text_layer"
 STATUS_FAILED = "extraction_failed"
+
+PLAIN_SUFFIXES = (".txt", ".text", ".md", ".markdown")
+#: The suffixes `extract` has a parser for.
+READABLE_SUFFIXES = PLAIN_SUFFIXES + (".docx", ".odt", ".rtf", ".html", ".htm", ".pdf")
 
 
 @dataclass
@@ -57,7 +65,7 @@ def extract(path: Path, data: bytes | None = None) -> ExtractionResult:
     """
     suffix = path.suffix.lower()
 
-    if suffix in (".txt", ".text", ".md", ".markdown"):
+    if suffix in PLAIN_SUFFIXES:
         from howlwriter.voice.corpus.extract.plain import extract_plain
         return extract_plain(path, data)
     if suffix == ".docx":
@@ -99,6 +107,14 @@ MAX_COMPRESSION_RATIO = 200
 
 class ArchiveLimitError(ValueError):
     """An archive member exceeded the size or compression-ratio bound."""
+
+
+#: What opening an archive, reading a member and parsing its XML raise for a file that is
+#: damaged, encrypted, or uses a compression method or encoding this Python does not know.
+DAMAGED_ARCHIVE_ERRORS = (
+    zipfile.BadZipFile, zlib.error, lzma.LZMAError, struct.error, EOFError, OSError,
+    LookupError, NotImplementedError, RuntimeError, ValueError,
+)
 
 
 def read_archive_member(archive, name: str) -> bytes:

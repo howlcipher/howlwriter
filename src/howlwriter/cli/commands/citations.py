@@ -1,9 +1,10 @@
 """`howlwriter citations verify <sources.json>` -- check citation metadata against authoritative records.
 
 A resolving DOI does not show that the author, year and edition in a formatted
-citation are right. This compares them with canonical records: Crossref (unless
---offline) and any publisher records supplied with --records. Exit 0 only when
-every citation is VERIFIED; 3 otherwise ("finished but not ready"). A provider
+citation are right. This compares them with canonical records: Crossref, or DataCite
+for a DOI Crossref gives no record of (neither with --offline), and any publisher
+records supplied with --records. Exit 0 only when every citation is VERIFIED; 3
+otherwise ("finished but not ready"). A provider
 that cannot be reached yields UNVERIFIABLE, never a claim the citation is wrong.
 """
 
@@ -16,8 +17,8 @@ import sys
 
 from howlwriter.citations.verification import (
     CitationState,
-    CrossrefProvider,
     RecordFileProvider,
+    registry_providers,
     verify_sources,
     worst_state,
 )
@@ -36,9 +37,11 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
     verify.add_argument(
         "--records", action="append", default=[], metavar="FILE",
         help="JSON file of canonical records (publisher pages, document covers). May repeat.")
-    verify.add_argument("--offline", action="store_true", help="Do not contact Crossref; use --records only.")
-    verify.add_argument("--check-links", action="store_true",
-                        help="Also probe each DOI and URL with the SSRF-safe source integrity verifier.")
+    network = verify.add_mutually_exclusive_group()
+    network.add_argument(
+        "--offline", action="store_true", help="Do not contact Crossref or DataCite; use --records only.")
+    network.add_argument("--check-links", action="store_true",
+                         help="Also probe each DOI and URL with the SSRF-safe source integrity verifier.")
     verify.add_argument("--timeout", type=float, default=8.0, help="HTTP timeout in seconds.")
     verify.add_argument("--json", dest="output_json", action="store_true", help="Machine-readable report.")
     verify.set_defaults(handler=run_verify)
@@ -59,7 +62,7 @@ def run_verify(args: argparse.Namespace) -> int:
         return 1
     integrity = SourceIntegrityVerifier(timeout_seconds=args.timeout)
     if not args.offline:
-        providers.append(CrossrefProvider(integrity))
+        providers.extend(registry_providers(integrity))
 
     results = verify_sources(sources, providers)
     overall = worst_state(results)
