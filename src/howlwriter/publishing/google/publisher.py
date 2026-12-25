@@ -22,6 +22,8 @@ from howlwriter.publishing.base import (
     PublishResult,
     RevisionConflictError,
 )
+from howlwriter.publishing.google import sections
+from howlwriter.publishing.google.lines import printable
 from howlwriter.publishing.google.auth import get_auth_status, load_credentials
 
 
@@ -102,6 +104,13 @@ class GoogleDocsPublisher(ArtifactPublisher):
                     diagnostics=[f"{HASH_MISMATCH}: the approval hash {reason}. Nothing was published."],
                 )
 
+        misfit = _misfit(destination, context)
+        if misfit:
+            return PublishResult(
+                destination_type="google_docs", destination_target=destination.update_doc_id or "",
+                artifact_title=artifact.title, content_hash=artifact.content_hash,
+                source_run_id=context.run_id, status="FAILED", diagnostics=[misfit])
+
         # 2. Obtain client/adapter
         try:
             client = self._get_client()
@@ -129,6 +138,9 @@ class GoogleDocsPublisher(ArtifactPublisher):
             revision_meta: dict[str, Any] = {}
             prior_text = ""
             update_mode = ""
+
+            if destination.section is not None:
+                return self._publish_section(client, artifact, destination, context, text_content)
 
             # 3. Existing Document Update vs New Document Creation
             if destination.update_doc_id:
@@ -266,6 +278,82 @@ class GoogleDocsPublisher(ArtifactPublisher):
                 status="FAILED",
                 diagnostics=[f"Google Docs publish failed: {type(exc).__name__}: {exc}"],
             )
+
+    def _publish_section(
+        self,
+        client: Any,
+        artifact: PublicationArtifact,
+        destination: PublishDestination,
+        context: PublishContext,
+        markdown: str,
+    ) -> PublishResult:
+        """Change one section, once the code of exactly this change was given."""
+        doc_id = (destination.update_doc_id or "").strip()
+        existing = client.get_document(doc_id)
+        meta: dict[str, Any] = {"section": destination.section}
+
+        def result(status: str, *diagnostics: str) -> PublishResult:
+            return PublishResult(
+                destination_type="google_docs", destination_target=doc_id,
+                artifact_title=existing.get("title") or artifact.title, artifact_id=doc_id,
+                url=f"https://docs.google.com/document/d/{doc_id}/edit",
+                content_hash=artifact.content_hash, source_run_id=context.run_id,
+                revision_metadata=meta, status=status, diagnostics=list(diagnostics))
+
+        revision = existing.get("revisionId")
+        if not revision or not _supports_revision_guard(client):
+            return result("FAILED", "Cannot update an existing document safely: the destination does not "
+                                    "provide a revision id or revision-aware writes. Nothing was changed.")
+        try:
+            planned = sections.plan(existing, destination.section or "", markdown)
+        except sections.SectionError as error:
+            return result("FAILED", "\n".join(map(printable, str(error).split("\n"))))
+        meta.update(difference=planned.difference, read_revision=revision)
+        if not planned.requests:
+            meta["unchanged"] = True
+            return result("SUCCESS")
+        meta["confirm"] = planned.code
+        if context.dry_run:
+            return result("DRY_RUN")
+        if context.confirmed != planned.code:
+            return result("NOT_CONFIRMED", "Nothing was sent: this change was not confirmed.")
+
+        lost = []
+        try:
+            meta.update(client.batch_update(doc_id, planned.requests, required_revision_id=revision))
+        except RevisionConflictError:
+            raise
+        except Exception as exc:
+            if _refused(exc):
+                raise
+            lost = [f"Google did not confirm the change ({type(exc).__name__}: {exc}), so it may or may "
+                    "not have been written. Look at the document before you try again."]
+        try:
+            after = client.get_document(doc_id)
+            meta["readback_revision"] = after.get("revisionId")
+            differs = sections.verify(existing, after, planned)
+        except Exception as exc:  # could not read back: unconfirmed, not failed and not success
+            differs = [f"The document could not be read back ({type(exc).__name__}: {exc})."]
+        if differs:
+            return result("UNCONFIRMED", *lost, *map(printable, differs),
+                          "Google Docs keeps earlier versions under File > Version history.")
+        return result("SUCCESS")
+
+
+def _misfit(destination: PublishDestination, context: PublishContext) -> str:
+    """Why these options cannot be followed; empty when they can."""
+    if destination.section is None:
+        return "A dry run needs a section; nothing was published." if context.dry_run else ""
+    if not (destination.update_doc_id or "").strip():
+        return "A section can only be changed in an existing document; give its id."
+    if (destination.update_mode or "").lower().strip() == "append" or destination.folder:
+        return "A section change neither appends nor moves the document."
+    return ""
+
+
+def _refused(error: Exception) -> bool:
+    """Whether the API said no. A batch is applied as a whole or not at all, so nothing was written."""
+    return 400 <= int(getattr(getattr(error, "resp", None), "status", 0)) < 500
 
 
 def _supports_revision_guard(client: Any) -> bool:

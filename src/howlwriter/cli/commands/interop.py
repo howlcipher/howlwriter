@@ -27,7 +27,8 @@ EXIT_CODES = {
     "--fail-if-blocked, a citations verify / reply check / assignment check result that is not verified, "
     "grounded or ready, or a linkedin list / validate / verify / review / reschedule-all / visual-qa / "
     "release-package outcome that is not ready)",
-    "4": "an owner-only decision was asked for without a terminal or --owner-confirmed",
+    "4": "an owner-only decision was asked for without a terminal or --owner-confirmed, or publish "
+    "--section was run without a terminal or --confirm",
     "130": "project: cancelled",
 }
 

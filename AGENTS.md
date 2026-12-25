@@ -18,7 +18,8 @@ Read [docs/agents.md](docs/agents.md) first. In short:
   `owner_confirmation_required`). Pass `--owner-confirmed` (or
   `X-HowlWriter-Owner-Confirmed: 1`) only to relay a decision the owner
   gave you, for the documents they named. If the owner's answer is
-  ambiguous, ask.
+  ambiguous, ask. The same goes for `--confirm CODE` of
+  `publish --section`: first show the owner the whole difference.
 - Never send the owner's private material (`~/.howlwriter/`, a mounted
   drive, project evidence, voice passages) to a remote model without their
   yes, and never write a Workshop answer for them.
