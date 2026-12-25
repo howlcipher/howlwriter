@@ -6,6 +6,7 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* A step that has no model is recorded as `CONFIGURATION_FAILURE`, no longer as `OUTPUT_WRITE_FAILURE`.
 * `howlwriter benchmark run` reports the stage times that the pipeline measured. They were fixed shares of the total before.
 * Tests run without a network. A slow service elsewhere no longer fails CI.
 * `dogfood/per_piece_ablation_runner.py --resume` calls the provider again for prompts that failed. A used-up quota no longer leaves gaps in the benchmark.

@@ -8,12 +8,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import sys
 from typing import Any
 
 from howlwriter.domain.io import atomic_write_text
 from howlwriter.domain.serialization import DataClassSerializationMixin
+from howlwriter.integration.model_role import HowlPlaneUnavailableError, ModelRoleNotConfiguredError
 
 
 def generate_run_id() -> str:
@@ -40,6 +42,8 @@ def compute_sha256(text: str | bytes) -> str:
 
 def classify_failure(error: Exception | str) -> str:
     """Deterministically classifies failure into standard diagnostic categories."""
+    if isinstance(error, (HowlPlaneUnavailableError, ModelRoleNotConfiguredError)):
+        return "CONFIGURATION_FAILURE"
     msg = str(error).lower()
     if "timeout" in msg or "timed out" in msg:
         return "PROVIDER_TIMEOUT"
@@ -51,8 +55,9 @@ def classify_failure(error: Exception | str) -> str:
         return "DOCUMENT_SIZE_EXCEEDED"
     if "not configured" in msg or "unconfigured" in msg:
         return "CONFIGURATION_FAILURE"
-    write_keywords = ("permission", "io", "disk", "space", "failed to write", "destination")
-    if "write" in msg and any(kw in msg for kw in write_keywords):
+    # Whole words: "writer" is a role, and "version" holds an "io".
+    write_problem = r"\b(permission|i/?o|disk|space|failed|destination)\b"
+    if re.search(r"\bwrite\b", msg) and re.search(write_problem, msg):
         return "OUTPUT_WRITE_FAILURE"
     if "semantic drift" in msg:
         return "SEMANTIC_DRIFT"

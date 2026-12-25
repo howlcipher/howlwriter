@@ -10,6 +10,11 @@ from howlwriter.diagnostic.run_record import (
     compute_sha256,
     generate_run_id,
 )
+from howlwriter.integration.model_role import (
+    HowlPlaneUnavailableError,
+    ModelRoleNotConfiguredError,
+    WritingRole,
+)
 from howlwriter.pipeline.howl import run_howl_pipeline
 from howlplane.control_plane.agent_execution import FakeAgentBackend
 
@@ -28,6 +33,18 @@ def test_compute_sha256_preserves_privacy():
     hashed = compute_sha256(text)
     assert len(hashed) == 64
     assert text not in hashed
+
+
+@pytest.mark.parametrize("error, category", [
+    (ModelRoleNotConfiguredError(WritingRole.WRITER), "CONFIGURATION_FAILURE"),
+    (ModelRoleNotConfiguredError(WritingRole.WRITER, "no space to write"), "CONFIGURATION_FAILURE"),
+    (HowlPlaneUnavailableError(WritingRole.WRITER, "claude"), "CONFIGURATION_FAILURE"),
+    (RuntimeError("the writer lost its connection to version 2"), "ENGINEERING_FAILURE"),
+    (OSError("could not write a.md: permission denied"), "OUTPUT_WRITE_FAILURE"),
+    (OSError("failed to write a.md"), "OUTPUT_WRITE_FAILURE"),
+])
+def test_a_missing_model_is_no_failed_write(error, category):
+    assert classify_failure(error) == category
 
 
 def test_classify_failure():
