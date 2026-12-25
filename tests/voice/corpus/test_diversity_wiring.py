@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -146,3 +147,33 @@ def test_ablation_runner_requires_voice_name_instead_of_committing_personal_defa
     monkeypatch.delenv("HOWLWRITER_REVIEW_VOICE", raising=False)
     with pytest.raises(SystemExit):
         parse_args([])
+
+
+def test_a_resumed_benchmark_tries_failed_calls_again(monkeypatch, tmp_path):
+    """A used-up quota fails every later call. Those are gaps, not results."""
+    import per_piece_ablation_runner as runner
+
+    corpus, calls, quota = _corpus(3), [], 7
+
+    def generate(**call):
+        calls.append((call["arm"], call["prompt_text"]))
+        if len(calls) > quota:
+            raise RuntimeError("quota used up")
+        return {"output": "A quiet harbour waits for the evening tide.", "structural_realization": None}
+
+    monkeypatch.setattr(runner, "VoiceStore", lambda name: SimpleNamespace(exists=lambda: True, directory=tmp_path))
+    monkeypatch.setattr(runner, "_eligible_corpus", lambda store: (corpus, corpus[:2]))
+    monkeypatch.setattr(runner, "_configure_provider", lambda provider: None)
+    monkeypatch.setattr(runner, "_generate", generate)
+    command = ["--voice", "someone", "--provider", "fake", "--output-dir", str(tmp_path)]
+    total = len(runner.PROMPTS) * len(runner.ARMS)
+
+    assert runner.main(command) == 1
+    answered, quota = calls[:quota], 1000
+    calls.clear()
+    assert runner.main([*command, "--resume"]) == 0
+
+    assert len(calls) == total - len(answered) and not set(calls) & set(answered)
+    calls.clear()
+    assert runner.main([*command, "--resume"]) == 0
+    assert calls == []

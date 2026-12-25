@@ -319,6 +319,8 @@ def run(args: argparse.Namespace) -> int:
             target_words=args.target_words,
             seed_base=args.seed_base,
         )
+        for arm in ARMS:  # a failed call is a gap, not a result
+            payload["generations"][arm] = [r for r in payload["generations"][arm] if r.get("status") != "ERROR"]
     else:
         payload = _new_payload(
             provider=args.provider,
