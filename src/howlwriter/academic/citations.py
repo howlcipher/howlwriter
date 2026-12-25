@@ -5,18 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import re
 
-from howlwriter.citations.apa7 import APA7Formatter, CitationWarning, citation_years
-from howlwriter.citations.extract import (  # noqa: F401  (re-exported for existing importers)
-    _InTextCitation,
-    _NARRATIVE_PATTERN,
-    _PARENTHETICAL_GROUP,
-    _SOURCE_ID_PATTERN,
-    _WORD_TOKEN,
-    _YEAR_TOKEN,
-    _looks_like_citation,
-    _split_names_and_year,
-    extract_in_text_citations,
-)
+from howlwriter.citations.apa7 import APA7Formatter, CitationWarning, _short_title, citation_years
+from howlwriter.citations.common import PARTICLES, Name, authors_of, parse_name, plain_letters
+from howlwriter.citations.extract import _InTextCitation, extract_in_text_citations, name_words
 from howlwriter.domain.document import Document
 from howlwriter.domain.serialization import DataClassSerializationMixin
 from howlwriter.domain.source import Source
@@ -27,29 +18,95 @@ CITATION_NO_IN_TEXT_CITATIONS = "CITATION_NO_IN_TEXT_CITATIONS"
 CITATION_TOO_MANY_SOURCES = "CITATION_TOO_MANY_SOURCES"
 
 
-def _citation_matches_source(citation: _InTextCitation, source: Source, year: str) -> bool:
-    """Resolve a citation against the label given to the writer."""
+# How well a citation names a work.
+_NOT, _SHORTENED, _IN_FULL = range(3)
+
+# Words with a capital only because they open a sentence: "As Harbour Agency (2020) found".
+_OPENERS = frozenset(
+    "After Although As At Before Both But By For From If In Like On Since So The Then Though To Under Unlike "
+    "When Where While With Yet".split()
+)
+
+
+def _plain_words(text: str) -> list[str]:
+    return name_words(plain_letters(text))
+
+
+def _said_last(tokens: list[str], words: list[str], read=name_words) -> tuple[int, str]:
+    """How many of the last words of a name the text says last, and the word before them."""
+    count, before = 0, ""
+    for at in range(len(tokens) - 1, -1, -1):
+        said = read(tokens[at])
+        if said and words[: len(words) - count][-len(said):] != said:
+            break
+        if said:
+            count, before = count + len(said), tokens[at - 1] if at else ""
+        if count == len(words):
+            break
+    return count, before
+
+
+def _is_other_name(before: str, author: Name) -> bool:
+    """Does the word before a shortened name belong to a longer name, of someone else?"""
+    before = before.lstrip("*_([\"“'‘")
+    if not author.organization:
+        return before.casefold() in PARTICLES  # "van den | Berg" is not "van der Berg"
+    if before in ("of", "for", "and", "&"):
+        return True  # "Institute of | Technology"
+    ends_phrase = re.search(r"[,;:!?)]$|\w\w\.$", before)
+    return before[:1].isupper() and before not in _OPENERS and not ends_phrase  # "Maritime Safety | Agency"
+
+
+def _fit_author(citation: _InTextCitation, author: Name) -> int:
+    words = name_words(author.family)
+    spoken = re.sub(r"\s*\[[^\]]*\]|\s+et\s+al\.?$", "", f"{citation.before} {citation.names}").split()
+    if not words:
+        return _NOT
+    # Whole words, all of them: "Rosen" is not "Rose", nor "Brien" "O'Brien".
+    if set(words) <= set(name_words(citation.names)) or _said_last(spoken, words)[0] == len(words):
+        return _IN_FULL
+    # "Harbour Agency" for the National Harbour Agency, "Berg" for "van der Berg", "Muller" for "Müller".
+    parts = author.family.split()
+    endings = {len(_plain_words(" ".join(parts[i:]))) for i in range(len(parts))}
+    count, before = _said_last(spoken, _plain_words(author.family), _plain_words)
+    return _SHORTENED if count and count in endings and not _is_other_name(before, author) else _NOT
+
+
+def _fit(citation: _InTextCitation, source: Source) -> int:
+    authors = authors_of(source)
+    if authors:
+        quoted_title = citation.names[:1] in ('"', "“")
+        return _NOT if quoted_title else max(_fit_author(citation, parse_name(author)) for author in authors)
+    said, title = name_words(citation.names), name_words(source.title)
+    if said == name_words(_short_title(source.title)):
+        return _IN_FULL
+    length = min(len(said), len(title))
+    return _SHORTENED if said[:length] == title[:length] and len("".join(said)) > 4 else _NOT
+
+
+def _label_names(formatter: APA7Formatter, source: Source, year: str) -> set[str]:
+    """What stands before the year in the label the writer was given."""
+    name = formatter.narrative(source, year=year).text[: -len(f" ({year})")]
+    return {name, name.removeprefix("The ")}
+
+
+def _resolve(
+    citation: _InTextCitation, sources: list[Source], years: dict[str, str], labels: list[set[str]]
+) -> list[int]:
+    """The positions of the works a citation stands for.
+
+    The label given to the writer decides, then a name in full. A shortened or
+    differently spelled name counts only if it fits a single work.
+    """
     if citation.source_id is not None:
-        return source.id == citation.source_id
-
-    if citation.year is not None and citation.year != year:
-        return False
-
-    names = citation.names.lower()
-    if not names:
-        return False
-
-    name_tokens = set(_WORD_TOKEN.findall(names))
-    if source.authors:
-        for author in source.authors:
-            surname = author.split(",")[0].split()[-1].strip().lower()
-            # Whole-word only: "Rosen" must not resolve to "Rose".
-            if surname and surname in name_tokens:
-                return True
-        return False
-
-    title_keyword = source.title.split()[0].lower() if source.title else ""
-    return len(title_keyword) > 4 and title_keyword in name_tokens
+        return [i for i, source in enumerate(sources) if source.id == citation.source_id]
+    dated = [i for i, source in enumerate(sources) if citation.year in (None, years[source.id])]
+    labelled = [i for i in dated if citation.names in labels[i]]
+    if labelled:
+        return labelled
+    fits = [(_fit(citation, sources[i]), i) for i in dated]
+    shortened = [i for fit, i in fits if fit == _SHORTENED]
+    return [i for fit, i in fits if fit == _IN_FULL] or (shortened if len(shortened) == 1 else [])
 
 
 @dataclass
@@ -76,15 +133,12 @@ class AcademicCitationManager:
         """Finds in-text citations in the paper, matches them to sources, and generates APA 7 References."""
         text = document.text
 
-        extracted = extract_in_text_citations(text)
-        raw_in_text = [c.raw for c in extracted]
-
         # Only sources that pass the relevance gate are eligible for use.
         eligible_sources = [s for s in available_sources if s.is_usable]
 
         years = citation_years(eligible_sources)
-        used_sources: list[Source] = []
-        unused_sources: list[Source] = []
+        labels = [_label_names(self.formatter, s, years[s.id]) for s in eligible_sources]
+        extracted = extract_in_text_citations(text, set().union(*labels))
         all_warnings: list[CitationWarning] = []
 
         # Both directions are decided by the same per-citation matcher. When a
@@ -93,11 +147,10 @@ class AcademicCitationManager:
         # the References page while the only citation naming it was
         # simultaneously reported unresolvable, or a cited work could be left
         # out of the references entirely.
-        for source in eligible_sources:
-            if any(_citation_matches_source(c, source, years[source.id]) for c in extracted):
-                used_sources.append(source)
-            else:
-                unused_sources.append(source)
+        resolved = [_resolve(c, eligible_sources, years, labels) for c in extracted]
+        cited = {position for positions in resolved for position in positions}
+        used_sources = [s for i, s in enumerate(eligible_sources) if i in cited]
+        unused_sources = [s for i, s in enumerate(eligible_sources) if i not in cited]
 
         # Build the References Section from the sources the paper actually
         # cites. APA 7 admits only cited works, so a paper that cites nothing
@@ -126,15 +179,7 @@ class AcademicCitationManager:
         # dropped from the set; either way the reader is being shown a citation
         # that cannot be traced to a source object. Deduplicate by the raw
         # citation text so a claim repeated three times is reported once.
-        unmatched: list[str] = []
-        seen: set[str] = set()
-        for citation in extracted:
-            if citation.raw in seen:
-                continue
-            seen.add(citation.raw)
-            if any(_citation_matches_source(citation, s, years[s.id]) for s in eligible_sources):
-                continue
-            unmatched.append(citation.raw)
+        unmatched = list(dict.fromkeys(c.raw for c, positions in zip(extracted, resolved) if not positions))
 
         for raw in unmatched:
             all_warnings.append(
@@ -150,7 +195,7 @@ class AcademicCitationManager:
             )
 
         return CitationAnalysis(
-            in_text_citation_count=len(raw_in_text),
+            in_text_citation_count=len(extracted),
             used_sources=used_sources,
             unused_sources=unused_sources,
             unmatched_in_text_citations=unmatched,
