@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from howlwriter.publishing.base import (
     PublicationArtifact,
     PublishContext,
@@ -53,6 +55,29 @@ def test_create_new_google_doc_with_formatting():
     assert doc["title"] == "AI Ethics in Medicine"
     assert "Autonomous diagnostic tools raise liability questions" in doc["body"]
     assert doc["folder"] == "Research Folder"
+
+
+@pytest.mark.parametrize("folder", [None, "Research Folder"])
+@pytest.mark.parametrize("update", [False, True])
+def test_a_document_is_moved_only_into_a_folder_that_was_asked_for(folder, update):
+    """Callers without a folder pass the title as the target. That is no folder name."""
+    fake = FakeGoogleDocsAdapter()
+    existing = fake.create_document("My report")
+    existing["folder"] = "where the owner keeps it"
+    artifact = PublicationArtifact(
+        title="My report", content="New text.", format="md", source_run_id="r", authorized_sha256="",
+        metadata={"status": "READY"},
+    )
+    destination = PublishDestination(
+        destination_type="google_docs", target=folder or "My report", folder=folder,
+        update_doc_id=existing["documentId"] if update else None, update_mode="replace",
+    )
+
+    result = GoogleDocsPublisher(adapter=fake).publish(artifact, destination, PublishContext(run_id="r"))
+
+    assert result.status == "SUCCESS"
+    unmoved = "where the owner keeps it" if update else None
+    assert fake.documents[result.artifact_id]["folder"] == (folder or unmoved)
 
 
 def test_update_existing_google_doc_replace():

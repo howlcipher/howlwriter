@@ -188,8 +188,11 @@ Publishers register with `PublisherRegistry` (`publishing/registry.py`).
   with strict `0600` permissions. Supports creating documents in designated folders
   and updating existing documents via `replace` (one batch: `deleteContentRange` over
   the whole body, then a plain-text `insertText`) or `append` (plain text at the end).
-  Both modes are plain-text only: `replace` destroys tables, images and formatting, and
-  structure-preserving editing is not implemented (see docs/publishing-and-output.md).
+  Both modes are plain-text only: `replace` destroys tables, images and formatting.
+  With `--section` one section is changed from Markdown and the rest of the document
+  stays (see docs/publishing-and-output.md). `blocks.py` reads the Markdown,
+  `sections.py` plans and verifies the change, `lines.py` shows it, all three without
+  I/O.
 - **Human Authority Boundary:** HowlWriter enforces an uncompromising human gate:
   automated publishing is rejected with an error if verification status is not `READY`
   or `PASS`, unless the user explicitly passes `--allow-unverified`.

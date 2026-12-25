@@ -7,6 +7,9 @@ from typing import Callable
 from howlwriter.publishing.base import ArtifactPublisher
 
 
+GOOGLE_DOCS_NAMES = ("google_docs", "google-docs", "gdocs", "google")
+
+
 class UnsupportedDestinationError(ValueError):
     """Raised when an artifact publisher for a destination type is not registered."""
 
@@ -50,7 +53,7 @@ class PublisherRegistry:
             return pub
 
         # Built-in lazy resolution for google_docs
-        if key in ("google_docs", "google-docs", "gdocs", "google"):
+        if key in GOOGLE_DOCS_NAMES:
             from howlwriter.publishing.google.publisher import GoogleDocsPublisher
 
             pub = GoogleDocsPublisher()

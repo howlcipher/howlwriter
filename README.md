@@ -323,8 +323,11 @@ howlwriter google auth
 howlwriter google logout
 
 # Publish verified deliverables to Google Docs or cloud storage
-howlwriter publish draft.md --destination google_docs --title "Research Analysis" --folder <folder-id>
-howlwriter publish draft.md --destination google_docs --update-doc <doc-id> --update-mode replace
+howlwriter publish draft.md --to google-docs --title "Research Analysis" --folder <folder-id>
+# Change one section and keep the rest: shows the difference and asks before it sends.
+howlwriter publish draft.md --to google-docs --update-doc <doc-id> --section "Results" --allow-unverified
+# Replace the whole document with plain text.
+howlwriter publish draft.md --to google-docs --update-doc <doc-id> --update-mode replace
 howlwriter paper assignment.yaml --format md,docx,pdf --publish google_docs
 
 # Outline-guided authorship: write from your ideas, claims, structure and

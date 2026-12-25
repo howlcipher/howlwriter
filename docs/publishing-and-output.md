@@ -85,21 +85,147 @@ howlwriter google auth
 howlwriter google logout
 ```
 
+### Changing one section
+
+```bash
+# Show what would change. Nothing is sent.
+howlwriter publish draft.md --to google-docs --update-doc <doc-id> --section "Results" \
+  --dry-run --allow-unverified
+
+# At a terminal the command shows the difference and asks before it sends.
+howlwriter publish draft.md --to google-docs --update-doc <doc-id> --section "Results" --allow-unverified
+
+# Without a terminal, after the owner agreed to the difference shown.
+howlwriter publish draft.md --to google-docs --update-doc <doc-id> --section "Results" \
+  --confirm <code> --allow-unverified
+```
+
+A section is a heading (Heading 1 to 6, not inside a table) with that name,
+ignoring case and spacing, and everything up to the next heading of the same or
+a higher level. The heading itself is never changed. A heading without words
+does not count, except one that holds only a chip. The file is Markdown: the
+text of the section alone, or a larger document with a heading of that name.
+Headings below the section keep their distance to it.
+
+Reading the file needs the package `markdown-it-py`, which the extra
+`howlwriter[gdocs]` installs.
+
+**Confirmation.** The difference is shown as `-` and `+` lines in Markdown, with
+unchanged lines as context. Each line means exactly what the document has or
+will have, so you can copy it into the file, with an empty line between two
+paragraphs. Tables, images and other objects are only named, in square brackets:
+`[image]`. Two paragraphs that differ never look the same: `\*\*Note:\*\*ships`
+is text with asterisks, and `**Note:**&#x73;hips` is bold text right before a
+letter, which Markdown cannot say in another way.
+
+A character that cannot be seen is shown by its number, such as `&#x202E;`.
+Joiners in emoji, and in scripts that are written with them, such as Arabic and
+Hindi, stay as they are. Inside code Markdown has no such form. There the
+character is shown as `<U+202E>`, which cannot be copied back.
+
+The code after `--confirm` stands for exactly this difference: for the section
+with all its formatting, for the notes under the difference and for everything
+that would be sent. It stays valid if something changes elsewhere in the
+document, or in the file without another result. If the section changed, or the
+file now asks for something else, the command shows the present difference and
+sends nothing. The write is also refused if the document changed after it was
+read.
+
+**What counts as the same.** A paragraph stays as it is if it has the same kind
+and level, the same words, and the same bold, italic, struck-through text, code
+and links. Outside code only the place of white space counts: several spaces, a
+tab and a space that does not break all count as one space. A tab or such a
+space that the file has and the document does not have there is written.
+
+**What can be written:** paragraphs, headings, bulleted and numbered lists with
+levels, bold, italic, struck-through text (`~~`), code (Courier New), links with
+a full web or mail address, line breaks, and code blocks without the name of
+their language.
+
+**What is kept:**
+
+- Paragraphs that do not differ are not written again, so their comments stay.
+- Tables, images, horizontal lines, section breaks and elements HowlWriter does
+  not know stay in place, whether or not the file mentions them. A changed
+  paragraph takes the place of the one it shares the most words with. If the file
+  leaves a picture out, check in the difference that the text around it is right.
+- Empty paragraphs stay. Where the section separates paragraphs with empty
+  ones, new paragraphs get one too.
+- New and replaced paragraphs take font, size, colour, paragraph layout and an
+  indent made of tabs or spaces from a similar paragraph nearby.
+- Headings that stay keep the links that lead to them. Text is split off a
+  heading only where no other paragraph is next to it, and the difference says
+  so. If Google then gives the heading a new id, the result is `UNCONFIRMED` and
+  names it.
+
+**What is refused**, with nothing sent:
+
+- A table, an image or a horizontal line in the file that the section does not
+  already hold in that order, or a table whose cell text differs.
+- Changing or removing a paragraph that holds a footnote, chip, inline image,
+  equation, check box, title style, link to a place in the document, a special
+  character that Google Docs would remove from new text, or another element. The
+  same text and formatting keeps it.
+- Changing or removing a heading with a number or a line break, or a list item
+  whose level Markdown cannot say, because the list skips one or the item above
+  has no words. The same text keeps them, too. New items beside such an item.
+- Open suggestions inside the section.
+- Images inside a line of text, footnotes, HTML, page breaks, quotations,
+  relative links, link titles, links without text, link definitions that nothing
+  uses, empty list items or headings, headings with a line break, new check
+  boxes, table rows with more cells than the first row, and list items that hold
+  more than their text and lists below it.
+- Special characters that Google Docs would remove, such as control characters.
+- A new numbered list that starts at another number than 1, and a list that
+  nests bullets in numbers or numbers in bullets.
+- An unknown section name, or two sections with that name.
+
+**What is not compared**, with a note under the difference:
+
+- The picture itself. An image in the file only marks its place.
+- Formatting and links in table cells. Only the words of a table count.
+- The number a list starts at. Google Docs numbers its lists itself.
+- Text of the file outside this section, its YAML front matter, and a horizontal
+  line at the end of the section if the document has none there. They are not used.
+
+After writing, the document is read again. Success is reported only if the
+section has the intended paragraphs, those that stay look as before, and
+everything else is as it was. Otherwise the result is `UNCONFIRMED` with what
+differs; Google Docs keeps earlier versions under File > Version history. The
+result is also `UNCONFIRMED` if Google's answer got lost and the document does
+not show the change.
+
+**Limits:**
+
+- Only the first tab of a document is read and changed.
+- Comments and bookmarks in replaced or removed paragraphs lose their place.
+- Links to a heading that is replaced or removed may lead nowhere.
+- Formatting that Markdown cannot say, such as underline or highlighting, is not
+  kept in a replaced paragraph. The difference names what would be lost.
+- Google does not tell whether a check box is ticked, so the file is not compared
+  with that.
+- A list that cannot take a new item as it is (for example a new level of
+  nesting) is made again with Google's standard numbering or bullets. The
+  difference says so.
+- We have not yet tried this against a real Google account. It is tested against
+  a stand-in built from Google's API reference. Try it on a copy of a document
+  first.
+
 ### Folder Targeting & Update Modes
 
 HowlWriter supports organizing documents into specific cloud folders and updating existing files:
 
 ```bash
 # Create a new document in a specific folder
-howlwriter publish draft.md --destination google_docs --title "Cybersecurity Report" --folder <folder-id>
+howlwriter publish draft.md --to google-docs --title "Cybersecurity Report" --folder <folder-id>
 
 # Replace an existing document's content. WARNING: this deletes the whole body
 # (tables, images, headings, formatting) and inserts plain text. It is only
 # safe for documents that are plain text. See "Existing documents" below.
-howlwriter publish draft.md --destination google_docs --update-doc <doc-id> --update-mode replace
+howlwriter publish draft.md --to google-docs --update-doc <doc-id> --update-mode replace
 
 # Append to an existing document
-howlwriter publish draft.md --destination google_docs --update-doc <doc-id> --update-mode append
+howlwriter publish draft.md --to google-docs --update-doc <doc-id> --update-mode append
 ```
 
 #### Existing documents: what `--update-doc` does and does not do
@@ -107,16 +233,12 @@ howlwriter publish draft.md --destination google_docs --update-doc <doc-id> --up
 `--update-mode replace` issues one `batchUpdate` containing a `deleteContentRange`
 over the entire body followed by a plain-text `insertText`. `--update-mode append`
 inserts one plain-text block with a dated separator at the end of the document.
-Neither mode reads or preserves structure: **replace will destroy tables, images,
-heading/paragraph styles, lists and page structure**, and Markdown is inserted as
-literal text rather than being converted to Google Docs formatting. Do not use
-`replace` on a rich document.
+Without `--section`, neither mode reads or preserves structure: **replace will
+destroy tables, images, heading/paragraph styles, lists and page structure**, and
+Markdown is inserted as literal text rather than being converted to Google Docs
+formatting. Do not use `replace` on a rich document.
 
-Structure-preserving revision of an existing document is not implemented. A safe
-design needs, at minimum: reading the document structure, targeting a named range
-or bookmark rather than the whole body, applying paragraph/text styles through
-`updateParagraphStyle`/`updateTextStyle` requests, showing a dry-run diff, and a
-human approval gate. The root `.howlproject` marker identifies the canonical plan.
+To revise a rich document, change it section by section with `--section`.
 
 ---
 
@@ -220,8 +342,8 @@ howlwriter paper assignment.yaml --format md,docx,pdf --output-dir output/
 howlwriter paper assignment.yaml --format docx --publish google_docs
 
 # Manually publish an existing draft or deliverable
-howlwriter publish output/final_draft.md --destination google_docs --title "Final Paper"
+howlwriter publish output/final_draft.md --to google-docs --title "Final Paper"
 
 # Publish with unverified override when intentionally bypassing gates
-howlwriter publish draft.md --destination google_docs --allow-unverified
+howlwriter publish draft.md --to google-docs --allow-unverified
 ```

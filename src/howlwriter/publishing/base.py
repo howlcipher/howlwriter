@@ -45,6 +45,7 @@ class PublishDestination(DataClassSerializationMixin):
     folder: str | None = None
     update_doc_id: str | None = None
     update_mode: str = "create"  # "create" | "replace" | "append"
+    section: str | None = None  # change only the section under this heading of update_doc_id
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -55,6 +56,7 @@ class PublishContext(DataClassSerializationMixin):
     run_id: str
     dry_run: bool = False
     allow_unverified: bool = False
+    confirmed: str = ""  # the code of the difference that a person agreed to (section changes)
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -75,8 +77,12 @@ class PublishResult(DataClassSerializationMixin):
     revision_metadata: dict[str, Any] = field(default_factory=dict)
     # SUCCESS: the destination confirmed the content on read-back.
     # UNCONFIRMED: written, but the read-back did not match (or could not be done); not a success.
+    #   For a section also: the answer got lost, so nobody knows whether it was written.
     # CONFLICT: the destination changed concurrently; nothing was written.
     # FAILED: nothing was published.
+    # DRY_RUN: a section change was worked out and nothing was sent.
+    # NOT_CONFIRMED: nothing was sent, because the code of exactly this change was not given.
+    # Both carry "difference" and "confirm" (the code) in revision_metadata.
     status: str = "SUCCESS"
     diagnostics: list[str] = field(default_factory=list)
 

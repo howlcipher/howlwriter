@@ -283,7 +283,9 @@ document requires the approved paragraphs to appear in order and the prior text 
 survive.
 
 `SUCCESS` means the destination confirmed the content. `UNCONFIRMED` means it was
-written but the read-back did not match, or could not be done. `CONFLICT` means
+written but the read-back did not match, or could not be done. After
+`publish --section` it can also mean that Google's answer was lost, so nobody
+knows yet whether it was written. `CONFLICT` means
 nothing was written because the document changed. `FAILED` means nothing was
 published. Publishing still requires the existing owner authorization, and
 `replace` no longer asks the Docs API to delete the document's final newline. A

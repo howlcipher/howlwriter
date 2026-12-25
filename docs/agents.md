@@ -146,6 +146,26 @@ observations. Leave the file alone if you do not know how it was made.
   counts and reasons by default, and `voice review --preview` only when the
   owner asks to see a document.
 
+## Changing a section of a Google document
+
+The document belongs to the owner, so a change to it needs their yes. See
+[publishing-and-output.md](publishing-and-output.md#changing-one-section) for
+what is kept and what is refused.
+
+1. Run `howlwriter publish draft.md --to google-docs --update-doc ID --section "Results" --allow-unverified`.
+   Without a terminal it sends nothing and exits 4 with the difference and a code.
+   `--dry-run` shows the same and exits 0.
+2. Show the owner the whole difference, including the notes under it.
+3. Only after they agreed to exactly that, repeat the command with `--confirm CODE`.
+
+Never pass `--confirm` on your own judgement. The code fits one difference
+only: if the section changed, or the file now asks for something else, the
+command shows the new difference, sends nothing and exits 1. Show the owner the
+new one and ask again. After
+`UNCONFIRMED`, tell the owner what differs and that Google Docs keeps earlier
+versions under File > Version history. Do not send it again or repair it on your
+own: the change may have been written.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -154,7 +174,7 @@ observations. Leave the file alone if you do not know how it was made.
 | 1 | Error (bad argument or other usage error, including missing/conflicting/negative `runs prune` retention settings, unknown project or identity, or a model was chosen but HowlPlane, which runs it, cannot be imported); the message is on stderr. |
 | 2 | A model step had no model chosen; `project`: refused by the remote-inference gate or browser policy; `voice scan`/`sync`: the drive is not mounted. Nothing was changed or sent. |
 | 3 | Finished, but not ready: the `paper` report status is not `READY`, the `project validate` verdict is not `READY_FOR_HUMAN_REVIEW`, `citations verify` found a citation that is not `VERIFIED`, `reply check` found a reply that is not `GROUNDED`, `assignment check` is not `READY_FOR_HUMAN_REVIEW`, or a voice profile could not be built. The `linkedin` commands use 3 for the same outcome (`list` found invalid queue files, `validate` failed a check, `verify` found the post not eligible, `review` found it not approvable, `reschedule-all` found conflicts); their errors exit 1. A `project draft` reports its verdict in its output and provenance and exits 0, unless you pass `--fail-if-blocked`, which makes a not-ready draft exit 3 (the draft is still saved). `writer --fail-if-blocked` exits 3 when the draft cites a work, or names an exact identifier such as a CVE, that is not in `--sources` or the prompt; without the flag it warns on stderr and exits 0. |
-| 4 | An owner-only decision was asked for without a terminal or `--owner-confirmed`. Nothing was changed. |
+| 4 | An owner-only decision was asked for without a terminal or `--owner-confirmed`, or `publish --section` without a terminal or `--confirm`. Nothing was changed. |
 | 130 | `project`: cancelled. |
 
 `howlwriter interop --json` prints this table, every command and flag, and the

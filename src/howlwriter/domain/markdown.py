@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 import re
 
+import yaml
+
 _SHORT_FORM_REFERENCES = re.compile(
     r"^[ \t]*(?:#{1,6}[ \t]*|\*\*[ \t]*|__[ \t]*)?"
     r"(?:\d+[.)][ \t]*)?"
@@ -14,6 +16,7 @@ _SHORT_FORM_REFERENCES = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _SHORT_FORM_TITLE = re.compile(r"^(?:#[ \t]+[^\n]+|[^\n]+\n[ \t]*=+[ \t]*)(?:\n|$)")
+_KEY_LINE = re.compile(r"[^\s#-][^:]*:(?:\s|$)")
 _FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)", re.MULTILINE)
 
 
@@ -47,14 +50,33 @@ def _mask_fences(text: str) -> str:
     return "".join(pieces)
 
 
+def split_frontmatter(text: str) -> tuple[str, str]:
+    """The YAML block at the start of a text, and the text after it as it is.
+
+    As in Pandoc, the block begins with a line "---" and no blank line after it, and ends with a
+    line "---" or "...". It has to consist of keys: a heading or prose between two horizontal lines
+    is no front matter, and nobody would notice that it was dropped.
+    """
+    lines = text.lstrip().split("\n")
+    end = next((i for i, line in enumerate(lines) if i and line.rstrip() in ("---", "...")), 0)
+    if not end or lines[0].rstrip() != "---":
+        return "", text
+    block = "\n".join(lines[1:end])
+    if block.strip() and not (lines[1].strip() and _has_keys(block)):
+        return "", text
+    return block, "\n".join(lines[end + 1:])
+
+
+def _has_keys(block: str) -> bool:
+    try:
+        return isinstance(yaml.compose(block, Loader=yaml.SafeLoader), yaml.MappingNode)
+    except (yaml.YAMLError, RecursionError):  # often only a value without quotes: "title: Harbour: a guide"
+        return all(map(_KEY_LINE.match, block.split("\n")))
+
+
 def strip_frontmatter(text: str) -> str:
-    """Strips YAML/TOML frontmatter from the beginning of markdown text."""
-    trimmed = text.strip()
-    if trimmed.startswith("---"):
-        parts = trimmed.split("---", 2)
-        if len(parts) >= 3:
-            return parts[2].strip()
-    return trimmed
+    """The text without the YAML block at its start."""
+    return split_frontmatter(text)[1].strip()
 
 
 def extract_body_text(text: str) -> str:
