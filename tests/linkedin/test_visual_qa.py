@@ -582,7 +582,11 @@ def test_dom_qa_checks_text_in_a_standalone_svg_card(tmp_path: Path, body: str, 
 # 3. Clipped decoration is not viewport overflow.
 def test_dom_qa_ignores_decoration_clipped_inside_the_viewport(tmp_path: Path):
     require_chromium()
-    circle = '<div id="c" style="position:absolute;left:300px;top:300px;width:200px;height:200px"></div>'
+    # Painted, because a card on which nothing is drawn fails.
+    circle = (
+        '<div id="c" style="position:absolute;left:300px;top:300px;width:200px;height:200px;'
+        'background:#123"></div>'
+    )
     for body, css in [
         (f'<div style="position:relative;width:400px;height:400px;overflow:hidden">{circle}</div>', ""),
         (circle, ""),  # clipped by the card's own html/body overflow:hidden
@@ -596,7 +600,8 @@ def test_dom_qa_ignores_decoration_clipped_inside_the_viewport(tmp_path: Path):
 
     unclipped = _check(tmp_path, circle, "html, body { overflow: visible; }")
     assert any(item["element"] == "div#c" for item in unclipped["checks"]["overflow"])
-    with_text = _check(tmp_path, circle.replace("></div>", ">label</div>"))
+    # Long enough to be cut: an element that keeps all of its text is decoration.
+    with_text = _check(tmp_path, circle.replace("></div>", ">a label that is cut off</div>"))
     assert any(item["element"].startswith("div#c") for item in with_text["checks"]["overflow"])
     wide_clip = _check(
         tmp_path,

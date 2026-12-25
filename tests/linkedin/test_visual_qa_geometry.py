@@ -158,7 +158,8 @@ def test_content_that_cannot_be_looked_into_fails(tmp_path: Path, body: str, ele
     assert res["passed"] is False
     assert [p for p in res["problems"] if p.startswith(f"unchecked_content: {element}")]
     assert len(res["checks"]["unchecked_content"]) == 1
-    hidden = _check(tmp_path, f'<div style="display:none">{body}</div>')
+    # With a line of text, because a card on which nothing is drawn fails.
+    hidden = _check(tmp_path, f'<div style="display:none">{body}</div><p>shown</p>')
     assert hidden["passed"] is True, hidden["problems"]
 
 

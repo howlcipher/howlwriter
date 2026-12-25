@@ -853,10 +853,41 @@ def _scan_package_html(
     return _label_files(found, known)
 
 
+def _refuse_outputs_among_inputs(args: argparse.Namespace, package_dir: Path) -> None:
+    """An output below media/ or html/ would be read as an input by the next run."""
+    folders = [os.path.realpath(package_dir / name) for name in ("media", "html")]
+    for flag, value in (
+        ("--report", args.report),
+        ("--contact-sheet", args.contact_sheet),
+        ("--mobile-preview-dir", args.mobile_preview_dir),
+    ):
+        if not value:
+            continue
+        target = Path(os.path.realpath(Path(value).expanduser()))
+        if any(Path(folder) in (target, *target.parents) for folder in folders):
+            raise ValueError(f"{flag} must be a place outside the package's media/ and html/ folders")
+
+
+def _files_outside_scanned_folders(package_dir: Path) -> list[Path]:
+    """Cards and pictures of a package that no folder search reaches."""
+    root = package_dir.resolve()
+    found: list[Path] = []
+    for current, dirnames, filenames in os.walk(root):
+        if Path(current) == root:
+            dirnames[:] = [d for d in dirnames if d not in ("html", "VERIFICATION")]
+        # media/ is searched for pictures and SVG, not for HTML.
+        in_media = Path(current).relative_to(root).parts[:1] == ("media",)
+        kinds = (".html", ".htm") if in_media else (".html", ".htm", ".svg", ".png", ".jpg", ".jpeg")
+        found += [Path(current) / name for name in filenames if name.lower().endswith(kinds)]
+    return sorted(found)
+
+
 def _visual_qa(args: argparse.Namespace) -> int:
     if args.min_edge <= 0:
         raise ValueError("--min-edge must be positive")
     viewport = _parse_viewport(args.viewport)
+    if args.package_dir is not None:
+        _refuse_outputs_among_inputs(args, Path(args.package_dir).expanduser())
 
     image_entries: list[tuple[str, Path]] = [
         _parse_labeled_path(raw, "--image") for raw in args.image
@@ -916,6 +947,7 @@ def _visual_qa(args: argparse.Namespace) -> int:
         viewport=viewport,
         min_edge=args.min_edge,
         unchecked=unchecked,
+        others=_files_outside_scanned_folders(package_dir) if package_dir is not None else (),
     )
 
     verdict_line = report["status"].replace("_", " ").upper()
@@ -929,6 +961,7 @@ def _visual_qa(args: argparse.Namespace) -> int:
             lines.append(f"         - {prob}")
     for entry in report["unchecked"]:
         lines.append(f"  unchecked {entry['path']}: {entry['reason']}")
+    lines += [f"  note: {note}" for note in report.get("notes", [])]
     dom_qa = report.get("dom_qa")
     if dom_qa is not None:
         reason = f" ({dom_qa['reason']})" if dom_qa.get("reason") else ""
@@ -1159,6 +1192,7 @@ def _state_notices(posts: list[CampaignPostSpec]) -> list[str]:
 
 def _release_detail_lines(result: dict) -> list[str]:
     lines = [f"  {notice}" for notice in result.get("notices", [])]
+    lines += [f"  visual QA note: {note}" for note in result.get("visual_qa", {}).get("notes", [])]
     series = result.get("series_diversity")
     if series:
         for finding in series["findings"]:
@@ -1332,6 +1366,7 @@ def _seal_package(
             base_dir=pkg_root,
             asset_root=pkg_root,
             unchecked=unchecked,
+            others=_files_outside_scanned_folders(pkg_root),
         )
         write_package_files(
             pkg_root, {qa_report_rel: (json.dumps(qa_report, indent=2) + "\n").encode("utf-8")}
