@@ -26,6 +26,47 @@ This is the body text."""
     assert strip_frontmatter(text_with_fm).startswith("# Main Heading")
 
 
+@pytest.mark.parametrize(
+    "block",
+    [
+        "title: A --- B",
+        "# made by a tool\ntitle: A",
+        "tags:\n  - one\n  - two\nabstract: |\n  Words.\n\n  More words.",
+        '"a key": https://example.org',
+        "dc:title: A\nauthor: [\n  B,\n]\ntags:\n- one\n- two",
+        "title: Harbour: a guide\ndate: 2026-13-45",
+        "title: " + "[" * 600,
+        "",
+    ],
+)
+@pytest.mark.parametrize(("newline", "end"), [("\n", "---"), ("\r\n", "---"), ("\n", "...")])
+def test_a_yaml_block_at_the_start_is_no_text(block, newline, end):
+    text = f"---\n{block}\n{end}\n\n# Heading\n\nText.".replace("\n", newline)
+
+    assert strip_frontmatter(text) == "# Heading\n\nText.".replace("\n", newline)
+    assert strip_frontmatter(f"{newline} {newline}{text}") == strip_frontmatter(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "---\n\nText below a line.\n\n---\n\nMore.",
+        "---\n\nNote: text below a line.\n\n---\n\nMore.",
+        "---\n- one\n- two\n\n---\n\nMore.",
+        "---\nhttps://example.org\n\n---\n\nMore.",
+        "--- said the harbour master --- and left.",
+        "---\ntitle: a block without an end\n\nText.",
+        "---\ntitle: A\n--- no end\n\nText.",
+        "---\nWarning: the figures are not final.\n\nSales fell by half.\n\n---\n\nMore.",
+        "---\nWarning: the figures are not final.\n\n- Do not cite them.\n---\n\nMore.",
+        "---\n# Key finding\n---\n\nMore.",
+    ],
+)
+def test_text_that_only_begins_with_a_line_is_kept_whole(text):
+    assert strip_frontmatter(text) == text
+    assert count_body_words(text) > 1
+
+
 def test_extract_body_text_excludes_references():
     paper = """# Autonomous Agents in Zero Trust
 
