@@ -24,6 +24,7 @@ from howlwriter.voice.corpus.extract import (
     STATUS_FAILED,
     STATUS_OK,
     ArchiveLimitError,
+    DAMAGED_ARCHIVE_ERRORS,
     ExtractionResult,
     read_archive_member,
     read_bytes,
@@ -90,11 +91,6 @@ def extract_docx(path: Path, data: bytes | None = None) -> ExtractionResult:
                 )
             body_xml = read_archive_member(archive, "word/document.xml")
         root = ET.fromstring(body_xml)
-    except (zipfile.BadZipFile, KeyError) as error:
-        return ExtractionResult(
-            parser="docx", status=STATUS_FAILED,
-            reason=f"not a readable docx archive: {error}",
-        )
     except ArchiveLimitError as error:
         return ExtractionResult(
             parser="docx", status=STATUS_FAILED,
@@ -104,6 +100,11 @@ def extract_docx(path: Path, data: bytes | None = None) -> ExtractionResult:
         return ExtractionResult(
             parser="docx", status=STATUS_FAILED,
             reason=f"document body is not well-formed XML: {error}",
+        )
+    except DAMAGED_ARCHIVE_ERRORS as error:
+        return ExtractionResult(
+            parser="docx", status=STATUS_FAILED,
+            reason=f"not a readable docx archive: {error}",
         )
 
     blocks: list[str] = []

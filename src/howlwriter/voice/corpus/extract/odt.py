@@ -18,6 +18,7 @@ from howlwriter.voice.corpus.extract import (
     STATUS_FAILED,
     STATUS_OK,
     ArchiveLimitError,
+    DAMAGED_ARCHIVE_ERRORS,
     ExtractionResult,
     read_archive_member,
     read_bytes,
@@ -51,11 +52,6 @@ def extract_odt(path: Path, data: bytes | None = None) -> ExtractionResult:
                 )
             content = read_archive_member(archive, "content.xml")
         root = ET.fromstring(content)
-    except (zipfile.BadZipFile, KeyError) as error:
-        return ExtractionResult(
-            parser="odt", status=STATUS_FAILED,
-            reason=f"not a readable odt archive: {error}",
-        )
     except ArchiveLimitError as error:
         return ExtractionResult(
             parser="odt", status=STATUS_FAILED,
@@ -65,6 +61,11 @@ def extract_odt(path: Path, data: bytes | None = None) -> ExtractionResult:
         return ExtractionResult(
             parser="odt", status=STATUS_FAILED,
             reason=f"content.xml is not well-formed XML: {error}",
+        )
+    except DAMAGED_ARCHIVE_ERRORS as error:
+        return ExtractionResult(
+            parser="odt", status=STATUS_FAILED,
+            reason=f"not a readable odt archive: {error}",
         )
 
     # Paragraphs inside a list get a marker so list frequency survives.

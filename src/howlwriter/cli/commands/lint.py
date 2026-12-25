@@ -1,4 +1,4 @@
-"""`howlwriter lint <file>` -- deterministic style lint findings only. No
+"""`howlwriter lint PATH [PATH ...]` -- deterministic style lint findings only. No
 business logic lives here; this just parses args, calls the engine, and
 renders the result."""
 
@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import sys
 
+from howlwriter.cli.documents import find_documents, is_one_file, printable, unreadable
 from howlwriter.domain.markdown import split_short_form_document
 from howlwriter.config.loader import ConfigLoader
 from howlwriter.domain.document import Document
@@ -19,8 +20,10 @@ from howlwriter.review.leakage import detect_leakage
 
 
 def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
-    parser = subparsers.add_parser("lint", help="Run the deterministic style linter on a file.")
-    parser.add_argument("path", help="Path to a text or Markdown file.")
+    parser = subparsers.add_parser("lint", help="Run the deterministic style linter on files.")
+    parser.add_argument(
+        "paths", nargs="+", metavar="PATH",
+        help="Text or Markdown files, or folders of them (read with their subfolders).")
     parser.add_argument(
         "--config", dest="project_config_path", default=None, help="Project config YAML path."
     )
@@ -43,15 +46,76 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
     return parser
 
 
+_FOLDER_SUFFIXES = (".md", ".markdown", ".txt", ".text")
+
+
 def run(args: argparse.Namespace) -> int:
-    text = Path(args.path).read_text(encoding="utf-8")
+    if is_one_file(args.paths):
+        return _run_one(args, args.paths[0])
+    return _run_several(args)
+
+
+def _run_one(args: argparse.Namespace, path: str) -> int:
+    text = Path(path).read_text(encoding="utf-8")
     genre = parse_genre(args.genre)
     if args.genre and genre is None:
-        print(f"error: unknown genre {args.genre!r}", file=sys.stderr)
-        return 1
-    prose = split_short_form_document(text)[0] if is_short_form_academic(genre) else text
-    document = Document.parse(prose, title=Path(args.path).stem)
+        return _unknown_genre(args)
     config = ConfigLoader().load(project_config_path=args.project_config_path)
+    matches = _findings(text, Path(path).stem, genre, config, args)
+    if args.json:
+        print(json.dumps([m.to_dict() for m in matches], indent=2))
+    else:
+        _print_findings(matches)
+    return 0
+
+
+def _run_several(args: argparse.Namespace) -> int:
+    genre = parse_genre(args.genre)
+    if args.genre and genre is None:
+        return _unknown_genre(args)
+    config = ConfigLoader().load(project_config_path=args.project_config_path)
+    entries: list[dict] = []
+    counts: list[int] = []
+    for path, problem in find_documents(args.paths, _FOLDER_SUFFIXES):
+        try:
+            if problem:
+                raise problem
+            text = Path(path).read_text(encoding="utf-8")
+        except (OSError, ValueError) as error:
+            entries.append(unreadable(path, error))
+            continue
+        matches = _findings(text, Path(path).stem, genre, config, args)
+        entries.append({"path": path, "findings": [m.to_dict() for m in matches]})
+        counts.append(len(matches))
+        if not args.json:
+            print(printable(path))
+            _print_findings(matches)
+            print()
+    unread = len(entries) - len(counts)
+    if args.json:
+        print(json.dumps({"files": entries}, indent=2))
+    elif counts:
+        print(_summary(counts, unread))
+    return 1 if unread else 0
+
+
+def _summary(counts: list[int], unread: int) -> str:
+    def counted(number: int, noun: str) -> str:
+        return f"{number} {noun}{'' if number == 1 else 's'}"
+
+    line = (f"{counted(len(counts), 'document')}, {counted(sum(counts), 'finding')} "
+            f"in {sum(1 for n in counts if n)} of them")
+    return f"{line}, {unread} not read." if unread else f"{line}."
+
+
+def _unknown_genre(args: argparse.Namespace) -> int:
+    print(f"error: unknown genre {args.genre!r}", file=sys.stderr)
+    return 1
+
+
+def _findings(text: str, title: str, genre, config, args: argparse.Namespace) -> list[RuleMatch]:
+    prose = split_short_form_document(text)[0] if is_short_form_academic(genre) else text
+    document = Document.parse(prose, title=title)
     matches = LintEngine().run(document, config)
     if genre:
         matches = matches + [
@@ -68,18 +132,16 @@ def run(args: argparse.Namespace) -> int:
         from howlwriter.linting.platforms import check_platform_rules
 
         matches = matches + check_platform_rules(text, args.platform)
+    return matches
 
-    if args.json:
-        print(json.dumps([m.to_dict() for m in matches], indent=2))
-        return 0
 
+def _print_findings(matches: list[RuleMatch]) -> None:
     if not matches:
         print("No findings.")
-        return 0
+        return
 
     for match in matches:
         location = "document" if match.paragraph_index is None else f"paragraph {match.paragraph_index}"
         if match.sentence_index is not None:
             location += f", sentence {match.sentence_index}"
         print(f"{match.rule_code} ({location}): {match.message}")
-    return 0
