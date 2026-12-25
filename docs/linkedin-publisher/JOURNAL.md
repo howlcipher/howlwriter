@@ -2,6 +2,23 @@
 
 Newest entry first. Read this and `ROADMAP.md` at the start of every session.
 
+## 2026-12-24: Visual QA judges the text that is drawn
+
+- Label overlaps and line collisions now use the drawn lines of text, not element boxes. Headings
+  are checked against lines too. Each SVG `tspan` and `textPath` is its own label.
+- The words of one SVG `<text>` and its spans may meet sideways by 2px more than kerning and
+  negative letter spacing pull them together, or sit on lines about 0.9em or more apart. Boxes are
+  not shrunk. A turned `<text>` is measured as it lies before the turn.
+- A line crosses a label only where it can be seen. A connector behind an opaque box, or one
+  that ends at the label's edge, as most flow charts are drawn, no longer fails.
+- Looking for a closed shadow root adds an open one to elements that have none. It shows every
+  child through a slot, so the card is drawn as before.
+- Text that does not fit an input or textarea is `clipped_text`.
+- Frames, objects, embeds, canvases, videos and shadow roots fail as `unchecked_content`.
+- Generated text and clipped or masked text get a note only.
+- Still not judged: colours and contrast, very small text, text covered by another element, and CSS
+  counters.
+
 ## 2026-12-24: Visual QA looks at every input and overwrites nothing of yours
 
 - `media/`, `html/` and `--html-dir` are searched at any depth and in any letter case. Symlinks and

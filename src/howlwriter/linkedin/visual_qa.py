@@ -422,8 +422,9 @@ _DOM_QA_JS = r"""
     );
   }
 
+  const SVG_LABELS = "text, tspan, textPath";
   function isSvgText(el) {
-    return el.namespaceURI === SVG_NS && el.tagName === "text";
+    return el.namespaceURI === SVG_NS && ["text", "tspan", "textPath"].includes(el.tagName);
   }
 
   // Scrollbars need no allowance: Playwright hides them in headless Chromium.
@@ -531,7 +532,7 @@ _DOM_QA_JS = r"""
         range.setStart(node, word.index);
         range.setEnd(node, word.index + word[0].length);
         for (const r of range.getClientRects()) {
-          if (r.width > 0 && r.height > 0) rects.push(r);
+          if (r.width > 0 && r.height > 0) rects.push(Object.assign(r, { word: word[0] }));
         }
       }
     }
@@ -606,10 +607,56 @@ _DOM_QA_JS = r"""
   }
 
   const clipped_text = [];
+
+  // A form field draws its value or placeholder itself, so there is no text node to measure.
+  const NO_TEXT_INPUTS = new Set(["checkbox", "radio", "range", "color", "file", "image", "hidden"]);
+  const PLACEHOLDER_INPUTS = new Set([
+    "text", "search", "url", "tel", "email", "password", "number",
+  ]);
+  function fieldExcess(el) {
+    return [
+      ["right", el.scrollWidth - el.clientWidth],
+      ["bottom", el.scrollHeight - el.clientHeight],
+    ];
+  }
+
+  // An input's placeholder does not count towards its scroll size: measure it as the value.
+  function placeholderExcess(el) {
+    const type = el.getAttribute("type");
+    el.type = "text";
+    el.value = el.placeholder;
+    const excess = fieldExcess(el);
+    el.value = "";
+    if (type === null) el.removeAttribute("type");
+    else el.setAttribute("type", type);
+    return excess;
+  }
+
+  // The text a form control draws without a text node to measure, else "".
+  function fieldText(el) {
+    if (el.localName === "textarea") return (el.value || el.placeholder).trim();
+    if (el.localName === "select") {
+      const listed = el.multiple || el.size > 1 ? el.options : el.selectedOptions;
+      return [...listed].map((option) => option.label).join(" ").trim();
+    }
+    if (el.localName !== "input" || NO_TEXT_INPUTS.has(el.type)) return "";
+    return (el.value || (PLACEHOLDER_INPUTS.has(el.type) ? el.placeholder : "")).trim();
+  }
+
+  function addFieldLoss(el) {
+    if (!fieldText(el)) return;
+    const input = el.localName === "input";
+    const excess = input && !el.value ? placeholderExcess(el) : fieldExcess(el);
+    for (const [side, pixels] of excess) {
+      if (pixels > tolerance) clipped_text.push({ element: describeEl(el), side, pixels });
+    }
+  }
+
   const overflow = [];
   const excused = [];
   for (const el of document.querySelectorAll(svgDocument ? "*" : "body, body *")) {
     if (!isRendered(el)) continue;
+    if (el.localName === "input" || el.localName === "textarea") addFieldLoss(el);
     const texts = textRects(el);
     if (texts.length) {
       const chain = clippers(el, true);
@@ -695,14 +742,164 @@ _DOM_QA_JS = r"""
   });
   overflow.unshift(...documentOverflow);
 
-  const labelNodes = [];
-  const seenLabels = new Set();
-  for (const el of document.querySelectorAll("[data-qa-label], h1, h2, h3, h4, h5, h6, svg text")) {
-    if (seenLabels.has(el) || !isRendered(el)) continue;
+  // Screen rectangles of a turned label are only its bounding box.
+  function isTurnedLabel(el) {
+    if (isTurned(el)) return true;
+    const ctm = el.namespaceURI === SVG_NS && el.getScreenCTM && el.getScreenCTM();
+    return Boolean(ctm) &&
+      (Math.abs(ctm.b) > 1e-4 || Math.abs(ctm.c) > 1e-4 || ctm.a < 0 || ctm.d < 0);
+  }
+
+  // A floated, positioned or sideways shifted box inside a label has lines of its own.
+  function flowRoot(node, label) {
+    for (let p = node; p && p !== label; p = p.parentElement) {
+      const cs = window.getComputedStyle(p);
+      if (cs.position === "absolute" || cs.position === "fixed" || cs.cssFloat !== "none") return p;
+      if (cs.position === "relative" && parseFloat(cs.left)) return p;
+    }
+    return label;
+  }
+
+  // A canvas element that is never attached: unlike an OffscreenCanvas it sees the card's fonts.
+  const fontMetrics =
+    document.createElementNS("http://www.w3.org/1999/xhtml", "canvas").getContext("2d");
+
+  // Where the baseline of an SVG word is, how large its font is on screen, and what is needed
+  // to tell how far its typesetting may pull a neighbour into it.
+  function typeMetrics(word) {
+    const cs = window.getComputedStyle(word.node);
+    const size = parseFloat(cs.fontSize);
+    const font = `${cs.fontStyle} ${cs.fontWeight} 100px ${cs.fontFamily}`;
+    fontMetrics.font = font;
+    const m = fontMetrics.measureText("x");
+    const cell = m.fontBoundingBoxAscent + m.fontBoundingBoxDescent;
+    const height = word.bottom - word.top;
+    const letters = [...word.word];
+    return {
+      base: word.bottom - (height * m.fontBoundingBoxDescent) / cell,
+      em: (height * 100) / cell,
+      font,
+      first: letters[0],
+      last: letters[letters.length - 1],
+      kerns: cs.fontKerning !== "none",
+      tightened: Math.max(0, -(parseFloat(cs.letterSpacing) || 0)) / size || 0,
+    };
+  }
+
+  // How many screen pixels the font and the letter spacing pull `right` into `left`.
+  function pull(left, right) {
+    let kern = 0;
+    if (left.kerns) {
+      fontMetrics.font = left.font;
+      fontMetrics.fontKerning = "normal";
+      const advance = (text) => fontMetrics.measureText(text).width;
+      kern = Math.max(0, advance(left.last) + advance(right.first) - advance(left.last + right.first)) / 100;
+    }
+    return (kern + left.tightened) * left.em;
+  }
+
+  // One line as rectangles: each word at its own height, and each space between two words at
+  // the height they share, so that a smaller word does not take the height of a larger one.
+  function joinWords(words) {
+    words.sort((a, b) => a.left - b.left);
+    const joined = [...words];
+    let reach = words[0];
+    for (const word of words.slice(1)) {
+      const top = Math.max(reach.top, word.top), bottom = Math.min(reach.bottom, word.bottom);
+      if (word.left > reach.right && bottom > top) {
+        joined.push({ left: reach.right, right: word.left, top, bottom });
+      }
+      if (word.right > reach.right) reach = word;
+    }
+    return joined;
+  }
+
+  // The drawn words of a label, without the blank space of a tight line-height. With `own`,
+  // spans that are labels are left out.
+  function textWords(label, own) {
+    const words = [];
+    for (const node of [label, ...label.querySelectorAll("*")]) {
+      if (own && node.closest(SVG_LABELS) !== label) continue;
+      if (!isRendered(node)) continue;
+      const group = flowRoot(node, label);
+      for (const r of textRects(node)) {
+        const slack = lineSlack(node, r);
+        words.push({
+          node, group, word: r.word,
+          left: r.left, right: r.right, top: r.top + slack, bottom: r.bottom - slack,
+        });
+      }
+    }
+    return words;
+  }
+
+  // The same words, joined into the lines they stand on.
+  function textLines(label, own) {
+    const lines = [];
+    for (const word of textWords(label, own)) {
+      const line = lines.find((l) => l.group === word.group &&
+        Math.min(l.bottom, word.bottom) - Math.max(l.top, word.top) >
+          Math.min(l.bottom - l.top, word.bottom - word.top) / 2);
+      if (!line) {
+        lines.push({ group: word.group, top: word.top, bottom: word.bottom, words: [word] });
+        continue;
+      }
+      line.top = Math.min(line.top, word.top);
+      line.bottom = Math.max(line.bottom, word.bottom);
+      line.words.push(word);
+    }
+    return lines.flatMap((line) => joinWords(line.words));
+  }
+
+  // What a label covers for everything outside its own <text>: its drawn lines, and its box
+  // when it is explicit or turned, or an HTML label without text to measure.
+  function labelRects(el, explicit, svgText, turned) {
     const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) continue;
-    seenLabels.add(el);
-    labelNodes.push({ el, desc: describeEl(el), rect });
+    const lines = turned ? [] : textLines(el, svgText && !explicit);
+    const boxed = explicit || turned || (!svgText && !lines.length);
+    return boxed && rect.width > 0 && rect.height > 0 ? [rect, ...lines] : lines;
+  }
+
+  // The words of a <text> or span without those of its spans. A turned <text> is measured as
+  // it lies before the turn, where the boxes of its words do not cross; lengths stay in
+  // screen pixels.
+  function ownWords(root, el) {
+    const measured = () => textWords(el, true).map((word) => ({ ...word, ...typeMetrics(word) }));
+    if (!isTurnedLabel(root)) return measured();
+    const m = root.getScreenCTM();
+    const scale = (m && Math.sqrt(Math.abs(m.a * m.d - m.b * m.c))) || 1;
+    return inLocalFrame(root, measured).map((word) => ({
+      ...word, left: word.left * scale, right: word.right * scale, top: word.top * scale,
+      bottom: word.bottom * scale, base: word.base * scale, em: word.em * scale,
+    }));
+  }
+
+  const labelNodes = [];
+  for (const el of document.querySelectorAll(
+    "[data-qa-label], h1, h2, h3, h4, h5, h6, svg text, svg tspan, svg textPath")) {
+    if (!isRendered(el)) continue;
+    const explicit = el.hasAttribute("data-qa-label");
+    const svgText = isSvgText(el);
+    const root = svgText ? el.closest("text") : null;
+    const turned = isTurnedLabel(el);
+    // Towards everything else a turned <text> is one label: its spans count only inside it.
+    const inside = Boolean(root) && root !== el && !explicit && isTurnedLabel(root);
+    const rects = inside ? [] : labelRects(el, explicit, svgText, turned);
+    const own = root ? ownWords(root, el) : [];
+    // An SVG label without text of its own is not a label; its spans are.
+    if (!rects.length && !own.length) continue;
+    // Turned HTML headings have boxes too rough to hold against a line.
+    const crossable = !turned || explicit || svgText;
+    labelNodes.push({ el, desc: describeEl(el), rects, own, root, crossable });
+  }
+
+  // Spans of one <text> are kerned and set solid on purpose. Their glyph boxes then meet,
+  // although the letters do not: by no more than the typesetting pulls them together (plus
+  // the usual 2px), or as two lines 0.88em or more apart.
+  function setType(p, q, overlapWidth) {
+    const [left, right] = p.left <= q.left ? [p, q] : [q, p];
+    return Math.abs(p.base - q.base) >= 0.88 * Math.max(p.em, q.em) ||
+      overlapWidth <= pull(left, right) + 2;
   }
 
   const label_overlaps = [];
@@ -710,18 +907,27 @@ _DOM_QA_JS = r"""
     for (let j = i + 1; j < labelNodes.length; j++) {
       const a = labelNodes[i];
       const b = labelNodes[j];
-      if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
-      const ow = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
-      const oh = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
+      const sameText = a.root && a.root === b.root;
+      if (!sameText && (a.el.contains(b.el) || b.el.contains(a.el))) continue;
       // The line boxes of adjacent SVG text lines touch by a pixel or two.
       const minimum = isSvgText(a.el) && isSvgText(b.el) ? 2 : 0.5;
-      if (ow > minimum && oh > minimum) {
+      let worst = null;
+      for (const p of sameText ? a.own : a.rects) {
+        for (const q of sameText ? b.own : b.rects) {
+          const ow = Math.min(p.right, q.right) - Math.max(p.left, q.left);
+          const oh = Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top);
+          if (ow <= minimum || oh <= minimum) continue;
+          if (sameText && setType(p, q, ow)) continue;
+          if (!worst || ow * oh > worst[0] * worst[1]) worst = [ow, oh];
+        }
+      }
+      if (worst) {
         label_overlaps.push({
           a: a.desc,
           b: b.desc,
           overlap: {
-            width: Math.round(ow * 100) / 100,
-            height: Math.round(oh * 100) / 100,
+            width: Math.round(worst[0] * 100) / 100,
+            height: Math.round(worst[1] * 100) / 100,
           },
         });
       }
@@ -742,22 +948,67 @@ _DOM_QA_JS = r"""
     });
   }
 
-  const svgLabelNodes = [];
-  const seenSvgLabels = new Set();
-  for (const el of document.querySelectorAll("svg text, [data-qa-label]")) {
-    if (seenSvgLabels.has(el) || !isRendered(el)) continue;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) continue;
-    seenSvgLabels.add(el);
-    svgLabelNodes.push({ el, desc: describeEl(el), rect });
+  // Whether every colour in a computed value is opaque.
+  function isSolid(value) {
+    return !/transparent|url\(|\/\s*[\d.]+%?\s*\)|rgba\(/.test(value);
+  }
+
+  // Whether an element paints an opaque area at a point where it was hit.
+  function coversPoint(el) {
+    for (let p = el; p; p = p.parentElement) {
+      const cs = window.getComputedStyle(p);
+      if (parseFloat(cs.opacity) < 1 || cs.mixBlendMode !== "normal") return false;
+      if (cs.maskImage && cs.maskImage !== "none") return false;
+    }
+    const cs = window.getComputedStyle(el);
+    if (el.namespaceURI !== SVG_NS) {
+      const image = cs.backgroundImage;
+      return isSolid(cs.backgroundColor) || (/^[\w-]*gradient\(/.test(image) && isSolid(image));
+    }
+    if (!(el instanceof SVGGeometryElement) || el.localName === "line") return false;
+    if (cs.fill === "none" || parseFloat(cs.fillOpacity) < 1) return false;
+    const gradient = cs.fill.match(/^url\("?#([^")]+)"?\)/);
+    if (!gradient) return isSolid(cs.fill);
+    const stops = [...(document.getElementById(gradient[1])?.querySelectorAll("stop") || [])];
+    return stops.length > 0 && stops.every((stop) => {
+      const at = window.getComputedStyle(stop);
+      return parseFloat(at.stopOpacity) === 1 && isSolid(at.stopColor);
+    });
+  }
+
+  // Flow charts draw their connectors first and the boxes on top. Such a line crosses the
+  // label only where it is seen: follow it, and look at what is painted above it inside.
+  function isSeenInside(geom, [x1, y1, x2, y2], rect) {
+    const cs = window.getComputedStyle(geom.el);
+    // Without pointer events the line cannot be found at a point.
+    if (cs.pointerEvents === "none") return true;
+    const dashed = cs.strokeDasharray !== "none";
+    const within = (value, low, high) => Math.max(low + 0.5, Math.min(high - 0.5, value));
+    const steps = Math.min(4000, Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 2)));
+    for (let i = 0; i <= steps; i++) {
+      const lineX = x1 + ((x2 - x1) * i) / steps;
+      const lineY = y1 + ((y2 - y1) * i) / steps;
+      // The point of the label nearest to this point of the line.
+      const x = within(lineX, rect.left, rect.right), y = within(lineY, rect.top, rect.bottom);
+      const distance = Math.hypot(x - lineX, y - lineY);
+      if (distance > geom.halfStroke + 0.5) continue;
+      const stack = document.elementsFromPoint(x, y);
+      const depth = stack.indexOf(geom.el);
+      // Nothing is painted beside the end of a line or in the gaps of a dashed one.
+      if (depth < 0 && (dashed || distance > 0)) continue;
+      if (depth < 0 || !stack.slice(0, depth).some(coversPoint)) return true;
+    }
+    return false;
   }
 
   const line_label_collisions = [];
-  for (const label of svgLabelNodes) {
+  for (const label of labelNodes) {
+    if (!label.crossable) continue;
     for (const geom of strokeGeoms) {
       if (label.el.contains(geom.el) || geom.el.contains(label.el)) continue;
-      const hit = geom.segments.some(([x1, y1, x2, y2]) =>
-        segmentIntersectsRect(x1, y1, x2, y2, label.rect, geom.halfStroke)
+      const hit = geom.segments.some((segment) =>
+        label.rects.some((r) => segmentIntersectsRect(...segment, r, geom.halfStroke) &&
+          isSeenInside(geom, segment, r))
       );
       if (hit) {
         line_label_collisions.push({
@@ -795,12 +1046,99 @@ _DOM_QA_JS = r"""
     }
   }
 
+  // Text that is drawn but cannot be measured: named in a note.
+  const REPLACED = new Set([
+    "img", "input", "textarea", "select", "video", "audio", "iframe", "frame", "canvas",
+    "object", "embed",
+  ]);
+
+  // The styles of the element's ::before and ::after that draw text.
+  function generatedStyles(el) {
+    if (el.namespaceURI === SVG_NS || REPLACED.has(el.localName)) return [];
+    if (SKIP_TAGS.has(el.tagName.toUpperCase())) return [];
+    for (let p = el; p; p = p.parentElement) {
+      const cs = window.getComputedStyle(p);
+      if (cs.display === "none" || parseFloat(cs.opacity) <= 0) return [];
+    }
+    return ["::before", "::after"].map((pseudo) => window.getComputedStyle(el, pseudo)).filter((cs) => {
+      if (cs.display === "none" || cs.visibility !== "visible" || parseFloat(cs.opacity) <= 0) {
+        return false;
+      }
+      // Only the quoted strings are text; image addresses and counter arguments are not.
+      const content = cs.content.replace(
+        /(?:url|counters?|[\w-]*gradient|image-set)\((?:"(?:[^"\\]|\\.)*"|[^")])*\)/g, "")
+        .split(/"\s*\/\s*"/)[0] + '"';
+      const text = (content.match(/"(?:[^"\\]|\\.)*"/g) || []).join("");
+      return (text.match(/[\p{L}\p{N}]/gu) || []).length >= 2;
+    });
+  }
+
+  function hides(cs) {
+    const clips = cs.clip !== "auto" && (cs.position === "absolute" || cs.position === "fixed");
+    return clips || cs.clipPath !== "none" || Boolean(cs.maskImage && cs.maskImage !== "none");
+  }
+
+  function maskedText(el) {
+    const generated = generatedStyles(el);
+    const own = isRendered(el) && Boolean(fieldText(el) || textRects(el).length);
+    if (!own && !generated.length) return false;
+    if (generated.some(hides)) return true;
+    for (let p = el; p; p = p.parentElement) {
+      if (hides(window.getComputedStyle(p))) return true;
+    }
+    return false;
+  }
+
+  const everything = [...document.querySelectorAll("*")];
+  const unmeasured = {
+    generated: everything.filter((el) => generatedStyles(el).length).slice(0, 3).map(describeEl),
+    masked: everything.filter(maskedText).slice(0, 3).map(describeEl),
+  };
+
+  // Content nobody measured. Card scripts are off, so a closed shadow root can only be a
+  // declared one; asking for an open root then throws. Where it does not throw, the new root
+  // shows every child through a slot, so the card is drawn as before. Keep this last: it
+  // changes the page, which is thrown away after the checks.
+  const EMBEDDED = new Set(["iframe", "frame", "object", "embed", "canvas", "video"]);
+  const SHADOW_HOSTS = new Set([
+    "article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5",
+    "h6", "header", "main", "nav", "p", "section", "span",
+  ]);
+  // Hyphenated names that are not custom elements and can never have a shadow root.
+  const RESERVED_NAMES = new Set([
+    "annotation-xml", "color-profile", "font-face", "font-face-src", "font-face-uri",
+    "font-face-format", "font-face-name", "missing-glyph",
+  ]);
+  function hasClosedRoot(el) {
+    const tag = el.localName;
+    if (el.namespaceURI !== "http://www.w3.org/1999/xhtml") return false;
+    const custom = /^[a-z][^A-Z]*-[^A-Z]*$/.test(tag) && !RESERVED_NAMES.has(tag);
+    if (!SHADOW_HOSTS.has(tag) && !custom) return false;
+    let root;
+    try {
+      root = el.attachShadow({ mode: "open", slotAssignment: "manual" });
+    } catch (_err) {
+      return true;
+    }
+    const slot = document.createElementNS("http://www.w3.org/1999/xhtml", "slot");
+    root.append(slot);
+    // By hand: a default slot would drop a child that has a slot attribute.
+    slot.assign(...[...el.childNodes].filter(
+      (node) => node.nodeType === Node.ELEMENT_NODE || node.nodeType === Node.TEXT_NODE));
+    return false;
+  }
+  const unchecked_content = everything.filter(isRendered)
+    .filter((el) => EMBEDDED.has(el.localName) || el.shadowRoot || hasClosedRoot(el))
+    .map((el) => ({ element: describeEl(el) }));
+
   return {
     overflow,
     label_overlaps,
     line_label_collisions,
     pill_polyline_overlaps,
     clipped_text,
+    unchecked_content,
+    unmeasured,
   };
 }
 """
@@ -974,8 +1312,11 @@ def _broken_image(path: Path, data: bytes) -> bool:
 
 
 def _write_atomic(target: Path, data: bytes) -> None:
-    """Replace `target` in one step through a temporary file next to it."""
-    temporary = target.parent / f".{uuid.uuid4().hex}.tmp"
+    """Replace `target` in one step through a temporary file next to it.
+
+    `release-package` recognises this name and removes what a killed run left in a package.
+    """
+    temporary = target.parent / f".howlwriter-{uuid.uuid4().hex}.tmp"
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -1116,6 +1457,7 @@ def _empty_dom_checks() -> dict[str, list[dict[str, Any]]]:
         "line_label_collisions": [],
         "pill_polyline_overlaps": [],
         "clipped_text": [],
+        "unchecked_content": [],
     }
 
 
@@ -1483,6 +1825,18 @@ def check_html_dom_qa(
         problems.append(f"line_label_collision: {item['label']} intersects {item['line']}")
     for item in checks["pill_polyline_overlaps"]:
         problems.append(f"pill_polyline_overlap: {item['pill']} intersects {item['polyline']}")
+    for item in checks["unchecked_content"]:
+        problems.append(f"unchecked_content: {item['element']}")
+
+    # Notes do not change the status; they name what nobody could measure.
+    unmeasured = checks.pop("unmeasured", {})
+    notes = [_SCRIPT_NOTE] if has_script else []
+    for kind, what in (
+        ("generated", "text drawn by ::before or ::after was not measured"),
+        ("masked", "text under clip-path, clip or mask may be hidden and was not judged"),
+    ):
+        if unmeasured.get(kind):
+            notes.append(f"{what}: {', '.join(unmeasured[kind])}")
 
     passed = len(problems) == 0
     result: dict[str, Any] = {
@@ -1494,8 +1848,8 @@ def check_html_dom_qa(
         "problems": problems,
         "sha256": digest,
     }
-    if has_script:
-        result["notes"] = [_SCRIPT_NOTE]
+    if notes:
+        result["notes"] = notes
     return result
 
 
