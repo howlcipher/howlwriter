@@ -156,7 +156,7 @@ See [docs/architecture.md](docs/architecture.md) for the full walkthrough.
   The fallback uses standard PDF Times, Helvetica, or Courier fonts; it does not promise
   pixel parity with Chromium or substitute evidence for missing image files.
 
-- Source and citation integrity verification (`howlwriter sources verify`) with per-hop redirect SSRF defense (blocking private/loopback/cloud-metadata IPs, loop detection, hop limits), socket peer IP verification against DNS rebinding, bounded streaming retrieval (capped at 1 MiB for HTML, uninspected for binaries), and Crossref DOI metadata matching with hybrid title similarity
+- Source and citation integrity verification (`howlwriter sources verify`) with per-hop redirect SSRF defense (blocking private/loopback/cloud-metadata IPs, loop detection, hop limits), socket peer IP verification against DNS rebinding, bounded streaming retrieval (capped at 1 MiB for HTML, uninspected for binaries), and DOI metadata matching with hybrid title similarity against Crossref and DataCite (data sets, software, arXiv). A DOI is called invented only when doi.org says that it does not exist
 - Semantic source authority classification (`PRIMARY_LAW`, `STANDARD`, `GOVERNMENT`, `SCHOLARLY`, `VENDOR_PRIMARY`, etc.) and context-sensitive topic prioritization
 - Destination-neutral artifact publishing architecture with human authority gating, and native Google Docs publishing (`howlwriter google auth/status/logout`, `howlwriter publish`) with narrow scopes and plain-text replace/append modes (these do not preserve tables, images or formatting in an existing document)
 - Assignment-materials intake (`howlwriter paper --materials-dir`) with a typed material ledger, requirement extraction from instructions/rubrics, local reference evidence with honest provenance and evidence depth, and visible research-failure diagnostics
@@ -171,7 +171,7 @@ See [docs/architecture.md](docs/architecture.md) for the full walkthrough.
 - Drafting from nothing (`WRITER`) has no deterministic path at all
 
 **Deferred entirely, named rather than half-built:** MLA/Chicago/IEEE/
-Harvard citation styles, citation *validation*, multi-file/directory-wide operations.
+Harvard citation styles, and folders for commands other than `lint` and `evaluate`.
 
 ## Installation
 
@@ -234,6 +234,7 @@ without a terminal unless the agent relays the owner's word with
 ```bash
 # Deterministic style lint
 howlwriter lint draft.md
+howlwriter lint drafts/ notes.md        # several documents, or a folder with its subfolders
 
 # Humanization findings (and, only with --apply, safe banned-word substitutions)
 howlwriter humanize draft.md
@@ -274,6 +275,7 @@ howlwriter voice scan --identity william --source "/path/to/mounted-drive/"
 howlwriter voice review --identity william --interactive
 howlwriter voice build-identity --identity william --profiles academic,professional
 howlwriter evaluate paper.md --mode academic --voice william-academic
+howlwriter evaluate drafts/ --mode academic              # one line per document
 howlwriter evaluate original.md --compare revised.md --identity william --auto-voice
 howlwriter voice sync --identity william
 howlwriter voice legacy-reconcile --identity william      # recover sources behind old profiles

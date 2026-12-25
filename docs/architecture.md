@@ -208,9 +208,14 @@ sources, orthogonal to the semantic relevance of claim evidence:
 - **Reachability & Bounded Retrieval:** Executes lightweight HTTP HEAD/GET probes checking
   HTTP status codes, redirects, and content types. HTML body reads are strictly capped at 1 MiB
   with early stream termination, while binary formats (PDF, archives) skip body downloads.
-- **Crossref DOI Resolution:** Queries the Crossref API (`api.crossref.org/works/{doi}`)
-  to verify DOI existence and compares registered metadata against source title using a normalized
+- **DOI Resolution:** Queries the Crossref API (`api.crossref.org/works/{doi}`), then the
+  DataCite API (`api.datacite.org/dois/{doi}`) when Crossref has no record or cannot be
+  reached, to verify DOI existence and compares
+  registered metadata against source title using a normalized
   hybrid metric (`difflib.SequenceMatcher` + token Jaccard + subtitle/publisher handling).
+  Any title the record states may match. When neither registry has the DOI, the source
+  check asks `doi.org/doiRA/{doi}` which agency registered it, and calls a DOI
+  fabricated only if doi.org says that it does not exist.
 - **Source Authority Model (`research/authority.py`):** Classifies sources into semantic
   authority tiers (`PRIMARY_LAW`, `STANDARD`, `GOVERNMENT`, `SCHOLARLY`, `VENDOR_PRIMARY`,
   `INDUSTRY`, `NEWS`, `SECONDARY`, `COMMUNITY`, `UNKNOWN`) and detects preferred
@@ -227,8 +232,9 @@ code 2, never a traceback.
 
 ## Explicit non-goals for v1
 
-- No multi-file or directory-wide batch operations -- every command operates
-  on one file (or one assignment spec) at a time to keep human authority primary.
+- No batch operations that change text. `lint` and `evaluate`, which only read, take
+  several documents and folders. Every command that changes a text or asks a model
+  works on one, to keep human authority primary.
 - No attempt at an invented "voice match %" without a validated distance
   metric -- the field stays `None` and is omitted from rendered reports
   rather than approximated.
