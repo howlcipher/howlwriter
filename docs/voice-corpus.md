@@ -390,6 +390,39 @@ reports `PASS` / `WARNING` / `FAIL`. If outputs converge, the fix belongs in the
 application layer -- never in adding literal phrases to compensate, which would make
 the cloning worse.
 
+### Measured result, 2026-12-25
+
+`dogfood/per_piece_ablation_runner.py` wrote the same twenty prompts three times
+through Antigravity (60 calls, none failed): without a voice profile, with the
+earlier bands that all pieces shared, and with today's target per piece. The
+test that the script sets is that targets per piece converge on fewer dimensions
+than both other arms. **It did not pass, and all three arms are `FAIL`.**
+
+| | No voice | Shared bands | Target per piece |
+| --- | ---: | ---: | ---: |
+| Dimensions that converge, of 18 | 11 | 12 | 11 |
+| Average sentence length | 0.20 | 0.17 | 0.24 |
+| Spread of sentence length in a piece | 0.16 | 0.09 | 0.20 |
+| Average paragraph length | 0.13 | 0.10 | 0.11 |
+| Spread of paragraph length in a piece | 0.22 | 0.16 | 0.23 |
+| Lexical diversity | 0.25 | 0.24 | 0.25 |
+| Most common number of paragraphs | 70% of pieces | 40% | 35% |
+| Pieces with a parenthesis | 0 of 20 | 19 of 20 | 0 of 20 |
+
+A figure such as 0.24 means that the pieces vary a quarter as much as the
+corpus does. Below 0.45 a dimension counts as converged. The dimensions that
+converge with a target per piece are the average and the spread of sentence
+length, of words per paragraph and of sentences per paragraph, paragraphs of one
+sentence, fragments, lexical diversity, parentheses and questions.
+
+- Targets per piece vary sentence length and the number of paragraphs somewhat
+  more than the shared bands, and they end the parenthesis in nearly every
+  piece. They do not change how alike the paragraphs are.
+- The measure has a weakness: it compares twenty posts of about 200 words on
+  similar subjects with longer documents of mixed kinds. Part of the gap comes
+  from that. How large that part is has not been measured.
+- One run with one provider. Antigravity does not report which model wrote.
+
 ---
 
 ## Voice never outranks evidence

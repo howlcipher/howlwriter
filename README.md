@@ -708,12 +708,14 @@ cd frontend && npm install && npm run build
 - Semantic reviewers vary by provider/model.
 - Small local models may produce malformed structured Humanizer output.
 - Author review remains necessary for final publication.
-- Generated batches still converge structurally. The diversity checker runs
-  against generated output and currently returns FAIL on a twenty-prompt
-  benchmark for both the medium-only control and full HowlWriter: output varies
-  less than the corpus on sentence length, paragraph size and lexical
-  diversity. Parentheticals are no longer a recognizable signature; overall
-  structural spread still is.
+- Generated batches still converge structurally. On the twenty-prompt benchmark
+  of 2026-12-25 the diversity checker returns FAIL with today's per-piece
+  targets as well: the pieces vary too little on 11 of 18 dimensions, as many as
+  without a voice profile, and one fewer than with the earlier shared bands.
+  Sentence length, paragraph size and lexical diversity are among them.
+  Parentheticals are no longer a recognizable signature; overall structural
+  spread still is. See
+  [docs/voice-corpus.md](docs/voice-corpus.md#measured-result-2026-12-25).
 - Most runs cannot produce an APA reference entry for the tool, because the
   configured providers report no model name and APA's template requires a tool
   and a version. The disclosure statement is still generated; the reference is

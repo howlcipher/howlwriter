@@ -513,3 +513,7 @@ separating presence from intensity. The structural dimensions never got that
 treatment, and the next milestone's highest-value move is to give them a
 per-piece target drawn from the distribution rather than a corpus-wide band
 every piece shares.
+
+**Later result (2026-12-25):** targets per piece were built and measured. They
+did not solve it. See
+[voice-corpus.md](voice-corpus.md#measured-result-2026-12-25).
