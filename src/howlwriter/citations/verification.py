@@ -33,7 +33,11 @@ from howlwriter.research.integrity import (
     SSRFSecurityError,
     _compute_string_similarity,
     _normalize_title,
+    crossref_titles,
     crossref_works_url,
+    datacite_attributes,
+    datacite_titles,
+    datacite_works_url,
     normalize_doi,
 )
 
@@ -65,6 +69,7 @@ PROVIDER_UNAVAILABLE = "CITATION_PROVIDER_UNAVAILABLE"
 NO_RECORD = "CITATION_NO_AUTHORITATIVE_RECORD"
 RECORD_THIN = "CITATION_RECORD_INCOMPLETE"
 IDENTIFIER_MISMATCH = "CITATION_IDENTIFIER_MISMATCH"
+AUTHOR_SCRIPT = "CITATION_AUTHOR_SCRIPT"
 YEAR_UNCERTAIN = "CITATION_YEAR_UNCERTAIN"
 SOURCE_WITHDRAWN = "CITATION_SOURCE_WITHDRAWN"
 SOURCE_SUPERSEDED = "CITATION_SOURCE_SUPERSEDED"
@@ -96,6 +101,9 @@ class CanonicalRecord(DataClassSerializationMixin):
     # Only a cite_as year can settle a disagreement between records.
     year_source: str = ""
     edition: str = ""
+    version: str = ""  # a release number, e.g. of software or a data set
+    # Further titles a citation may give: other languages, alternative forms, with subtitle.
+    other_titles: list[str] = field(default_factory=list)
     identifier: str = ""  # the publisher's own identifier, e.g. a report number
     doi: str = ""
     url: str = ""
@@ -167,8 +175,21 @@ def _ascii_fold(text: str) -> str:
     return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
 
 
+def _is_latin(text: str) -> bool:
+    """Whether every letter of a name is Latin. Modifier marks such as an apostrophe aside."""
+    return all(unicodedata.name(char, "").startswith("LATIN")
+               for char in unicodedata.normalize("NFKC", text)
+               if unicodedata.category(char) in ("Lu", "Ll", "Lt", "Lo"))
+
+
 def _surname_key(name: str) -> str:
-    return re.sub(r"[^a-z]", "", _ascii_fold(name).lower())
+    """Latin names compare without accents and punctuation; names in other scripts as they are."""
+    if _is_latin(name):
+        folded = re.sub(r"[^a-z]", "", _ascii_fold(name).lower())
+        if folded:
+            return folded
+    return "".join(char for char in unicodedata.normalize("NFKC", name).casefold()
+                   if unicodedata.category(char)[0] in "LMN")
 
 
 def _source_authors(source: Source) -> list[CanonicalAuthor]:
@@ -177,29 +198,26 @@ def _source_authors(source: Source) -> list[CanonicalAuthor]:
     Organizations are recognised by the same rules the APA formatter uses to leave them
     uninverted. "Family, G." and "Given Family" are people.
     """
-    parsed: list[CanonicalAuthor] = []
-    for raw in source.authors:
-        raw = raw.strip()
-        if not raw:
-            continue
-        if _is_organizational(raw) or any(t.strip('()[]{}:;,"\'').lower() in _ORG_WORDS for t in raw.split()):
-            parsed.append(CanonicalAuthor(organization=raw))
-        elif "," in raw:
-            family, _, given = raw.partition(",")
-            parsed.append(CanonicalAuthor(family=family.strip(), given=given.strip()))
-        else:
-            tokens = raw.split()
-            if len(tokens) == 1 or len(tokens) > 4:
-                parsed.append(CanonicalAuthor(organization=raw))
-            else:
-                parsed.append(CanonicalAuthor(family=tokens[-1], given=" ".join(tokens[:-1])))
-    return parsed
+    return [_parse_author(raw.strip()) for raw in source.authors if raw.strip()]
+
+
+def _parse_author(name: str) -> CanonicalAuthor:
+    if _is_organizational(name) or any(t.strip('()[]{}:;,"\'').lower() in _ORG_WORDS for t in name.split()):
+        return CanonicalAuthor(organization=name)
+    if "," in name:
+        family, _, given = name.partition(",")
+        return CanonicalAuthor(family=family.strip(), given=given.strip())
+    tokens = name.split()
+    if len(tokens) == 1 or len(tokens) > 4:
+        return CanonicalAuthor(organization=name)
+    return CanonicalAuthor(family=tokens[-1], given=" ".join(tokens[:-1]))
 
 
 def _initial(given: str) -> str:
-    folded = _ascii_fold(given).lower()
-    m = re.search(r"[a-z]", folded)
-    return m.group(0) if m else ""
+    for char in unicodedata.normalize("NFKC", given).casefold():
+        if unicodedata.category(char).startswith("L"):
+            return _ascii_fold(char) or char
+    return ""
 
 
 def _org_tokens(name: str) -> frozenset[str]:
@@ -279,51 +297,101 @@ def _title_similarity(cited: str, recorded: str) -> float:
     )
 
 
-def _compare_to_record(source: Source, record: CanonicalRecord) -> list[CitationFinding]:
-    """Field-level disagreements between a source's citation data and one record."""
+def _scripts_differ(cited: CanonicalAuthor, recorded: CanonicalAuthor) -> bool:
+    if _is_latin(cited.organization or cited.family) != _is_latin(recorded.organization or recorded.family):
+        return True
+    return bool(cited.given and recorded.given) and _is_latin(cited.given) != _is_latin(recorded.given)
+
+
+def _same_author(cited: CanonicalAuthor, recorded: CanonicalAuthor) -> bool:
+    if cited.is_organization or recorded.is_organization:
+        return _same_organization(cited.organization, recorded.organization)
+    initials = _initial(cited.given), _initial(recorded.given)
+    return (_surname_key(cited.family) == _surname_key(recorded.family)
+            and (not all(initials) or initials[0] == initials[1]))
+
+
+def _in_parts(cited: CanonicalAuthor, recorded: CanonicalAuthor) -> CanonicalAuthor:
+    """A person's name in one piece, as Chinese names are written, in the parts of the record."""
+    whole = _surname_key(cited.organization)
+    either_order = recorded.family + recorded.given, recorded.given + recorded.family
+    return recorded if whole and whole in map(_surname_key, either_order) else cited
+
+
+def _cannot_compare(cited: list[CanonicalAuthor], recorded: list[CanonicalAuthor]) -> bool:
+    """Whether all that sets the two lists apart is that names are written in different scripts."""
+    if len(cited) != len(recorded):
+        return False
+    pairs = [(c, r, _scripts_differ(c, r)) for c, r in zip(cited, recorded)]
+    return (any(differ for _, _, differ in pairs)
+            and all(differ or _same_author(c, r) for c, r, differ in pairs))
+
+
+def _compare_authors(source: Source, record: CanonicalRecord) -> list[CitationFinding]:
     findings: list[CitationFinding] = []
     where = record.provider
-
-    # Authors.
     cited = _source_authors(source)
-    if cited and record.authors:
-        cited_kind = "organization" if all(a.is_organization for a in cited) else "individual"
-        if cited_kind != record.author_kind:
+    if not (cited and record.authors):
+        return findings
+    cited = [*map(_in_parts, cited, record.authors), *cited[len(record.authors):]]
+    listed = "; ".join(a.organization or f"{a.family}, {a.given}".strip(", ") for a in record.authors)
+    if _cannot_compare(cited, record.authors):
+        return [CitationFinding(
+            AUTHOR_SCRIPT, "authors",
+            f"Authors cannot be compared: the citation and {where} write them in different scripts. "
+            f"{where} lists: {listed}", "warning", where)]
+    cited_kind = "organization" if all(a.is_organization for a in cited) else "individual"
+    if cited_kind != record.author_kind:
+        findings.append(CitationFinding(
+            AUTHOR_TYPE_MISMATCH, "authors",
+            f"Cited as {cited_kind} author but {where} lists {record.author_kind} author(s): " + listed,
+            "error", where))
+    elif cited_kind == "individual":
+        cited_keys = [_surname_key(a.family) for a in cited]
+        record_keys = [_surname_key(a.family) for a in record.authors]
+        if cited_keys == record_keys:
+            for c_author, r_author in zip(cited, record.authors):
+                ci, ri = _initial(c_author.given), _initial(r_author.given)
+                if ci and ri and ci != ri:
+                    findings.append(CitationFinding(
+                        AUTHOR_MISMATCH, "authors",
+                        f"Given name or initial differs for {c_author.family}: cited "
+                        f"'{c_author.given}' vs {where} '{r_author.given}'.", "error", where))
+        if cited_keys != record_keys:
+            missing = [k for k in record_keys if k not in cited_keys]
+            extra = [k for k in cited_keys if k not in record_keys]
+            detail = []
+            if missing:
+                detail.append("missing " + ", ".join(missing))
+            if extra:
+                detail.append("not in record: " + ", ".join(extra))
+            if not detail:
+                detail.append("different order")
             findings.append(CitationFinding(
-                AUTHOR_TYPE_MISMATCH, "authors",
-                f"Cited as {cited_kind} author but {where} lists {record.author_kind} author(s): "
-                + "; ".join(a.organization or f"{a.family}, {a.given}".strip(", ") for a in record.authors),
-                "error", where))
-        elif cited_kind == "individual":
-            cited_keys = [_surname_key(a.family) for a in cited]
-            record_keys = [_surname_key(a.family) for a in record.authors]
-            if cited_keys == record_keys:
-                for c_author, r_author in zip(cited, record.authors):
-                    ci, ri = _initial(c_author.given), _initial(r_author.given)
-                    if ci and ri and ci != ri:
-                        findings.append(CitationFinding(
-                            AUTHOR_MISMATCH, "authors",
-                            f"Given name or initial differs for {c_author.family}: cited "
-                            f"'{c_author.given}' vs {where} '{r_author.given}'.", "error", where))
-            if cited_keys != record_keys:
-                missing = [k for k in record_keys if k not in cited_keys]
-                extra = [k for k in cited_keys if k not in record_keys]
-                detail = []
-                if missing:
-                    detail.append("missing " + ", ".join(missing))
-                if extra:
-                    detail.append("not in record: " + ", ".join(extra))
-                if not detail:
-                    detail.append("different order")
-                findings.append(CitationFinding(
-                    AUTHOR_MISMATCH, "authors",
-                    f"Author list differs from {where} ({'; '.join(detail)}).", "error", where))
-        else:
-            if not any(_same_organization(c.organization, r.organization)
-                       for c in cited for r in record.authors):
-                findings.append(CitationFinding(
-                    AUTHOR_MISMATCH, "authors",
-                    f"Organizational author differs from {where}.", "error", where))
+                AUTHOR_MISMATCH, "authors",
+                f"Author list differs from {where} ({'; '.join(detail)}).", "error", where))
+    else:
+        if not any(_same_organization(c.organization, r.organization)
+                   for c in cited for r in record.authors):
+            findings.append(CitationFinding(
+                AUTHOR_MISMATCH, "authors",
+                f"Organizational author differs from {where}.", "error", where))
+    return findings
+
+
+def _best_title_similarity(cited: str, record: CanonicalRecord) -> float:
+    titles = [t for t in (record.title, *record.other_titles) if t]
+    return max((_title_similarity(cited, t) for t in titles), default=0.0)
+
+
+def _version_key(version: str) -> str:
+    return re.sub(r"^(?:version|v)\.?\s*(?=\d)", "", version.strip(), flags=re.IGNORECASE).casefold()
+
+
+def _compare_to_record(source: Source, record: CanonicalRecord) -> list[CitationFinding]:
+    """Field-level disagreements between a source's citation data and one record."""
+    findings = _compare_authors(source, record)
+    where = record.provider
 
     # Year.
     cited_year = _source_year(source)
@@ -346,9 +414,18 @@ def _compare_to_record(source: Source, record: CanonicalRecord) -> list[Citation
             f"The citation states no edition, but {where} identifies this work as {sorted(record_ed)}.",
             "warning", where))
 
-    # Title.
+    # Version: only compare when both sides state one.
+    cited_version = str(source.freshness.source_version or "")
+    if (record.version and cited_version and _version_key(cited_version) != _version_key(record.version)
+            and not any(f.code == EDITION_MISMATCH for f in findings)):
+        findings.append(CitationFinding(
+            EDITION_MISMATCH, "edition",
+            f"Cited version '{cited_version}' differs from {where} version '{record.version}'.",
+            "error", where))
+
+    # Title. Without a main title the record cannot contradict the citation's.
     if source.title and record.title:
-        similarity = _title_similarity(source.title, record.title)
+        similarity = _best_title_similarity(source.title, record)
         if similarity < TITLE_MATCH_THRESHOLD:
             findings.append(CitationFinding(
                 TITLE_MISMATCH, "title",
@@ -369,6 +446,10 @@ def _compare_to_record(source: Source, record: CanonicalRecord) -> list[Citation
             DOI_MISMATCH, "doi",
             f"Cited DOI differs from the DOI in the {where} record.", "error", where))
     return findings
+
+
+def _uncompared(findings: list[CitationFinding]) -> list[CitationFinding]:
+    return [f for f in findings if f.code == AUTHOR_SCRIPT]
 
 
 def _thin_record_notes(record: CanonicalRecord) -> list[CitationFinding]:
@@ -399,7 +480,7 @@ def _missing_fields(source: Source) -> list[str]:
     return missing
 
 
-_REVIEW_ONLY_CODES = {EDITION_NOT_STATED}
+_REVIEW_ONLY_CODES = {EDITION_NOT_STATED, AUTHOR_SCRIPT}
 _DEPENDENT_CODES = {IDENTIFIER_MISMATCH, AUTHOR_MISMATCH, AUTHOR_TYPE_MISMATCH, YEAR_MISMATCH, EDITION_MISMATCH,
                     TITLE_MISMATCH, DOI_MISMATCH}
 
@@ -448,7 +529,13 @@ def _decide(
 
     # The most authoritative record *for each field* decides that field. A publisher record that
     # states no year cannot vouch for a year; the best record that does state it decides.
-    field_rank = {fld: max((rank(r) for r in records if _has_field(r, fld)), default=0) for fld in _FIELDS}
+    uncompared = [f for r in records for f in _uncompared(per_record[id(r)])]
+    field_rank = {
+        fld: max((rank(r) for r in records
+                  if _has_field(r, fld) and not (fld == "authors" and _uncompared(per_record[id(r)]))),
+                 default=0)
+        for fld in _FIELDS
+    }
     review_findings = [f for r in records for f in per_record[id(r)] if f.code in _REVIEW_ONLY_CODES]
     decisive = [(r, f) for r in records for f in per_record[id(r)]
                 if f.code not in _REVIEW_ONLY_CODES and rank(r) == field_rank.get(f.field, 0)]
@@ -473,7 +560,7 @@ def _decide(
         agreeing = [r for r in records
                     if any(_has_field(r, fld) and rank(r) < field_rank[fld] for fld in disputed_fields)
                     and not any(f.field in disputed_fields for f in per_record[id(r)])]
-        findings.extend(top_findings)
+        findings.extend(top_findings + uncompared)
         if agreeing:
             findings.append(CitationFinding(
                 RECORDS_CONFLICT, "records",
@@ -484,7 +571,7 @@ def _decide(
             state = CitationState.MISMATCH
         return CitationVerification(source.id, source.title, state, findings, records)
 
-    findings.extend(conflicts)
+    findings.extend(conflicts + review_findings)
 
     # A year the records disagree about is never settled silently. It is accepted only when
     # the citation matches a year the publisher itself states as the way to cite the work.
@@ -514,20 +601,21 @@ def _decide(
         return CitationVerification(source.id, source.title, CitationState.NEEDS_REVIEW, findings, records,
                                     _resolved_fields(source, records))
 
-    # No hard disagreement with the best record. A record that cannot test authors or year
-    # leaves the citation unconfirmed on those fields.
-    confirmed_authors = any(r.authors for r in records)
-    confirmed_year = any(r.year is not None for r in records)
-    if not (confirmed_authors and confirmed_year):
+    # No hard disagreement with the best record. A record that cannot test authors, year or
+    # title leaves the citation unconfirmed on those fields.
+    confirmed = {
+        "authors": any(r.authors and not _uncompared(per_record[id(r)]) for r in records),
+        "year": any(r.year is not None for r in records),
+        "title": any(_best_title_similarity(source.title, r) >= TITLE_MATCH_THRESHOLD for r in records),
+    }
+    if not all(confirmed.values()):
         findings.append(CitationFinding(
             RECORD_THIN, "record",
-            "Records could not confirm "
-            + " or ".join(n for n, ok in (("authors", confirmed_authors), ("year", confirmed_year)) if not ok)
-            + ".", "warning"))
+            "Records could not confirm " + " or ".join(n for n, ok in confirmed.items() if not ok) + ".",
+            "warning"))
         return CitationVerification(source.id, source.title, CitationState.NEEDS_REVIEW, findings, records,
                                     _resolved_fields(source, records))
     if review_findings:
-        findings.extend(review_findings)
         return CitationVerification(source.id, source.title, CitationState.NEEDS_REVIEW, findings, records,
                                     _resolved_fields(source, records))
     return CitationVerification(source.id, source.title, CitationState.VERIFIED, findings, records,
@@ -545,7 +633,7 @@ def _has_field(record: CanonicalRecord, fld: str) -> bool:
     if fld == "title":
         return bool(record.title)
     if fld == "edition":
-        return bool(edition_tokens(record.edition, record.title, doi=record.doi))
+        return bool(record.version or edition_tokens(record.edition, record.title, doi=record.doi))
     if fld == "identifier":
         return bool(record.identifier)
     if fld == "doi":
@@ -622,24 +710,34 @@ def _record_from_dict(entry: dict) -> CanonicalRecord:
         dates=dict(entry.get("dates", {})),
         status=entry.get("status", ""),
         edition=entry.get("edition", ""),
+        version=entry.get("version", ""),
+        other_titles=list(entry.get("other_titles", [])),
         doi=entry.get("doi", ""),
         url=entry.get("url", ""),
         note=entry.get("note", ""),
     )
 
 
-class CrossrefProvider:
-    """Registry record from Crossref, fetched through the SSRF-safe client."""
+class _RegistryProvider:
+    """A DOI registry's record, fetched through the SSRF-safe client."""
 
-    name = "crossref"
+    name: str
+    #: A registry that is asked only when this provider gave no record.
+    fallback_for: str | None = None
 
     def __init__(self, verifier: SourceIntegrityVerifier | None = None) -> None:
         self._verifier = verifier or SourceIntegrityVerifier()
 
+    def _url(self, doi: str) -> str | None:
+        raise NotImplementedError
+
+    def _record(self, payload: Any) -> CanonicalRecord:
+        raise NotImplementedError
+
     def fetch(self, source: Source) -> CanonicalRecord | None:
         if not source.doi:
             return None
-        url = crossref_works_url(source.doi)
+        url = self._url(source.doi)
         if url is None:
             return None  # not a DOI; no request is made
         headers = {"User-Agent": "HowlWriter-CitationVerification/1.0"}
@@ -655,10 +753,35 @@ class CrossrefProvider:
         if response.status_code != 200:
             raise ProviderUnavailable(f"HTTP {response.status_code}")
         try:
-            message = response.json()["message"]
+            return self._record(response.json())
         except Exception as exc:
             raise ProviderUnavailable("unparseable response") from exc
-        return crossref_message_to_record(message)
+
+
+class CrossrefProvider(_RegistryProvider):
+    name = "crossref"
+
+    def _url(self, doi: str) -> str | None:
+        return crossref_works_url(doi)
+
+    def _record(self, payload: Any) -> CanonicalRecord:
+        return crossref_message_to_record(payload["message"])
+
+
+class DataCiteProvider(_RegistryProvider):
+    name = "datacite"
+    fallback_for = "crossref"
+
+    def _url(self, doi: str) -> str | None:
+        return datacite_works_url(doi)
+
+    def _record(self, payload: Any) -> CanonicalRecord:
+        return datacite_attributes_to_record(datacite_attributes(payload))
+
+
+def registry_providers(verifier: SourceIntegrityVerifier | None = None) -> list[RecordProvider]:
+    """The DOI registries a citation is checked against, in the order they are asked."""
+    return [CrossrefProvider(verifier), DataCiteProvider(verifier)]
 
 
 def crossref_message_to_record(message: dict) -> CanonicalRecord:
@@ -670,11 +793,50 @@ def crossref_message_to_record(message: dict) -> CanonicalRecord:
             authors.append(CanonicalAuthor(organization=a["name"]))
     parts = ((message.get("issued") or message.get("published") or {}).get("date-parts") or [[None]])[0]
     year = parts[0] if parts and isinstance(parts[0], int) else None
-    titles = message.get("title") or []
+    title, forms = crossref_titles(message)
     return CanonicalRecord(
         provider="crossref", authority=AUTHORITY_REGISTRY,
-        title=titles[0] if titles else "", authors=authors, year=year,
+        title=title, other_titles=[t for t in forms if t != title], authors=authors, year=year,
         doi=message.get("DOI", ""), url=message.get("URL", ""))
+
+
+_DATACITE_DATES = {"Issued": "published", "Updated": "updated", "Withdrawn": "withdrawn"}
+
+
+def _text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _dicts(value: Any) -> list[dict]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _datacite_author(creator: dict) -> CanonicalAuthor | None:
+    name, family = _text(creator.get("name")), _text(creator.get("familyName"))
+    if creator.get("nameType") == "Organizational":
+        return CanonicalAuthor(organization=name) if name else None
+    if family:
+        return CanonicalAuthor(family=family, given=_text(creator.get("givenName")))
+    # A bare name is read the way the citation's own authors are, so the two compare alike.
+    return _parse_author(name) if name else None
+
+
+def datacite_attributes_to_record(attributes: dict) -> CanonicalRecord:
+    """Only what the record states; a missing or mistyped field stays empty."""
+    year = attributes.get("publicationYear")
+    dates = {
+        _DATACITE_DATES[kind]: _text(entry.get("date"))
+        for entry in _dicts(attributes.get("dates"))
+        if (kind := _text(entry.get("dateType"))) in _DATACITE_DATES and _text(entry.get("date"))
+    }
+    authors = [_datacite_author(c) for c in _dicts(attributes.get("creators"))]
+    title, forms = datacite_titles(attributes)
+    return CanonicalRecord(
+        provider="datacite", authority=AUTHORITY_REGISTRY, version=_text(attributes.get("version")),
+        title=title, other_titles=[t for t in forms if t != title], authors=[a for a in authors if a],
+        year=year if type(year) is int else None, dates=dates,
+        status="withdrawn" if "withdrawn" in dates else "",
+        doi=_text(attributes.get("doi")), url=_text(attributes.get("url")))
 
 
 def verify_sources(
@@ -686,7 +848,10 @@ def verify_sources(
     for source in sources:
         records: list[CanonicalRecord] = []
         unavailable: list[str] = []
+        answered: set[str] = set()
         for provider in providers:
+            if getattr(provider, "fallback_for", None) in answered:
+                continue
             try:
                 record = provider.fetch(source)
             except ProviderUnavailable:
@@ -694,6 +859,7 @@ def verify_sources(
                 continue
             if record is not None:
                 records.append(record)
+                answered.add(provider.name)
         results.append(verify_citation(source, records, unavailable))
     return results
 

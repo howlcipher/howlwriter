@@ -73,17 +73,23 @@ To mitigate time-of-check to time-of-use (TOCTOU) DNS rebinding attacks between 
 
 ---
 
-## 4. Crossref DOI Verification & Hybrid Title Matching
+## 4. DOI Verification (Crossref and DataCite) & Hybrid Title Matching
 
-When a source specifies a DOI (Digital Object Identifier), HowlWriter queries the official Crossref REST API (`https://api.crossref.org/works/{doi}`):
+When a source specifies a DOI (Digital Object Identifier), HowlWriter queries the official Crossref REST API (`https://api.crossref.org/works/{doi}`). When Crossref has no record or cannot be reached, it asks DataCite (`https://api.datacite.org/dois/{doi}`), which registers data sets, software and arXiv papers:
 1. **Identifier Normalization:** Supports standard `10.xxxx/...` formats, URL prefixes (`https://doi.org/`, `http://doi.org/`, `https://dx.doi.org/`), `doi:` / `DOI:` prefixes, and cleans trailing punctuation.
 2. **Registrar Status Discrimination:**
-   - `HTTP 200`: Registered DOI. Work metadata is parsed.
-   - `HTTP 404`: Unregistered DOI. Marked `ACCESS_BROKEN`, `METADATA_MISMATCH`, and `SEV_BLOCKING` (likely fabricated citation).
+   - `HTTP 200`: Registered DOI. Work metadata is parsed, whichever registry holds it.
+   - `HTTP 404` from both registries: A few other agencies also register DOIs, so HowlWriter then asks the DOI foundation (`https://doi.org/doiRA/{doi}`). This is the only case in which doi.org is asked.
+     - The DOI does not exist: Marked `ACCESS_BROKEN`, `METADATA_MISMATCH`, and `SEV_BLOCKING` (likely invalid or fabricated).
+     - Another agency registered it: Marked `ACCESS_VALID`, `METADATA_UNKNOWN`, `SEV_WARNING`. The message names the agency, whose records are not read.
+     - No usable answer: Marked `ACCESS_UNKNOWN`, `SEV_WARNING`. The DOI is not called fabricated.
+   - `HTTP 404` from Crossref while DataCite cannot answer: Marked `ACCESS_UNKNOWN`, `SEV_WARNING`. The DOI is not called fabricated.
    - `HTTP 429`: Registrar rate limit. Marked `ACCESS_UNKNOWN`, `SEV_WARNING` (temporary capacity constraint, not fabrication).
    - `HTTP 5xx`: Registrar outage. Marked `ACCESS_UNKNOWN`, `SEV_WARNING`.
    - Missing Title in Record: If the registrar returns a 200 with an empty title array, marked `ACCESS_VALID`, `METADATA_UNKNOWN`, `SEV_WARNING`.
-3. **Hybrid Normalized Title Similarity:**
+3. **Which Titles Count:**
+   A record can state several titles: a main title for each language, a subtitle, alternative and translated ones. A source that matches any of them, or a main title followed by its subtitle, has the right title. Only a record with a main title can contradict a source. Without one, a title that matches nothing is unconfirmed (`METADATA_UNKNOWN`, `SEV_WARNING`). Crossref's separate subtitle list is treated the same way.
+4. **Hybrid Normalized Title Similarity:**
    Title matching uses a multi-stage hybrid metric rather than pure Levenshtein or unnormalized tokens:
    - **Normalization:** Unescapes HTML entities, applies Unicode NFKC normalization, removes common journal/platform noise suffixes (` | Nature`, ` - ScienceDirect`, ` - SpringerLink`, ` | IEEE Xplore`, ` - arXiv`, etc.), removes punctuation, case-folds, and collapses whitespace.
    - **Hybrid Metric:** Computes the maximum of `difflib.SequenceMatcher.ratio()`, token Jaccard similarity, containment heuristic for subtitles, and main-title ratio before colons/dashes.

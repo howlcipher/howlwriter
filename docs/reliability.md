@@ -20,11 +20,11 @@ howlwriter citations verify sources.json --offline --records publisher-records.j
 Records come from providers. The most authoritative record *for each field* decides
 that field: a publisher record that states no year cannot vouch for a year, so the
 best record that does state it decides. A **publisher** record (the issuing body's own page
-or document cover) outranks a **registry** record (Crossref), because registries
+or document cover) outranks a **registry** record (Crossref or DataCite), because registries
 are often thin or date a revision by its update year. Records you supply with
 `--records` are JSON; see `tests/fixtures/citations/canonical_records.json` for
 the fields (`provider`, `authority`, `year`, `year_source`, `identifier`, `dates`,
-`status`, `authors`, `title`, `doi`, `edition`). A record that omits `authority` is
+`status`, `authors`, `title`, `other_titles`, `doi`, `edition`, `version`). A record that omits `authority` is
 treated as a registry record, so a hand-written file cannot outrank Crossref by
 accident. `year_source` is a label you assert; nothing extracts it from a document.
 
@@ -32,7 +32,7 @@ accident. `year_source` is a label you assert; nothing extracts it from a docume
 | --- | --- |
 | `VERIFIED` | Authoritative records agree with the citation. |
 | `MISMATCH` | The best record disagrees on author, year, edition, title, DOI or identifier. |
-| `NEEDS_REVIEW` | Records disagree with each other, a year is uncertain, the work is withdrawn, or the records are too thin to confirm authors or year. |
+| `NEEDS_REVIEW` | Records disagree with each other, a year is uncertain, the work is withdrawn, authors are written in different scripts, or the records are too thin to confirm authors, year or title. |
 | `INCOMPLETE` | The source lacks title, authors, date, or any DOI or URL. |
 | `UNVERIFIABLE` | No record could be obtained. A provider outage is reported as such and is never read as a wrong citation. |
 
@@ -48,17 +48,35 @@ Rules that matter:
   `MISMATCH`.
 - **Verified metadata is not claim support.** `VERIFIED` says the bibliographic
   data matches; it says nothing about whether the source backs any claim.
+- A record can state several titles: one main title for each language, a main title
+  with its subtitle, alternative and translated titles. A citation that matches any of
+  them has the right title. A mismatch needs a main title in the record. A citation is
+  `VERIFIED` only when a record confirms its title, as it must confirm authors and year.
+- Names in other scripts are compared as they are written. A name in Latin letters
+  cannot be compared with one in another script, such as a transliteration, so that is
+  `NEEDS_REVIEW` with the finding `CITATION_AUTHOR_SCRIPT`.
+- A version is compared only when the citation (`freshness.source_version`) and the
+  record both state one. A leading `v` or `Version` is ignored. DataCite records
+  often state a version; a citation without one is not faulted for that.
 - Authors are compared by surname, in order, and by given-name initial when both
   sides give one; organizations match by name tokens, not by substring. A citation
   that states no edition when the record identifies one is `NEEDS_REVIEW`.
 - An empty sources file is an error (exit 1): nothing was verified.
-- The Crossref request is built only from a plain DOI; a string containing a
+- A DOI is looked up in Crossref first. DataCite, which registers data sets, software
+  and arXiv papers, is asked only when Crossref has no record or cannot be reached.
+  `--offline` contacts neither and cannot be combined with `--check-links`.
+- `citations verify` does not ask doi.org. `sources verify`, the paper's source check
+  and `citations verify --check-links` ask it (`https://doi.org/doiRA/{doi}`) when
+  neither registry has a DOI, because only the DOI foundation can say that a DOI does
+  not exist.
+- Registry requests are built only from a plain DOI; a string containing a
   query, fragment, dot-segment or whitespace makes no request.
 - Exit code 0 only when every citation is `VERIFIED`; 3 otherwise.
 
 `paper --verify-sources --records FILE` runs the same comparison on the sources a
 paper cites. Unlike `citations verify`, `paper --verify-sources` has no `--offline`
-mode and always contacts Crossref in addition to your records. `citations verify
+mode and always asks Crossref, and DataCite when needed, in addition to your records.
+`paper --verify-sources` also checks that each source exists, which may ask doi.org. `citations verify
 --check-links` also probes each DOI and URL with the SSRF-safe integrity verifier
 (`--timeout` sets its limit). A `MISMATCH` makes the paper `BLOCKED`; any other state other than
 `VERIFIED` makes it `NEEDS_REVIEW`.
