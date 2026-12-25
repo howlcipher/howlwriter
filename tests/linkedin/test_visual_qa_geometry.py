@@ -609,6 +609,11 @@ _CUT = '<svg width="500" height="60" style="overflow:{}">' + _VERTICAL.format(""
         (_LO, '<div style="position:absolute;inset:0;box-shadow:inset 0 0 0 600px #14213d"></div>'
          f'<div style="color:#fff">{_HEADS}</div>', True),
         (_LL, _svg(_USED.replace("#14213d", "#fff") + _line(94, 14) + _TEXT), True),
+        (_LL, _svg(_USED.replace("#14213d", "#fff")
+                   + _GOLD.format(90, 32).replace("/>", ' opacity="0.28"/>') + _TEXT), False),
+        # A thin bar is not the background of a large pale number, wherever it lies.
+        (_LO, _svg(_line(140, 24) + _NUMBER.format("#eee") + _TEXT), False),
+        (_LO, _svg(_line(110, 24) + _NUMBER.format("#eee") + _TEXT), False),
         # A band as dark as the letters hides them, and is not the background of the label.
         (_LL, _svg(_line(82, 44) + _TEXT + _TEXT.replace('y="100"', 'y="250"')), True),
         # Outlines count as well as fills.

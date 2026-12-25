@@ -1004,7 +1004,8 @@ _DOM_QA_JS = r"""
       found.box = boxPaint(el);
     } else if (el instanceof SVGGeometryElement) {
       const cs = window.getComputedStyle(el);
-      found = { fill: shapePaint(cs.fill, cs.fillOpacity), stroke: shapePaint(cs.stroke, cs.strokeOpacity) };
+      found = { fill: shapePaint(cs.fill, cs.fillOpacity), stroke: shapePaint(cs.stroke, cs.strokeOpacity),
+        width: 2 * strokeHalfWidth(el, el.getScreenCTM()) };
     } else {
       found.box = ["image", "use"].includes(el.localName) ? UNKNOWN : NOTHING;
     }
@@ -1012,14 +1013,18 @@ _DOM_QA_JS = r"""
     return found;
   }
 
-  // What an element that was hit at a point paints there.
-  function paintAt(el, x, y) {
-    const { box, fill, stroke } = paintsOf(el);
-    if (box) return box;
+  // What an element that was hit at a point paints there. For text of this height, lines and
+  // thin bars are left out: they cross the text and are not its background.
+  function paintAt(el, x, y, height = 0) {
+    const { box, fill, stroke, width } = paintsOf(el);
+    if (box && !box.layers) return box;
+    const b = height && el.getBoundingClientRect();
+    const thin = height && Math.min(b.width, b.height) <= 0.25 * height;
+    if (box) return thin ? NOTHING : box;
     const point = new DOMPoint(x, y).matrixTransform(el.getScreenCTM().inverse());
     const there = [];
-    if (stroke !== NOTHING && el.isPointInStroke(point)) there.push(stroke);
-    if (fill !== NOTHING && el.isPointInFill(point)) there.push(fill);
+    if (stroke !== NOTHING && width > 0.25 * height && el.isPointInStroke(point)) there.push(stroke);
+    if (fill !== NOTHING && !thin && el.isPointInFill(point)) there.push(fill);
     if (there.length < 2) return there[0] || NOTHING;
     return {
       alpha: 1 - (1 - stroke.alpha) * (1 - fill.alpha),
@@ -1055,12 +1060,12 @@ _DOM_QA_JS = r"""
   let misread = false;
 
   // The colours that can lie below `other` where these elements were hit; null if unknown.
-  function groundOf(below, other, x, y) {
+  function groundOf(below, other, x, y, height = 0) {
     if (misread) return null;
     const layers = [];
     let open = true;
     for (const el of below) {
-      const { alpha, layers: own } = paintAt(el, x, y);
+      const { alpha, layers: own } = paintAt(el, x, y, height);
       if (own && !own.length) continue;
       if (!own || recoloured(el, other)) return null;
       const shown = fade(el, other);
@@ -1123,12 +1128,13 @@ _DOM_QA_JS = r"""
     if (textStrength(node) <= FAINT) return true;
     let found = false;
     for (const r of [rects[0], rects[rects.length - 1]]) {
+      const height = Math.min(r.width, r.height);
       for (const [u, v] of SPOTS) {
         const x = r.left + u * (r.right - r.left), y = r.top + v * (r.bottom - r.top);
         const stack = document.elementsFromPoint(x, y);
         const place = stack.indexOf(node);
         if (place < 0) continue;
-        if (textShows(node, groundOf(stack.slice(place), node, x, y)) > FAINT) return false;
+        if (textShows(node, groundOf(stack.slice(place), node, x, y, height)) > FAINT) return false;
         found = true;
       }
     }
@@ -1401,8 +1407,8 @@ _DOM_QA_JS = r"""
 
   // A stroke under the text is wanted when the letters stand out from it, and it is an underline or
   // highlighter whose lower edge about reaches the baseline, or a broad one that is pale or a ribbon.
-  function isMarker(geom, box, [x1, y1, x2, y2], lineY, level, shows, below) {
-    if (box.node && !standsOut(box.node, below)) return false;
+  function isMarker(geom, box, [x1, y1, x2, y2], lineY, level, shows, grounds) {
+    if (box.node && !grounds.some((colours) => standsOut(box.node, colours))) return false;
     const thick = 2 * geom.halfStroke;
     const broad = thick >= 0.5 * box.em;
     // Brush strokes are often tilted, so a broad one is judged at the middle of the word.
@@ -1442,12 +1448,13 @@ _DOM_QA_JS = r"""
       const shows = alpha * apart(geom.colour, ground);
       if (under) {
         if (shows <= FAINT) continue;
-        // An unknown colour below the line may be anything from black to white.
-        const below = geom.colour && (ground || [[0, 0, 0], [1, 1, 1]]).map((colour) =>
-          over(colour, [...geom.colour.slice(0, 3), alpha]));
+        // Where the colour below the line is unknown, the letters can be read on it, so it is
+        // black or white, whichever suits them. Then the line lies on top of that.
+        const grounds = (ground ? [ground] : [[[0, 0, 0]], [[1, 1, 1]]]).map((colours) => geom.colour &&
+          colours.map((colour) => over(colour, [...geom.colour.slice(0, 3), alpha])));
         // A label without any text is its box; nothing can be a marker behind it.
         if (label.words.some((word) => !word.faint) &&
-          isMarker(geom, box, [x1, y1, x2, y2], lineY, level, shows, below)) continue;
+          isMarker(geom, box, [x1, y1, x2, y2], lineY, level, shows, grounds)) continue;
       } else {
         // Over the text, a line in the colour of the background cuts through the letters.
         const cut = box.node ? alpha * fromLetters(box.node, geom.colour) : 0;
