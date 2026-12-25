@@ -201,6 +201,7 @@ def test_a_stored_run_is_judged_again_without_a_model(ablation, capsys):
     assert [e["analysis"] for e in after["earlier_evaluations"]] == [before["analysis"]]
     shown = capsys.readouterr().out
     assert "converged dimensions" in shown and "lexical_diversity" in shown
+    assert shown.endswith("Training documents read: 20. Left out: 2 not found.\n")
 
     assert ablation.run("--evaluate") == 0
     assert ablation.stored() == after, "judging it again without a change adds nothing"

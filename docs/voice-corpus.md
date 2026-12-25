@@ -406,14 +406,16 @@ cloning worse.
   nothing is said about variation.
 - **A line of hashtags is not prose** and is left out. Counted as a sentence, it
   puts the same fragment into every post.
-- The report also says on how many dimensions batches of real passages converge.
-  A verdict means little unless that number is close to zero.
+- The report also says on how many dimensions batches of real passages converge,
+  at most, in 95 of 100 cases. A verdict means little unless that number is
+  close to zero.
 
 The profile holds no text, so the passages are read from the source files again.
-The drive or folder that holds them has to be connected; otherwise a script
-stops before it calls a model. The text stays in memory, and a report gets only
-numbers and categories. A document that is missing, has changed since the
-profile was built, or was used only in part is left out and counted.
+The drive or folder that holds them has to be connected. With fewer than eight
+readable documents a script stops before it calls a model. A document that is
+missing, has changed since the profile was built, or was used only in part is
+left out, and the result says how many and why. The text stays in memory; a
+report gets only numbers and categories.
 
 A stored run can be judged again. This calls no model and keeps the earlier
 evaluation in the file:

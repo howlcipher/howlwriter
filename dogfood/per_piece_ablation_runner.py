@@ -256,6 +256,9 @@ def _print_result(payload: dict[str, Any]) -> None:
         "Variation of the pieces divided by that of real passages of the same length.\n"
         "* = converged, - = real passages barely vary here either."
     )
+    corpus = payload["corpus_evidence"]
+    left_out = ", ".join(f"{count} {reason}" for reason, count in corpus["left_out"].items())
+    print(f"Training documents read: {corpus['training_documents']}. Left out: {left_out or 'none'}.")
 
 
 def _validate_resume(

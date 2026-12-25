@@ -59,8 +59,8 @@ LENGTH_TOLERANCE = 0.25
 PASSAGE_BATCHES = 1000
 
 #: Pieces are not blamed for what more than this share of the corpus's own
-#: batches show as well. Without this, a habit that one passage in twenty has
-#: would be missed in every second batch of real writing too.
+#: batches show as well. A habit that one passage in twenty has is absent from
+#: every third batch of twenty real passages too.
 MAX_OWN_SHARE = 0.05
 
 #: How many dimensions must converge before the verdict moves.
