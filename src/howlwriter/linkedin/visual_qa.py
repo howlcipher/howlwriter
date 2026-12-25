@@ -925,12 +925,13 @@ _DOM_QA_JS = r"""
   }
 
   // How much of a text or line shows is its opacity times how far its colour is from the
-  // colour below it: the largest step in red, green or blue. This much or less is faint.
-  const FAINT = 0.2 + 1e-6;
+  // colour below it: the largest step in red, green or blue. About a fifth or less is faint, so
+  // that the pale greys of common palettes are (#cbd5e1 on white is 0.204).
+  const FAINT = 0.21;
   const step = (a, b) => Math.max(...[0, 1, 2].map((i) => Math.abs(a[i] - b[i])));
   // `others` are the colours that can be there; a colour that cannot be told counts as far off.
-  const apart = (colour, others, pick = Math.max) =>
-    colour && others ? pick(...others.map((other) => step(colour, other))) : 1;
+  const apart = (colour, others) =>
+    colour && others ? Math.max(...others.map((other) => step(colour, other))) : 1;
   const over = (below, [r, g, b, alpha]) => [r, g, b].map((v, i) => below[i] + (v - below[i]) * alpha);
 
   const bare = (cs) => cs.backgroundImage === "none" && alphaOf(cs.backgroundColor) === 0;
@@ -938,6 +939,7 @@ _DOM_QA_JS = r"""
   const pageSource = document.body && bare(rootStyle) ? document.body : docEl;
   const PICTURES = new Set(["img", "video", "canvas", "iframe", "frame", "object", "embed"]);
   const NOTHING = { alpha: 0, layers: [] };
+  const UNKNOWN = { alpha: 0, layers: null };
 
   // The box of a ::before or ::after cannot be looked at, but it may be the background.
   const hasPaintedPseudo = (el) => ["::before", "::after"].some((which) => {
@@ -975,6 +977,9 @@ _DOM_QA_JS = r"""
   }
 
   const page = boxPaint(pageSource);
+  // Below its background a page is white, or dark if the card asks for a dark scheme.
+  const scheme = document.querySelector('meta[name="color-scheme" i]')?.content;
+  const canvas = /dark/i.test(`${rootStyle.colorScheme} ${scheme}`) ? null : [1, 1, 1];
 
   // The fill or stroke of an SVG shape, in the same form.
   function shapePaint(value, opacity) {
@@ -985,7 +990,7 @@ _DOM_QA_JS = r"""
       : [...((gradient && document.getElementById(gradient[1])?.querySelectorAll("stop")) || [])]
         .map((stop) => window.getComputedStyle(stop))
         .map((stop) => faded(rgba(stop.stopColor), stop.stopOpacity));
-    if (!stops.length) return { alpha: 0, layers: null };
+    if (!stops.length) return UNKNOWN;
     return { alpha: Math.min(...stops.map((stop) => stop[3])), layers: [stops] };
   }
 
@@ -994,27 +999,32 @@ _DOM_QA_JS = r"""
     if (paints.has(el)) return paints.get(el);
     let found = {};
     if (el === pageSource) {
-      found.box = hasPaintedPseudo(el) ? { alpha: 0, layers: null } : NOTHING;
+      found.box = hasPaintedPseudo(el) ? UNKNOWN : NOTHING;
     } else if (el.namespaceURI !== SVG_NS || el.parentNode.namespaceURI !== SVG_NS) {
       found.box = boxPaint(el);
     } else if (el instanceof SVGGeometryElement) {
       const cs = window.getComputedStyle(el);
-      found = { fill: shapePaint(cs.fill, cs.fillOpacity), stroke: shapePaint(cs.stroke, cs.strokeOpacity) };
+      found = { fill: shapePaint(cs.fill, cs.fillOpacity), stroke: shapePaint(cs.stroke, cs.strokeOpacity),
+        width: 2 * strokeHalfWidth(el, el.getScreenCTM()) };
     } else {
-      found.box = el.localName === "image" ? { alpha: 0, layers: null } : NOTHING;
+      found.box = ["image", "use"].includes(el.localName) ? UNKNOWN : NOTHING;
     }
     paints.set(el, found);
     return found;
   }
 
-  // What an element that was hit at a point paints there.
-  function paintAt(el, x, y) {
-    const { box, fill, stroke } = paintsOf(el);
-    if (box) return box;
+  // What an element that was hit at a point paints there. For text of this height, lines and
+  // bands lower than the letters are left out: they cross it and are not its background.
+  function paintAt(el, x, y, height = 0) {
+    const { box, fill, stroke, width } = paintsOf(el);
+    if (box && !box.layers) return box;
+    const b = height && el.getBoundingClientRect();
+    const narrow = height && Math.min(b.width, b.height) <= 0.25 * height;
+    if (box) return narrow ? NOTHING : box;
     const point = new DOMPoint(x, y).matrixTransform(el.getScreenCTM().inverse());
     const there = [];
-    if (stroke !== NOTHING && el.isPointInStroke(point)) there.push(stroke);
-    if (fill !== NOTHING && el.isPointInFill(point)) there.push(fill);
+    if (stroke !== NOTHING && width > 0.6 * height && el.isPointInStroke(point)) there.push(stroke);
+    if (fill !== NOTHING && !narrow && el.isPointInFill(point)) there.push(fill);
     if (there.length < 2) return there[0] || NOTHING;
     return {
       alpha: 1 - (1 - stroke.alpha) * (1 - fill.alpha),
@@ -1046,72 +1056,82 @@ _DOM_QA_JS = r"""
     return false;
   }
 
+  // Set when not one text of the card would show: then something unknown paints its background.
+  let misread = false;
+
   // The colours that can lie below `other` where these elements were hit; null if unknown.
-  function groundOf(below, other, x, y) {
+  function groundOf(below, other, x, y, height = 0) {
+    if (misread) return null;
     const layers = [];
+    let open = true;
     for (const el of below) {
-      const { alpha, layers: own } = paintAt(el, x, y);
+      const { alpha, layers: own } = paintAt(el, x, y, height);
       if (own && !own.length) continue;
       if (!own || recoloured(el, other)) return null;
       const shown = fade(el, other);
       layers.push(...own.map((stops) => stops.map(([r, g, b, a]) => [r, g, b, a * shown])));
-      if (alpha * shown > 0.99) break;
+      if (alpha * shown > 0.99) {
+        open = false;
+        break;
+      }
     }
-    if (!page.layers) return null;
-    let grounds = [[1, 1, 1]];
-    for (const stops of [...layers, ...page.layers].reverse()) {
+    if (open && (!page.layers || (!canvas && page.alpha < 0.99))) return null;
+    let grounds = [canvas || [1, 1, 1]];
+    for (const stops of [...layers, ...(open ? page.layers : [])].reverse()) {
       grounds = grounds.flatMap((ground) => stops.map((stop) => over(ground, stop)));
       if (grounds.length > 200) return null;
     }
     return grounds;
   }
 
-  // The colour of text; null for gradients and outlines.
-  function inkColour(el) {
+  // What paints a text, its fill and its outline: the alpha of each, and its colour, or null
+  // where that cannot be told.
+  const inks = new Map();
+  function inksOf(el) {
+    if (inks.has(el)) return inks.get(el);
     const cs = window.getComputedStyle(el);
-    if (el.namespaceURI === SVG_NS) return /^(none|url)/.test(cs.fill) ? null : rgba(cs.fill);
-    for (let p = el; p; p = p.parentElement) {
-      if (/text/.test(window.getComputedStyle(p).backgroundClip)) return null;
+    const svg = el.namespaceURI === SVG_NS;
+    const parts = svg
+      ? [[cs.fill, cs.fillOpacity, "1"], [cs.stroke, cs.strokeOpacity, cs.strokeWidth]]
+      : [[cs.webkitTextFillColor, "1", "1"], [cs.webkitTextStrokeColor, "1", cs.webkitTextStrokeWidth]];
+    let clipped = false;
+    for (let p = el; p && !svg; p = p.parentElement) {
+      clipped = clipped || /text/.test(window.getComputedStyle(p).backgroundClip);
     }
-    const colour = rgba(cs.webkitTextFillColor);
-    return colour[3] ? colour : null;
+    const unknown = recoloured(el);
+    const found = clipped ? [{ alpha: 1, colour: null }] : parts
+      .filter(([paint, , width]) => paint !== "none" && parseFloat(width) > 0)
+      .map(([paint, opacity]) => ({ alpha: paintAlpha(paint, opacity),
+        colour: unknown || paint.startsWith("url") ? null : rgba(paint) }))
+      .filter(({ alpha }) => alpha > 0);
+    inks.set(el, found);
+    return found;
   }
 
+  // How opaque text is painted, how much of it shows on these colours, and how far a colour is
+  // from its letters.
+  const textStrength = (el) => opacityOf(el) * Math.max(0, ...inksOf(el).map((ink) => ink.alpha));
+  const textShows = (el, grounds) => opacityOf(el) *
+    Math.max(0, ...inksOf(el).map(({ alpha, colour }) => alpha * apart(colour, grounds)));
+  const fromLetters = (el, colour) =>
+    Math.max(0, ...inksOf(el).map((ink) => apart(colour, ink.colour && [ink.colour])));
+
+  // Whether letters stand out in brightness from each of these colours.
+  const brightness = ([r, g, b]) => 0.299 * r + 0.587 * g + 0.114 * b;
+  const standsOut = (el, grounds) => !grounds || inksOf(el).some(({ colour }) => !colour ||
+    grounds.every((ground) => Math.abs(brightness(colour) - brightness(ground)) > 0.24));
+
   // Faint text is decoration. It is looked at in several places, because a shape may lie below
-  // only a part of it. A line below the text is not its background.
+  // only a part of it.
   function isFaint(node, rects) {
-    const strength = textStrength(node);
-    if (strength <= FAINT) return true;
-    const letters = recoloured(node) ? null : inkColour(node);
+    if (textStrength(node) <= FAINT) return true;
     return [rects[0], rects[rects.length - 1]].every((r) => [0.2, 0.5, 0.8].every((part) => {
       const x = r.left + part * (r.right - r.left), y = (r.top + r.bottom) / 2;
       const stack = document.elementsFromPoint(x, y);
       const place = stack.indexOf(node);
-      if (place < 0) return false;
-      const below = stack.slice(place).filter((el) => {
-        const { box, fill } = paintsOf(el);
-        if (box && !box.layers) return true;
-        const b = el.getBoundingClientRect();
-        const thin = Math.min(b.width, b.height) <= 0.25 * Math.min(r.width, r.height);
-        return !thin && (box || el.isPointInFill(
-          new DOMPoint(x, y).matrixTransform(el.getScreenCTM().inverse())));
-      });
-      return strength * apart(letters, groundOf(below, node, x, y)) <= FAINT;
+      const height = Math.min(r.width, r.height);
+      return place >= 0 && textShows(node, groundOf(stack.slice(place), node, x, y, height)) <= FAINT;
     }));
-  }
-
-  // How opaque text is painted.
-  function textStrength(el) {
-    const cs = window.getComputedStyle(el);
-    if (el.namespaceURI === SVG_NS) {
-      return opacityOf(el) * Math.max(paintAlpha(cs.fill, cs.fillOpacity),
-        parseFloat(cs.strokeWidth) > 0 ? paintAlpha(cs.stroke, cs.strokeOpacity) : 0);
-    }
-    for (let p = el; p; p = p.parentElement) {
-      if (/text/.test(window.getComputedStyle(p).backgroundClip)) return opacityOf(el);
-    }
-    return opacityOf(el) * Math.max(alphaOf(cs.webkitTextFillColor),
-      parseFloat(cs.webkitTextStrokeWidth) > 0 ? alphaOf(cs.webkitTextStrokeColor) : 0);
   }
 
   const marked = (el) => Boolean(el.closest("[data-qa-decoration]"));
@@ -1124,7 +1144,8 @@ _DOM_QA_JS = r"""
       if (own && node.closest(SVG_LABELS) !== label) continue;
       if (!isRendered(node) || marked(node)) continue;
       const drawn = textRects(node);
-      if (!drawn.length || isFaint(node, drawn)) continue;
+      if (!drawn.length) continue;
+      const faint = isFaint(node, drawn);
       const turn = turnOf(node);
       const rects = turn ? inLocalFrame(node, () => textRects(node)) : drawn;
       const cs = window.getComputedStyle(node);
@@ -1139,7 +1160,7 @@ _DOM_QA_JS = r"""
           ? makeBox(turn, { left: Math.min(r.left, i.left), right: r.right + overhang(cs, r.word) * i.em,
             top: i.top, bottom: i.bottom }, i.base, i.em)
           : cell;
-        words.push(Object.assign(word, { node, cs, turn, group, rect: r, level,
+        words.push(Object.assign(word, { node, cs, turn, group, rect: r, level, faint,
           from: cell.left, to: cell.right, text: transformed(cs, r.word) }));
       }
     }
@@ -1185,13 +1206,16 @@ _DOM_QA_JS = r"""
     return least;
   }
 
-  // The size of the overlap when ink of a letter reaches more than `allowed` into another.
+  // The size of the overlap when ink of a letter reaches more than `allowed` into another, and a
+  // point in it.
   function collision(p, q, allowed) {
     if (depth(p, q) <= allowed) return null;
     for (const a of lettersOf(p)) {
       for (const b of lettersOf(q)) {
         if (depth(a, b) <= allowed) continue;
-        return [Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0), Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0)];
+        return { size: [Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0), Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0)],
+          point: [(Math.max(a.x0, b.x0) + Math.min(a.x1, b.x1)) / 2,
+            (Math.max(a.y0, b.y0) + Math.min(a.y1, b.y1)) / 2] };
       }
     }
     return null;
@@ -1242,6 +1266,9 @@ _DOM_QA_JS = r"""
     if (!words.length && !box) continue;
     labelNodes.push({ el, desc: describeEl(el), words, own, root, box });
   }
+  const texts = labelNodes.flatMap((label) => label.words);
+  misread = texts.length > 0 && texts.every((word) => word.faint);
+  if (misread) for (const word of texts) word.faint = textStrength(word.node) <= FAINT;
 
   const sameAngle = (p, q) => Math.abs(p.c - q.c) < 0.02 && Math.abs(p.s - q.s) < 0.02;
   const sameLine = (p, q) => p.base !== null && q.base !== null && sameAngle(p, q) &&
@@ -1257,6 +1284,7 @@ _DOM_QA_JS = r"""
   function allowedDepth(a, b) {
     const p = a.word, q = b.word;
     const em = Math.min(p.em, q.em);
+    if (p.faint && q.faint || (p.faint || q.faint) && !(p.text && q.text)) return null;
     // The same text twice on nearly one spot is a halo or a shadow.
     if (p.text && p.text === q.text && p.base !== null && q.base !== null && sameAngle(p, q) &&
       Math.abs(p.left - q.left) <= 0.15 * em && Math.abs(p.base - q.base) <= 0.15 * em) return null;
@@ -1277,6 +1305,14 @@ _DOM_QA_JS = r"""
     return ink;
   }
 
+  // Faint text behind other text is decoration. In front of it, it cuts through the letters.
+  function cuts(pale, strong, [x, y]) {
+    const stack = document.elementsFromPoint(x, y);
+    const place = stack.indexOf(pale.node);
+    return place >= 0 && place < stack.indexOf(strong.node) && opacityOf(pale.node) *
+      Math.max(...inksOf(pale.node).map(({ alpha, colour }) => alpha * fromLetters(strong.node, colour))) > FAINT;
+  }
+
   const entries = labelNodes.flatMap((label, index) =>
     [...label.words, ...(label.box ? [label.box] : [])].map(
       (word) => ({ word, label, index, own: label.own.has(word) })));
@@ -1288,8 +1324,10 @@ _DOM_QA_JS = r"""
       const pair = [entries[i], entries[j]];
       const [a, b] = entries[i].index <= entries[j].index ? pair : pair.reverse();
       const allowed = allowedDepth(a, b);
-      const size = allowed === null ? null : collision(a.word, b.word, allowed);
-      if (!size) continue;
+      const hit = allowed === null ? null : collision(a.word, b.word, allowed);
+      if (!hit || (a.word.faint && !cuts(a.word, b.word, hit.point)) ||
+        (b.word.faint && !cuts(b.word, a.word, hit.point))) continue;
+      const { size } = hit;
       const key = a.index * labelNodes.length + b.index;
       const found = worst.get(key);
       if (!found || size[0] * size[1] > found.size[0] * found.size[1]) worst.set(key, { a, b, size });
@@ -1360,14 +1398,17 @@ _DOM_QA_JS = r"""
       .every(([x, y]) => geom.el.isPointInStroke(new DOMPoint(x, y).matrixTransform(inverse)));
   }
 
-  // A stroke under the text is wanted when the letters stand out from it, and it is a highlighter
-  // along the baseline, a ribbon, or pale. Thin ones only underline.
-  function isMarker(geom, box, middle, level, shows, below) {
-    if (box.node && apart(inkColour(box.node), below, Math.min) <= 0.3) return false;
-    if (level && box.base !== null && middle >= box.base) return true;
-    if (geom.bar || 2 * geom.halfStroke < 0.5 * box.em) return false;
-    return shows <= 0.5 || box.base === null || holds(geom, box) ||
-      (level && middle + geom.halfStroke >= box.base - 0.1 * box.em);
+  // A stroke under the text is wanted when the letters stand out from it, and it is an underline or
+  // highlighter whose lower edge about reaches the baseline, or a broad one that is pale or a ribbon.
+  function isMarker(geom, box, [x1, y1, x2, y2], lineY, level, shows, below) {
+    if (box.node && !standsOut(box.node, below)) return false;
+    const thick = 2 * geom.halfStroke;
+    const broad = thick >= 0.5 * box.em;
+    // Brush strokes are often tilted, so a broad one is judged at the middle of the word.
+    const part = Math.max(0, Math.min(1, ((box.left + box.right) / 2 - x1) / (x2 - x1 || 1)));
+    const middle = broad ? y1 + (y2 - y1) * part : lineY;
+    if (level && box.base !== null && box.base - middle <= (broad ? 0.8 : 0.6) * thick) return true;
+    return broad && !geom.bar && (shows <= 0.5 || box.base === null || holds(geom, box));
   }
 
   // Where a line can be seen crossing a box, else null. The segment is given in the box's own
@@ -1403,11 +1444,11 @@ _DOM_QA_JS = r"""
         const below = geom.colour && ground && ground.map((colour) =>
           over(colour, [...geom.colour.slice(0, 3), alpha]));
         // A label without any text is its box; nothing can be a marker behind it.
-        if (label.words.length && isMarker(geom, box, lineY, level, shows, below)) continue;
+        if (label.words.some((word) => !word.faint) &&
+          isMarker(geom, box, [x1, y1, x2, y2], lineY, level, shows, below)) continue;
       } else {
         // Over the text, a line in the colour of the background cuts through the letters.
-        const letters = box.node && inkColour(box.node);
-        const cut = box.node ? alpha * apart(geom.colour, letters && [letters]) : 0;
+        const cut = box.node ? alpha * fromLetters(box.node, geom.colour) : 0;
         if (Math.max(shows, cut) <= FAINT) continue;
       }
       return [x, y];
@@ -1417,7 +1458,7 @@ _DOM_QA_JS = r"""
 
   // What a line can cross: the words, the space between two words of one line, and the box.
   function crossable(label) {
-    const words = [...label.words].sort((a, b) => a.left - b.left);
+    const words = label.words.filter((word) => !word.faint).sort((a, b) => a.left - b.left);
     const gaps = [];
     const reached = [];
     for (const word of words) {
@@ -1467,7 +1508,7 @@ _DOM_QA_JS = r"""
   for (const label of labelNodes) {
     const boxes = crossable(label);
     for (const geom of strokeGeoms) {
-      if (geom.masked || geom.strength <= 0.2) continue;
+      if (geom.masked || geom.strength <= FAINT) continue;
       if (label.el.contains(geom.el) || geom.el.contains(label.el)) continue;
       const hit = crossing(label, boxes, geom);
       if (hit) {

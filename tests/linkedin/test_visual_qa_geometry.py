@@ -508,6 +508,12 @@ _GOLD = '<line x1="60" y1="{0}" x2="460" y2="{0}" stroke="gold" stroke-width="{1
 _WAVE = '<path d="M60 {} q10 -8 20 0' + " t20 0" * 19 + '" fill="none" stroke="black" stroke-width="3"/>'
 _PALE = '<path d="M60 80H460" stroke="#eef1f6"/><path d="M200 0V200" stroke="#eef1f6"/>'
 _WHITE = _TEXT.replace("<text", '<text fill="#fff"')
+_NUMBER = '<text x="60" y="180" font-size="200" fill="{}">01</text>'
+_USED = '<defs><rect id="bg" width="500" height="300" fill="#14213d"/></defs><use href="#bg"/>'
+_HEADS = "".join(
+    f'<h2 style="position:absolute;left:80px;top:{y}px;font-size:60px;margin:0">{word}</h2>'
+    for y, word in ((40, "Latency"), (62, "Errors"))
+)
 _ON_PSEUDO = (
     '<style>.dark::before{{content:"";position:absolute;inset:0;background:{}}}</style><div class="dark">'
     '<h2 style="position:absolute;left:80px;top:40px;font-size:60px;margin:0;color:#fff">Measure</h2></div>'
@@ -575,8 +581,9 @@ _CUT = '<svg width="500" height="60" style="overflow:{}">' + _VERTICAL.format(""
         (_LO, _pair(_TEXT, _WORD.format("Measure").replace('x="80"', 'x="86"')), False),
         (_LO, _pair(_TEXT, _WORD.format("Measure").replace('x="80"', 'x="100"')), True),
         (_LO, _pair(_TEXT, '<text x="90" y="110" font-size="60" opacity=".15">42</text>'), False),
-        (_LO, _pair(_TEXT, '<text x="90" y="110" font-size="60" fill="#eee">42</text>'), False),
-        (_LO, _pair(_TEXT, '<text x="90" y="110" font-size="60" fill="#999">42</text>'), True),
+        (_LO, _pair('<text x="90" y="110" font-size="60" fill="#eee">42</text>', _TEXT), False),
+        (_LO, _pair('<text x="90" y="110" font-size="60" fill="#999">42</text>', _TEXT), True),
+        (_LO, _pair(_TEXT, '<text x="90" y="110" font-size="60" fill="#eee">42</text>'), True),  # cuts letters
         # Colours against what lies below them.
         (_LL, _svg(_PALE + _TEXT), False),
         (_LL, _svg(_TEXT + _PALE), True),
@@ -587,6 +594,24 @@ _CUT = '<svg width="500" height="60" style="overflow:{}">' + _VERTICAL.format(""
         (_LL, '<div style="background:linear-gradient(#0d1117,#161b22);height:300px">'
          + _svg(_PALE.replace("#eef1f6", "#1b2430") + _WHITE) + "</div>", False),
         (_LL, _svg(f'<g style="mix-blend-mode:difference">{_WHITE}</g>{_line(80)}'), True),
+        # Low and tilted highlighters, and lines that letters do not stand out from.
+        (_LL, _svg(_GOLD.format(92, 22) + _TEXT), False),
+        (_LL, _svg(_GOLD.format(88, 24) + _TEXT), False),
+        (_LL, _svg('<path d="M60 100L330 80" stroke="gold" stroke-width="35"/>' + _TEXT), False),
+        (_LL, _svg(_GOLD.format(82, 16).replace("gold", "#3b82f6") + _TEXT), True),
+        (_LL, _svg(_GOLD.format(92, 34).replace("gold", "#1a237e") + _TEXT), True),
+        # Backgrounds that are strokes or <use>, a dark scheme, or nothing the check knows.
+        (_LO, _svg('<line x1="0" y1="90" x2="500" y2="90" stroke="#14213d" stroke-width="160"/>'
+                   + _WHITE + _WHITE.replace('y="100"', 'y="125"')), True),
+        (_LO, _svg(_USED + _WHITE + _WHITE.replace('y="100"', 'y="125"')), True),
+        (_LL, _svg(_USED + _line(80).replace("black", "#fff") + _WHITE), True),
+        (_LO, "<style>:root{color-scheme:dark}</style>" + _HEADS, True),
+        (_LO, '<div style="position:absolute;inset:0;box-shadow:inset 0 0 0 600px #14213d"></div>'
+         f'<div style="color:#fff">{_HEADS}</div>', True),
+        # Outlines count as well as fills.
+        (_LO, _svg(f'<g fill="#fff" stroke="#000">{_TEXT}{_TEXT.replace("100", "125")}</g>'), True),
+        (_LO, _pair(_NUMBER.format('none" stroke="#d1d5db'), _TEXT), False),
+        (_LO, _pair(_NUMBER.format("#cbd5e1"), _TEXT), False),
         # Words on one line of one label.
         (_LO, '<h1 style="font-size:60px">Deploy <span style="margin-left:-90px">safely</span></h1>', True),
         (_LO, '<h1 style="font-size:60px">Deploy <span style="margin-left:-4px">safely</span></h1>', False),

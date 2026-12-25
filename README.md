@@ -438,20 +438,23 @@ within 0.15em is a halo or shadow.
 Lines are the visible strokes of `line`, `path`, `polyline`, `polygon`, `rect`, `circle` and
 `ellipse`, and filled rects that are thin (0.25em or less) and at least five times as long. A line
 or wave close to level with the text is an underline unless it reaches above the baseline. A stroke
-painted under the text is a marker, not a defect, when the letters stand out from it and one of
-these holds: it is centred on the baseline or below; or it is at least half an em wide and is pale,
-holds the whole word, or reaches the baseline. A line counts only where it is not cut off or
-covered. Lines under a mask or clip path are not compared, and a note says so.
+painted under the text is a marker, not a defect, when the letters stand out from it (by about a
+quarter in brightness) and one of these holds: it is close to level and its lower edge about reaches
+the baseline; or it is at least half an em wide and is pale or holds the whole word. A line counts
+only where it is not cut off or covered. Lines under a mask or clip path are not compared, and a
+note says so.
 
-What shows by 20% or less is faint: such text is decoration, and such a line is ignored. That is the
-opacity times the difference between the colour and the colour below it, taken from the largest step
-in red, green or blue. Where the colour below cannot be told, as on a picture, under a blend mode or
-under a `::before` box, only the opacity counts.
+What shows by about a fifth or less (21%) is faint. Such text is decoration unless it is painted
+over the letters of another label, and such a line is ignored unless it cuts through letters. That
+is the opacity times the difference between the colour and the colour below it, taken from the
+largest step in red, green or blue. Where the colours cannot be told, as on a picture, a `<use>` or
+a `::before` box, or under a blend mode or colour filter, only the opacity counts. The same holds
+for a card on which no label at all would show.
 
 Put `data-qa-decoration` on an element to leave it and everything inside it out of the label, line
-and pill checks, for example a strike-through drawn on purpose. A note lists every such element.
-Not judged: arrow heads made with `marker`, arrows drawn as filled polygons, lines made of HTML
-boxes or borders, and letters squeezed by `textLength`.
+and pill checks, for example a strike-through drawn on purpose or a dot grid made of dashed lines. A
+note lists every such element. Not judged: arrow heads made with `marker`, arrows drawn as filled
+polygons, lines made of HTML boxes or borders, and letters squeezed by `textLength`.
 
 A rendered `iframe`, `frame`, `object`, `embed`, `canvas`, `video` or shadow root fails as
 `unchecked_content`, because nothing measured what it shows. So does a `<use>` that draws text, and
