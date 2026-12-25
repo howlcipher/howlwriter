@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -142,3 +143,71 @@ def test_version_is_what_the_program_says_or_nothing():
     assert noisy.version() is None
     failing = HowlProofAdapter("x", lambda argv, cwd, timeout: ProcessResult(1, "0.2.0", ""))
     assert failing.version() is None
+
+
+def _raise_file_not_found(*_):
+    raise FileNotFoundError("no such file")
+
+
+def test_broken_shebang_file_not_found_reports_interpreter_hint(tmp_path):
+    script = tmp_path / "howlproof"
+    script.write_text("#!/nonexistent/python\n", encoding="utf-8")
+    script.chmod(0o755)
+    adapter = HowlProofAdapter(str(script), _raise_file_not_found)
+    run = adapter.evaluate(tmp_path, cwd=tmp_path, config="c", evidence_root="o")
+    assert not run.executed and run.verdict is None
+    assert "FileNotFoundError" in run.error
+    assert "interpreter or dynamic dependency was not found" in run.error
+
+
+def test_broken_shebang_file_not_found_reports_interpreter_hint_on_acquire(tmp_path):
+    script = tmp_path / "howlproof"
+    script.write_text("#!/nonexistent/python\n", encoding="utf-8")
+    script.chmod(0o755)
+    adapter = HowlProofAdapter(str(script), _raise_file_not_found)
+    run = adapter.acquire("https://example.com/a", cwd=tmp_path, store="store")
+    assert not run.executed and not run.ok
+    assert "FileNotFoundError" in run.error
+    assert "interpreter or dynamic dependency was not found" in run.error
+
+
+def _start_errors(script, cwd):
+    adapter = HowlProofAdapter(str(script))
+    run = adapter.evaluate(cwd, cwd=cwd, config="c", evidence_root="o")
+    acquisition = adapter.acquire("https://example.com/a", cwd=cwd, store="store")
+    assert not run.executed and run.verdict is None
+    assert not acquisition.executed and not acquisition.ok
+    return run.error, acquisition.error
+
+
+@pytest.mark.skipif(os.name != "posix", reason="shebang scripts need POSIX")
+@pytest.mark.parametrize(
+    ("shebang", "cwd_name", "detail"),
+    [
+        (
+            "#!/nonexistent/python",
+            ".",
+            "FileNotFoundError: executable exists but its interpreter or dynamic dependency was not found",
+        ),
+        ("#!/bin/sh", "absent", "FileNotFoundError: the working directory was not found"),
+    ],
+)
+def test_real_runner_names_the_right_start_failure(tmp_path, shebang, cwd_name, detail):
+    script = tmp_path / "howlproof"
+    script.write_text(f"{shebang}\n", encoding="utf-8")
+    script.chmod(0o755)
+    evaluated, acquired = _start_errors(script, tmp_path / cwd_name)
+    assert evaluated == f"HowlProof could not be started ({detail})"
+    assert acquired == f"could not be started ({detail})"
+    assert str(tmp_path) not in evaluated + acquired
+
+
+def test_missing_executable_file_not_found_reports_plain_error(tmp_path):
+    missing = tmp_path / "missing-howlproof"
+    adapter = HowlProofAdapter(str(missing), _raise_file_not_found)
+    run = adapter.evaluate(tmp_path, cwd=tmp_path, config="c", evidence_root="o")
+    assert not run.executed and run.verdict is None
+    assert run.error == "HowlProof could not be started (FileNotFoundError)"
+    acquisition = adapter.acquire("https://example.com/a", cwd=tmp_path, store="store")
+    assert not acquisition.executed and not acquisition.ok
+    assert acquisition.error == "could not be started (FileNotFoundError)"

@@ -240,3 +240,17 @@ def test_howl_command_runs_the_full_pipeline(tmp_path, capsys):
     assert "HOWLWRITER REPORT" in captured.out
     assert "STATUS: READY" in captured.out
     assert out_path.exists()
+
+
+def test_ctrl_c_in_any_command_is_one_line_and_exit_130(tmp_path, capsys, monkeypatch):
+    def interrupted(_args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("howlwriter.cli.commands.lint.run", interrupted)
+    draft = tmp_path / "draft.md"
+    draft.write_text("Text.")
+
+    assert main(["lint", str(draft), "--json"]) == 130
+    captured = capsys.readouterr()
+
+    assert (captured.out, captured.err) == ("", "interrupted\n")

@@ -2,6 +2,107 @@
 
 Newest entry first. Read this and `ROADMAP.md` at the start of every session.
 
+## 2026-12-24: Visual QA judges the text that is drawn
+
+- Label overlaps and line collisions now use the drawn lines of text, not element boxes. Headings
+  are checked against lines too. Each SVG `tspan` and `textPath` is its own label.
+- The words of one SVG `<text>` and its spans may meet sideways by 2px more than kerning and
+  negative letter spacing pull them together, or sit on lines about 0.9em or more apart. Boxes are
+  not shrunk. A turned `<text>` is measured as it lies before the turn.
+- A line crosses a label only where it can be seen. A connector behind an opaque box, or one
+  that ends at the label's edge, as most flow charts are drawn, no longer fails.
+- Looking for a closed shadow root adds an open one to elements that have none. It shows every
+  child through a slot, so the card is drawn as before.
+- Text that does not fit an input or textarea is `clipped_text`.
+- Frames, objects, embeds, canvases, videos and shadow roots fail as `unchecked_content`.
+- Generated text and clipped or masked text get a note only.
+- Still not judged: colours and contrast, very small text, text covered by another element, and CSS
+  counters.
+
+## 2026-12-24: Visual QA looks at every input and overwrites nothing of yours
+
+- `media/`, `html/` and `--html-dir` are searched at any depth and in any letter case. Symlinks and
+  folders that cannot be listed are recorded as `unchecked` and fail the run.
+- Cards fail on missing or damaged pictures, stylesheets, backgrounds and fonts. Images must be
+  complete, not just have a good header. SVG cards are checked at their own size.
+- Outputs are refused before anything runs if they would hit an input, each other, or a file this
+  command did not write. Older reports and previews have no mark and must be moved aside.
+- `--package-dir` is searched even when other inputs are named. Images over a size limit are never
+  opened for previews or the contact sheet.
+- An output that a card loads is refused.
+- Empty cards, SVG files that browsers do not draw, and damaged pictures in `data:` URLs fail. The
+  browser itself reports none of them: it shows an error page, the source text, or half a picture.
+- Without Pillow, only PNG, JPEG and GIF can be checked. Any other raster picture a card loads
+  fails.
+- Still open: a cut-off picture or drawing is not caught.
+
+## 2026-12-24: Release package recovery and input checks
+
+- A killed run can be run again. The creation record holds `pending` digests while files are being
+  written, and temporary files are named `.howlwriter-<32 hex digits>.tmp`. Each group of writes
+  (queue posts, visual QA report, derived documents) notes its own files before writing them,
+  because the QA report is not known until the images are in place.
+- `--verify-only --spec` refuses a spec that does not match the manifest (`SPEC_MISMATCH`).
+- A `--spec` run keeps out of a named repository. Empty posts and control characters in a spec are
+  refused. A spec with a line break in `scheduled_date` was accepted before and is not now.
+- File system errors end in one `error:` line, exit 1. This includes `--verify-only`, which used to
+  report an unreadable file as `VERIFY_ERROR` (exit 3).
+- From Python 3.14, `is_file`, `exists` and `lexists` answer False when a file cannot be examined,
+  so a locked stale manifest was skipped without a word. The package checks now tell that apart from
+  a missing file.
+- The two contrast lint expressions have bounded runs (300 characters).
+
+## 2026-12-24: Release package refuses what it cannot vouch for
+
+- `release-package` now refuses drifted derived documents, leftover files, reports that do not say
+  pass or are outdated, symlinks, stale or multi-media posts and series errors. See the README.
+- `--from-repo` keeps the queue's exact text and records state, approval and `queue_fingerprint`;
+  `--approved-only` narrows the package. The manifest layout changed (`derived_documents`,
+  `reports`, no `exclude_relpaths`), so packages sealed earlier must be sealed again.
+- Only files listed in `CREATED_BY_HOWLWRITER.json` may be written again. A manifest entry or a
+  familiar header no longer counts, so files already in a package are left alone. A hand edit ends
+  that permission, except that `--generate-docs` renews a derived document whose header is intact.
+- The manifest is not signed: it shows that a package is unchanged since sealing, not who sealed it.
+
+## 2026-12-24: Campaign visual QA correctness
+
+- A QA run that did not check every card is `not_executed`, not a pass: `visual-qa` exits 3 and
+  `release-package --visual-qa` does not seal. A package with no image and no card is refused too.
+- Cut-off text fails (`clipped_text`). Clipped elements without text are treated as decoration,
+  so a cut-off image or drawing is not caught.
+- Cards run with scripts off and may load only files below their asset root. Report paths are
+  relative or bare names, with `sha256` for each checked image and card.
+- `release-package` passes its package directory as `asset_root` and `base_dir`, so a card there
+  can load `../media/...` and its report names files relative to the package.
+
+## 2026-12-24: Contrast phrasing across a series, and HowlProof start errors
+
+- `check_series_diversity` adds an advisory `SERIES_REPEATED_CONTRAST_PHRASING` warning:
+  `>= 4` active posts and a share of `>= 0.5` with a contrast phrase outside hashtag
+  lines. Matching is by fixed English patterns, so read the examples before rewriting.
+  Lint findings for ordinary text are unchanged.
+- The `not_x_but_y` and `formulaic_contrast` expressions no longer hang on long runs of
+  whitespace. Before, "not only" followed by 400 spaces took over four seconds.
+- A missing working directory is now reported as such by `evaluate` and `acquire`. The
+  interpreter hint from #61 is kept when the executable exists and the `FileNotFoundError`
+  does not name another path.
+
+## 2026-12-22: Campaign visual DOM-QA, derived Markdown docs, and release-package CLI
+
+Integrated campaign visual QA and release-package workflows directly into `howlwriter linkedin`:
+
+- `howlwriter.linkedin.visual_qa` adds optional offline headless-Chromium DOM-QA
+  (`playwright_available`, `check_html_dom_qa`, `run_dom_qa`, and `build_qa_report(..., html_entries=...)`)
+  covering viewport overflow, label overlaps, SVG line-label collisions, and true segment-vs-AABB
+  `[data-qa-pill]` overlaps against `<polyline>`/`<path>` geometry via `getScreenCTM()`, degrading
+  cleanly (`status="skipped"`, `passed=None`, `reason="playwright_unavailable"`) without Playwright or Chromium.
+- `howlwriter.linkedin.release_package` adds canonical derived doc generators
+  (`render_all_posts_markdown`, `render_calendar_markdown`, `generate_campaign_docs`) and a
+  seal-last workflow (`seal_and_verify_campaign`) that verifies all required non-symlink reports
+  exist before writing `MANIFEST.json`, then runs manifest verification and isolated negative controls.
+- `howlwriter linkedin visual-qa` and `howlwriter linkedin release-package` expose both workflows
+  through the CLI (`howl.result/v1` envelopes, exit `3` when blocked) and `howlwriter interop --json`.
+
 ## 2026-11-15, session 1 (Claude Fable 5.2): M0 and M1
 
 State at the end of the session
@@ -224,3 +325,65 @@ The double slot check on FAILED reschedule was removed as part of fix 1. Tests: 
 regression tests; ten older tests that moved approved posts locally were changed to use
 unapproved dated drafts, `authorized=True` (standing in for the workflow) or a direct
 file edit (the untrusted move the gate must catch).
+
+## 2026-12-18: Engineering Field Notes V2 dogfood and reusable QA helpers
+
+Built the V2 publication package (`LINKEDIN_CAMPAIGN_ENGINEERING_FIELD_NOTES_2026_12_V2/`)
+covering Dec 22, 2026 through Jan 6, 2027, and landed three reusable helpers in
+`howlwriter.linkedin`:
+
+- `content_checks.check_series_diversity` now warns on collapsed post-length variance
+  (`SERIES_WORD_COUNT_COLLAPSED`, `>= 5` active posts within a `<= 20`-word span) and
+  repetitive closing-sentence cadence (`SERIES_REPEATED_CLOSING_CADENCE`, `>= 70%`
+  question endings or repeated closing two-word lead-in + terminal punctuation).
+- `visual_qa` adds zero-dependency image header/dimension/aspect checks plus optional
+  Pillow-backed `360px` mobile previews, contact sheets, and JSON QA reports.
+- `release_package` builds SHA-256 campaign manifests tied to
+  `models.content_fingerprint` and validates clean vs. tampered negative-control copies.
+
+Operational lessons recorded from the V2 build:
+
+1. **Seal manifests last:** generate `MANIFEST.json` only after every `VERIFICATION/`
+   report (`NEGATIVE_CONTROL_RESULTS.md`, `ADVERSARIAL_REVIEW.md`) is written, then run
+   isolated negative-control checks in a temporary copy without mutating the sealed tree.
+2. **Browser DOM-QA over static Pillow layout:** sequential headless Chromium rendering
+   with `page.evaluate()` checks for overflow, bounding-box overlaps, minimum font sizes,
+   WCAG contrast, and SVG `[data-qa-pill]` rectangles against polylines eliminates visual
+   collisions that Pillow pipelines miss.
+3. **Single source of truth for hashes and snippets:** generate `ALL_POSTS.md` directly
+   from canonical post data and derive quoted `content_fingerprint` digests and line
+   ranges from executed verification scripts (`verify_demos.py`) rather than hand-copying.
+4. **Public SHA and lockfile hygiene:** pin every GitHub citation to a verified 40-char
+   `origin/main` commit SHA returning HTTP 200; never link public GitHub URLs to local
+   `.git/info/exclude` files (`uv.lock` returns 404 on GitHub and predates `reportlab`).
+5. **SPA reference alignment:** raw HTTP 200 is not enough for JS-rendered pages (e.g.,
+   AWS Builders' Library returns `references-details-empty` until rendered in Chromium).
+6. **Local Python 3.14 runtime note:** system Python 3.15 broke `.venv`'s `python3.14`
+   symlink; run pytest with uv's Python 3.14 and `PYTHONNOUSERSITE=1` to avoid a broken
+   user-site `langsmith` pytest plugin.
+
+## 2026-12-24: Campaign visual QA and release packaging finished
+
+`howlwriter linkedin visual-qa` and `howlwriter linkedin release-package` now cover what the
+V2 build did by hand. The package is sealed last, after every report exists, and an untouched
+copy and several tampered copies are verified before the command reports success.
+`ALL_POSTS.md` and the word counts in the calendar are generated from the posts. No real
+campaign has been packaged with these commands yet.
+
+Behaviour to know when returning to an older package:
+
+- `--verify-only` also judges a visual QA report that the manifest does not list.
+- A package sealed earlier can report `DERIVED_DOC_DRIFT` when one of its posts has to be
+  fenced in `ALL_POSTS.md`. Run it once with `--generate-docs`.
+- Outputs of `visual-qa` may not lie inside the package's `media/` or `html/` folders. Move
+  previews and contact sheets of earlier runs out of them.
+
+Lessons:
+
+1. **Boxes are not what a reader sees.** Checks on element boxes and font boxes refused 21 of
+   45 good cards in a review and passed several broken ones. The check now compares the ink of
+   letters, and counts a line only where it is painted and visible.
+2. **Collect cards in both directions.** Every rule was tuned against a set of good and bad
+   cards, looked at by eye first. A rule that only has bad examples grows false alarms.
+3. **Say what was not judged.** Everything the check cannot measure ends up in a problem or a
+   note, so that a pass never hides it. The README lists the limits.

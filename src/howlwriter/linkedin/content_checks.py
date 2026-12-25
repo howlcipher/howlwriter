@@ -26,6 +26,7 @@ from howlwriter.linkedin.checks import ERROR, INFO, WARNING, CheckFinding, check
 from howlwriter.linkedin.config import PublisherConfig
 from howlwriter.linkedin.models import LifecycleState, Post
 from howlwriter.linkedin.store import QueueStore, StoreError
+from howlwriter.linting.builtin_rules.banned_patterns import contrast_phrases
 
 PASSED = "PASSED"
 FAILED = "FAILED"
@@ -497,9 +498,9 @@ def check_images(post: Post, store: QueueStore) -> tuple[CheckRecord, list[dict[
 
 _NUMBER = re.compile(
     r"(?P<currency>[$€£])?(?P<number>\d[\d,]*(?:\.\d+)?)\s?"
-    r"(?P<unit>%|percent\b|x\b|k\b|m\b|bn\b|million\b|billion\b|thousand\b|ms\b|seconds?\b|minutes?\b"
-    r"|hours?\b"
-    r"|days?\b|weeks?\b|months?\b|years?\b|gb\b|mb\b|tb\b)?",
+    r"(?P<unit>%|percent\b|x\b|k\b|m\b|bn\b|million\b|billion\b|thousand\b|ns\b|us\b|µs\b|ms\b"
+    r"|seconds?\b|minutes?\b|hours?\b|days?\b|weeks?\b|months?\b|years?\b"
+    r"|bytes?\b|kb\b|mb\b|gb\b|tb\b|kib\b|mib\b|gib\b|tib\b|rps\b|qps\b|hz\b|khz\b|mhz\b|ghz\b)?",
     re.IGNORECASE,
 )
 _LIST_MARKER = re.compile(r"^\s*\d{1,2}[.)]\s", re.MULTILINE)
@@ -578,6 +579,210 @@ def check_claim_coverage(post: Post, claim_texts: list[str] | None) -> CheckReco
     )
 
 
+MIN_POSTS_FOR_LENGTH_VARIANCE = 5
+MAX_COLLAPSED_WORD_SPAN = 20
+MIN_POSTS_FOR_CLOSING_CADENCE = 4
+REPEATED_CLOSING_RATIO = 0.70
+MIN_REPEATED_CLOSING_TEMPLATE = 4
+MIN_POSTS_FOR_CONTRAST_PHRASING = 4
+REPEATED_CONTRAST_RATIO = 0.5
+_MAX_EXAMPLE_CHARS = 60
+_SENTENCE_SPLIT = re.compile(r"[^.!?]*[.!?]+|[^.!?]+$")
+
+
+def _non_hashtag_lines(text: str) -> list[str]:
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip() and not all(part.startswith("#") for part in line.strip().split())
+    ]
+
+
+def _opening_stem(text: str, words: int = 5) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    tokens = _normalized(lines[0]).split()
+    return " ".join(tokens[:words])
+
+
+def _closing_stem(text: str, words: int = 5) -> str:
+    lines = _non_hashtag_lines(text)
+    if not lines:
+        return ""
+    tokens = _normalized(lines[-1]).split()
+    return " ".join(tokens[-words:])
+
+
+def _body_word_count(text: str) -> int:
+    return sum(len(line.split()) for line in _non_hashtag_lines(text))
+
+
+def _closing_sentence(text: str) -> str:
+    lines = _non_hashtag_lines(text)
+    if not lines:
+        return ""
+    parts = [part.strip() for part in _SENTENCE_SPLIT.findall(lines[-1]) if part.strip()]
+    return parts[-1] if parts else lines[-1]
+
+
+def _closing_template(sentence: str) -> str:
+    stripped = sentence.strip()
+    if not stripped:
+        return ""
+    punct = stripped[-1] if stripped[-1] in ".?!" else ""
+    tokens = _normalized(stripped).split()
+    if len(tokens) < 2:
+        return ""
+    return f"{tokens[0]} {tokens[1]}{punct}"
+
+
+def check_series_diversity(posts: Iterable[Post]) -> CheckRecord:
+    """Check a multi-post series for collisions, duplicates, length collapse, and cadence."""
+    active = [p for p in posts if p.state is not LifecycleState.ARCHIVED]
+    if len(active) < 2:
+        return not_applicable("content.series_diversity", "fewer than two active posts to compare")
+
+    findings: list[CheckFinding] = []
+    by_date: dict[str, list[str]] = {}
+    by_opening: dict[str, list[str]] = {}
+    by_closing: dict[str, list[str]] = {}
+    by_template: dict[str, list[str]] = {}
+    word_counts: list[int] = []
+    question_closings = 0
+
+    for item in active:
+        if item.scheduled_date:
+            by_date.setdefault(item.scheduled_date, []).append(item.id)
+        open_stem = _opening_stem(item.text)
+        if open_stem:
+            by_opening.setdefault(open_stem, []).append(item.id)
+        close_stem = _closing_stem(item.text)
+        if close_stem:
+            by_closing.setdefault(close_stem, []).append(item.id)
+        word_counts.append(_body_word_count(item.text))
+        closing_sent = _closing_sentence(item.text)
+        if closing_sent.endswith("?"):
+            question_closings += 1
+        tmpl = _closing_template(closing_sent)
+        if tmpl:
+            by_template.setdefault(tmpl, []).append(item.id)
+
+    for day, ids in sorted(by_date.items()):
+        if len(ids) > 1:
+            findings.append(
+                CheckFinding(
+                    "SERIES_SCHEDULE_COLLISION",
+                    ERROR,
+                    f"multiple posts scheduled for {day}: {', '.join(ids)}",
+                )
+            )
+
+    for idx, left in enumerate(active):
+        left_norm = _normalized(left.text)
+        for right in active[idx + 1:]:
+            if left_norm and _normalized(right.text) == left_norm:
+                findings.append(
+                    CheckFinding(
+                        "SERIES_DUPLICATE_EXACT",
+                        ERROR,
+                        f"posts {left.id} and {right.id} have identical normalized text",
+                    )
+                )
+                continue
+            score = similarity(left.text, right.text)
+            if score >= NEAR_DUPLICATE_THRESHOLD:
+                findings.append(
+                    CheckFinding(
+                        "SERIES_DUPLICATE_NEAR",
+                        WARNING,
+                        f"posts {left.id} and {right.id} share {score:.0%} of three-word sequences",
+                    )
+                )
+
+    for stem, ids in sorted(by_opening.items()):
+        if len(ids) > 1:
+            findings.append(
+                CheckFinding(
+                    "SERIES_DUPLICATE_OPENING",
+                    WARNING,
+                    f"posts {', '.join(ids)} share the same opening stem {stem!r}",
+                )
+            )
+
+    for stem, ids in sorted(by_closing.items()):
+        if len(ids) > 1:
+            findings.append(
+                CheckFinding(
+                    "SERIES_DUPLICATE_CLOSING",
+                    WARNING,
+                    f"posts {', '.join(ids)} share the same closing stem {stem!r}",
+                )
+            )
+
+    if len(active) >= MIN_POSTS_FOR_LENGTH_VARIANCE:
+        lo = min(word_counts)
+        hi = max(word_counts)
+        span = hi - lo
+        if span <= MAX_COLLAPSED_WORD_SPAN:
+            findings.append(
+                CheckFinding(
+                    "SERIES_WORD_COUNT_COLLAPSED",
+                    WARNING,
+                    f"all {len(active)} posts fall within a {span}-word span "
+                    f"(min={lo}, max={hi}); vary post length",
+                )
+            )
+
+    if len(active) >= MIN_POSTS_FOR_CLOSING_CADENCE:
+        if question_closings / len(active) >= REPEATED_CLOSING_RATIO:
+            findings.append(
+                CheckFinding(
+                    "SERIES_REPEATED_CLOSING_CADENCE",
+                    WARNING,
+                    f"{question_closings} of {len(active)} posts end with a question",
+                )
+            )
+        for tmpl, ids in sorted(by_template.items()):
+            if len(ids) >= MIN_REPEATED_CLOSING_TEMPLATE or (
+                len(ids) >= 3 and len(ids) / len(active) >= REPEATED_CLOSING_RATIO
+            ):
+                findings.append(
+                    CheckFinding(
+                        "SERIES_REPEATED_CLOSING_CADENCE",
+                        WARNING,
+                        f"posts {', '.join(ids)} share the closing cadence template {tmpl!r}",
+                    )
+                )
+
+    if len(active) >= MIN_POSTS_FOR_CONTRAST_PHRASING:
+        contrasting: list[tuple[str, str]] = []
+        for item in active:
+            phrases = contrast_phrases("\n".join(_non_hashtag_lines(item.text)))
+            if phrases:
+                contrasting.append((item.id, phrases[0][:_MAX_EXAMPLE_CHARS]))
+        if len(contrasting) / len(active) >= REPEATED_CONTRAST_RATIO:
+            ids = ", ".join(post_id for post_id, _ in contrasting)
+            examples = ", ".join(repr(example) for _, example in contrasting[:2])
+            findings.append(
+                CheckFinding(
+                    "SERIES_REPEATED_CONTRAST_PHRASING",
+                    WARNING,
+                    f"{len(contrasting)} of {len(active)} posts use contrast phrasing ({ids}), "
+                    f"for example {examples}",
+                )
+            )
+
+    return _record(
+        "content.series_diversity",
+        findings,
+        f"all {len(active)} posts have distinct dates, openings, closings, length spread, and phrasing",
+        "checks surface-level openings, closings, closing-sentence cadence, word-count span, "
+        "three-word shingle overlap, schedule dates, and repeated contrast phrasing (fixed English "
+        "patterns that can miss or over-match); it does not evaluate semantic originality of arguments",
+    )
+
+
 def run_guarded(check_id: str, run: Callable[[], CheckRecord]) -> CheckRecord:
     """A check that raises is reported as ERROR, which blocks; it is never a silent pass."""
     try:
@@ -608,6 +813,7 @@ __all__ = [
     "check_images",
     "check_links",
     "check_privacy",
+    "check_series_diversity",
     "check_unicode",
     "image_info",
     "not_applicable",

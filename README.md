@@ -406,6 +406,227 @@ workflow (`authorize-schedule`). That workflow is built and tested locally but h
 GitHub yet. Nothing here can contact LinkedIn: the transport is a later milestone. See [docs/linkedin-publisher/](docs/linkedin-publisher/ROADMAP.md)
 for the roadmap, architecture, threat model, decisions and runbook.
 
+Campaign visual QA and sealed release packaging are also available from the CLI (both emit
+`howl.result/v1` under `--json`, exit `0` when ready, and exit `3` when blocked):
+
+```bash
+# Run deterministic image checks, optional Pillow previews/contact sheet, and optional Chromium DOM QA
+howlwriter linkedin visual-qa --package-dir ./campaign --report ./campaign-visual-qa.json
+
+# Derive ALL_POSTS.md and CALENDAR.md from post.txt, run visual QA, seal MANIFEST.json last, and verify
+howlwriter linkedin release-package --package-dir ./campaign --spec spec.json --generate-docs --visual-qa
+
+# Materialize active queue posts from --repo into a sealed campaign package of its own
+howlwriter linkedin --repo ~/howlwriter-linkedin-private release-package --package-dir ./queue-package --from-repo --generate-docs --visual-qa
+
+# Re-verify a sealed package and its isolated negative controls without modifying the tree
+howlwriter linkedin release-package --package-dir ./campaign --verify-only
+```
+
+Optional Playwright DOM-QA checks, offline, viewport overflow, cut-off text (hidden or ellipsized
+by an element's overflow, past the viewport, or too long for an input or textarea), label overlaps,
+SVG line-label collisions, and SVG pill-box overlaps against polyline/path segments.
+
+Labels are headings, `data-qa-label` elements and SVG text, `tspan` and `textPath`. Each word is
+measured by its ink, not by the box of its font, and a turned word stays a turned box. Two labels
+collide when the ink of their letters overlaps by more than 0.06em both ways. Words of one label may
+overlap by 0.12em. Words that follow each other in one label or `<text>` may meet, because of
+kerning, letter spacing or a letter that leans over. Vertical and curved text keeps the box of its
+font, and a `data-qa-label` element counts with its whole box as well. The same text drawn twice
+within 0.15em is a halo or shadow.
+
+Lines are the visible strokes of `line`, `path`, `polyline`, `polygon`, `rect`, `circle` and
+`ellipse`, and filled rects that are thin (0.25em or less) and at least five times as long. A line
+or wave close to level with the text is an underline unless it reaches above the baseline. A stroke
+painted under the text is a marker, not a defect, when the letters stand out from it (by about a
+quarter in brightness) and one of these holds: it is close to level and its lower edge about reaches
+the baseline; or it is at least half an em wide and is pale or holds the whole word. A line counts
+only where it is not cut off or covered. Lines under a mask or clip path are not compared, and a
+note says so.
+
+What shows by about a fifth or less (21%) is faint. Such text is decoration unless it is painted
+over the letters of another label, and such a line is ignored unless it cuts through letters. That
+is the opacity times the difference between the colour and the colour below it, taken from the
+largest step in red, green or blue. Where the colours cannot be told, as on a picture, a `<use>` or
+a `::before` box, under a blend mode or colour filter, or on a page that is dark only through
+`color-scheme`, only the opacity counts. The same holds for a card on which no label at all would
+show.
+
+Put `data-qa-decoration` on an element to leave it and everything inside it out of the label, line
+and pill checks, for example a strike-through drawn on purpose or a dot grid made of dashed lines. A
+note lists every such element. Not judged: arrow heads made with `marker`, arrows drawn as filled
+polygons, lines made of HTML boxes or borders, and letters squeezed by `textLength`.
+
+A rendered `iframe`, `frame`, `object`, `embed`, `canvas`, `video` or shadow root fails as
+`unchecked_content`, because nothing measured what it shows. So does a `<use>` that draws text, and
+a card that shows nothing but one flat colour, as a page does that its scripts would have filled. A
+`<use>` whose target is not there, or lies in another file that the browser does not draw, is a
+`missing_asset`. Text that does not fit on its `textPath` is cut-off text. Finite animations and
+transitions are finished before anything is measured, and endless ones are stopped at their base
+state. A note names up to three elements with `::before` or `::after` text (two or more letters or
+digits, not counting CSS counters), and up to three with text under `clip-path`, `clip` or `mask`;
+notes do not change the status. An element that is clipped inside the viewport and loses none of its
+own text is treated as decoration, so check images and drawings by eye. Also not judged: whether
+text has enough contrast, very small text, and text covered by another element. SVG `<animate>`
+elements are not finished. Card scripts are not run, and a card with a `<script>` element gets a
+note saying so.
+
+The report's `status` is `passed`, `failed` or `not_executed`, and `passed` is true only for
+`passed`. `not_executed` means nothing failed, but HTML cards were given and not all of them were
+checked (for example without Playwright or Chromium), or there was no image or card to check.
+`visual-qa` exits `0` only for `passed` and `3` otherwise. That includes a `--package-dir`,
+`--html-dir` or repository with nothing to check; naming no input at all is a usage error and
+exits `1`. Without Pillow, the previews and contact sheet are skipped, which does not change the
+status by itself; images are then checked for completeness but not decoded (see below).
+
+A card, and every file it loads, must lie below `--package-dir` (without it, below the card's own
+directory) after symlinks are resolved. Anything else, including a remote URL, is a
+`blocked_asset` failure. `release-package --visual-qa` uses its `--package-dir` for this, so a card
+there can load `../media/...`.
+Paths in a `visual-qa` report, including those quoted in messages, are relative to `--package-dir`
+(else the current directory), or shortened outside it; a `release-package` report names files
+relative to the package. Each checked image and card records its `sha256`.
+
+Folders are searched at any depth, in any letter case. Below `html/` (or `--html-dir`), every
+`.html`, `.htm` and `.svg` file is a card. Below `media/`, every `.png`, `.jpg`, `.jpeg`, `.gif`,
+`.webp`, `.bmp`, `.tif`, `.tiff`, `.avif` and `.heic` file is an image, and every `.svg` file is a
+card. Only PNG, JPEG and GIF images can be checked, so the other types fail. Symlinks in these
+folders are not followed: each one, a `media/`, `html/` or `--html-dir` that is itself a symlink,
+and any folder that cannot be listed is named under `unchecked`, and the run fails. A label is the
+file's path inside the folder without its suffix, with `/` written as `-`. Files that would share a
+label keep the suffix, and a number is added if they still match.
+
+A note names the HTML, SVG, PNG and JPEG files of a package that lie outside `html/` and `media/`,
+and HTML files in `media/`, because none of them were looked at. It leaves out `VERIFICATION/`,
+files that a card loads, and files that `visual-qa` wrote. `--report`, `--contact-sheet` and
+`--mobile-preview-dir` may not point below the package's `media/` or `html/`, because the next run
+would read the output as an input.
+
+`--package-dir` is always searched, also when `--image`, `--html` or `--html-dir` are given, and a
+package file that is also named that way is checked once. `--repo` media is used only when none of
+those options yields a file.
+
+An SVG card whose root has absolute `width` and `height` is checked at that size instead of
+`--viewport`; a side above 8192 px fails. An HTML card can state its size too, with `<meta
+name="viewport" content="width=1200, height=627">`. When both are plain numbers from 200 to 4000, it
+is checked at that size and a note says so; any other value keeps `--viewport`. An empty card fails,
+and so does an SVG file that browsers do not draw: malformed XML, or a root without
+`xmlns="http://www.w3.org/2000/svg"`. Pictures embedded as base64 `data:` URLs are checked like
+files. A card also fails with `missing_asset` when a file it asks for is not there, and with
+`broken_asset` when an image or font cannot be used.
+
+An image fails when its data is incomplete. With Pillow it is also decoded in full, unless it is
+already over a size limit, and a picture a card loads that Pillow cannot decode (for example an AVIF
+or HEIC file it has no support for) is broken. Without Pillow only PNG, JPEG and GIF can be checked,
+so any other raster picture a card loads (WebP, BMP, TIFF, AVIF, HEIC, ICO) is broken, even a sound
+one. An image over a size limit is not opened for a preview or the contact sheet: its preview says
+`error`, and the sheet lists it under `skipped`.
+
+`--report`, `--contact-sheet` and `--mobile-preview-dir` never overwrite an input or a file that
+`visual-qa` did not write, and two outputs may not be the same file. Such a run stops with exit `1`
+before anything is checked or written. A report or PNG from a version before this rule carries no
+mark, so move it aside first. An output that a card loads is refused too, after the cards are
+inspected and before anything is written. An image that cannot be read or is damaged is a failed
+item; its preview says `error`, and the contact sheet lists it under `skipped`.
+
+### What `release-package` refuses
+
+The manifest is **not signed**. It shows that a package is unchanged since sealing, not who sealed
+it: anyone who can edit the package can also write a new manifest.
+
+`release-package` does not seal when any of these hold:
+
+- `ALL_POSTS.md` or `CALENDAR.md` exists and differs from a fresh render of the listed posts
+  (`DERIVED_DOC_DRIFT`; regenerate with `--generate-docs`). The manifest names these documents, and
+  verification renders them again, including one that was left off that list.
+- The package holds a `post.txt` that no listed post claims. With `--from-repo`, any other unclaimed
+  file below `POSTS/` or `media/` is refused too, for example after a post was archived. Remove the
+  files or use an empty directory; nothing is deleted for you.
+- A `--require-report` file is missing before the run, empty, a symlink, or a file that this run
+  would replace. A `.json` report must be an object with
+  `"passed": true`, `"ok": true` or `"status"` `"ok"` or `"passed"` (any letter case), and none of
+  those three keys may say otherwise. Files it lists in `items` or `dom_qa.items` with a `path` and
+  `sha256` must match what the package will hold after this run, and a report with `items` must
+  cover every post's image. No report can list the manifest or, with `--visual-qa`, the QA report
+  and `CREATED_BY_HOWLWRITER.json`, because this run writes them. A report that is not `.json`
+  cannot be judged: it is accepted and recorded as `not_machine_readable`. Verification judges the
+  recorded reports again. With `--visual-qa` the run writes its own QA report and then judges it, so
+  that one need not exist before.
+- The package holds `VERIFICATION/visual_qa_report.json`, this run does not write it anew (no
+  `--visual-qa`), and it would not pass as a `--require-report` file: it says that it failed, is
+  outdated or covers other images. `--verify-only` judges it too. Run again with `--visual-qa`, or
+  delete the report.
+- `--visual-qa` fails or did not run.
+- A listed post is empty or holds only white space, format or control characters (`EMPTY_POST`).
+- A post, image, alt text, required report or `--manifest` is named like a temporary file of this
+  command (`.howlwriter-<32 hex digits>.tmp`; `RESERVED_NAME`).
+- The package holds a symlink, there is no post, or `--manifest` does not end in `.json`, names a
+  post, image, alt text, derived document or required report, or names an existing file that is not
+  a campaign manifest. With `--from-repo`, `--manifest` may not be below `POSTS/` or `media/`.
+- With `--from-repo`, two posts share a date or have identical text. Other series findings are
+  warnings. The result carries them as `series_diversity`.
+
+Words in `ALL_POSTS.md` and `CALENDAR.md` are counted by splitting at white space, as `wc -w`
+does, so hashtags, emoji and dashes that stand alone count. `ALL_POSTS.md` shows each post's text as
+it is. A post with a line that could open a Markdown block running into the next post (a code
+fence, `<script`, `<pre`, `<style`, `<textarea`, `<!`, `<?`) or that is a heading is shown in a
+fenced `text` block instead. The seal covers the files and their contents, not empty folders or
+permissions.
+
+`--from-repo` writes each post's text and alt text exactly as the queue stores them, so the
+manifest's `queue_fingerprint` can be checked against an approval. It packages every post that is
+not archived, approved or not, and prints one line for each post without a current approval and a
+warning for each that may already be on LinkedIn (`PUBLISHING`, `PUBLISHED`, `FAILED`,
+`UNCERTAIN`). `--approved-only` packages only posts with a current approval. A post whose stored
+fingerprint is stale, or that has more than one media file, is refused.
+
+Apart from the manifest, which it recognises by its schema, `release-package` replaces only files
+that it wrote itself. It lists them, with their digests, in
+`CREATED_BY_HOWLWRITER.json` in the package, which the manifest seals like any other file. A post,
+alt text, image or visual QA report is replaced only while it is as last written. A derived document
+it wrote is also regenerated by `--generate-docs` after a hand edit, as long as its header is
+intact. A file that was already there is never replaced, even if an earlier manifest sealed it:
+move it aside or use an empty directory. That includes a report that `visual-qa --report` wrote to
+`VERIFICATION/visual_qa_report.json`. The list is not signed either: anyone who can edit the package
+can also claim a file there.
+
+A run that was killed part way can be run again with the same options, also after a post's text was
+edited. As after any run, files left by a post that was since archived, or that got an image with
+another name, are refused as leftovers. Before writing files, the command notes in
+`CREATED_BY_HOWLWRITER.json`, under `pending`, what each one is about to hold, so it still knows
+them as its own. A temporary file that the killed run left, named
+`.howlwriter-<32 hex digits>.tmp`, is ignored by the checks and removed by the next run that passes
+them, before it writes or seals. A sealed package holds neither. `--verify-only` removes
+nothing and reports such a file as unlisted.
+
+`--verify-only --spec spec.json` also checks that the manifest lists the posts of the spec: the same
+ids, each with the same `post_path`, `media_path`, `alt_text_path`, `urls` and `scheduled_date`.
+Otherwise it refuses with `SPEC_MISMATCH` and names the ids that are missing, extra or different.
+
+Refusals are found before anything is written, except a `--visual-qa` failure, which leaves the
+materialized files and the QA report behind for you to read. A refused seal keeps an earlier
+manifest that still verifies, removes one that no longer does, and says so. It never removes a post,
+image, alt text, derived document or required report, even one named as `--manifest`. When a spec
+cannot be used, it keeps every file that the spec mentions. Options that contradict each other are an
+error that touches nothing. A run that writes refuses, with `--from-repo` or when `--repo` or
+`HOWLWRITER_LINKEDIN_REPO` names a repository, a `--package-dir` that overlaps that repository, is a
+symlink or would be created below one, without touching anything in it. Exit code `3` means the
+package was refused. Exit code `1` means the input could not be used, for example
+a bad spec, a missing post file, an unsafe path, or a queue post that cannot be packaged. A spec
+with a line break or other control character in an `id`, a path, a URL or a `scheduled_date` is a
+bad spec. So is a spec, post or alt text that is not UTF-8; the message names the file. A byte order
+mark is accepted in a spec and in a JSON report.
+
+A file system error, such as a permission that is missing or a name that is too long, also exits
+`1`, with one `error:` line naming the file and the reason (and the usual error result with
+`--json`). A file that cannot be examined is reported that way, not as missing. If a manifest that
+no longer verifies cannot be removed, or a manifest cannot be examined or read to check it, the
+message says so.
+
+Verification (`--verify-only`) ignores no file in the package except the manifest itself. A file or
+directory that it cannot read is a file system error like any other (exit `1`), not a finding about
+the package.
+
 ## Using the local web UI
 
 ```bash

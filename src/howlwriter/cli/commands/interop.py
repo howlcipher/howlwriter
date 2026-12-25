@@ -25,8 +25,8 @@ EXIT_CODES = {
     "voice scan/sync: the drive is not mounted",
     "3": "finished but not ready (paper report status not READY, project validate verdict, voice profile, "
     "--fail-if-blocked, a citations verify / reply check / assignment check result that is not verified, "
-    "grounded or ready, or a linkedin list / validate / verify / review / reschedule-all outcome that is "
-    "not ready)",
+    "grounded or ready, or a linkedin list / validate / verify / review / reschedule-all / visual-qa / "
+    "release-package outcome that is not ready)",
     "4": "an owner-only decision was asked for without a terminal or --owner-confirmed",
     "130": "project: cancelled",
 }
@@ -59,7 +59,7 @@ ENV = [
 LINKEDIN_COMMANDS = (
     "init", "add", "edit", "list", "show", "validate", "submit", "schedule", "cancel", "archive",
     "queue", "evaluate", "reschedule", "reschedule-all", "verify", "review", "approve",
-    "authorize-schedule", "pause", "resume", "reconcile",
+    "authorize-schedule", "pause", "resume", "reconcile", "visual-qa", "release-package",
 )
 
 EMITS = {
