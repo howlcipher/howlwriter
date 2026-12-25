@@ -189,7 +189,7 @@ class GoogleDocsPublisher(ArtifactPublisher):
                 revision_meta.update(res)
 
             # 4. Folder Targeting
-            target_folder = destination.folder or destination.target
+            target_folder = destination.folder
             folder_error = ""
             if target_folder and hasattr(client, "move_to_folder"):
                 try:
