@@ -130,6 +130,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         _configure_model_choice(args)
         return args.handler(args)
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
     except HowlPlaneUnavailableError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

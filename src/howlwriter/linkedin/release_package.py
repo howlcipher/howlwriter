@@ -36,6 +36,10 @@ _CALENDAR_HEADER = "| Scheduled Date | Post ID | Word Count | Media Path | URL C
 _REPORT_OUTCOMES = ("passed", "not_machine_readable")
 # The name of a file `_write_atomic` has not renamed yet. A run that was killed leaves it behind.
 _UNFINISHED = re.compile(r"\.howlwriter-[0-9a-f]{32}\.tmp")
+# A line of a post that can open a Markdown block which runs into the next post, or look like one.
+_OPENS_BLOCK = re.compile(
+    r" {0,3}(?:```|~~~|<(?:script|pre|style|textarea|!|\?)|#{1,6}(?:\s|$))", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
@@ -207,7 +211,11 @@ def _read_bytes(
 def _read_text_exact(
     root: Path, relpath: str, planned: Mapping[str, bytes] | None = None, what: str = "file"
 ) -> str:
-    return _read_bytes(root, relpath, planned, what).decode("utf-8")
+    try:
+        return _read_bytes(root, relpath, planned, what).decode("utf-8")
+    except UnicodeDecodeError:
+        # The codec's own message names no file.
+        raise ValueError(f"{what} is not UTF-8 text: {relpath}") from None
 
 
 def _count_words(text: str) -> int:
@@ -219,6 +227,14 @@ def _read_post_body(
 ) -> str:
     """The post text stripped, for display and word counts only."""
     return _read_text_exact(root, spec.post_path, planned, "post file").strip()
+
+
+def _fenced_if_needed(body: str) -> str:
+    """`body`, as a `text` block when it could otherwise swallow or imitate the posts after it."""
+    if not any(_OPENS_BLOCK.match(line) for line in body.splitlines()):
+        return body
+    fence = "`" * max([3, *(len(run) + 1 for run in re.findall("`+", body))])
+    return f"{fence}text\n{body}\n{fence}"
 
 
 def _shows_nothing(text: str) -> bool:
@@ -290,7 +306,7 @@ def render_all_posts_markdown(
                 lines.append(f"  - {url}")
         else:
             lines.append("- **URLs (0):** none")
-        lines.extend(["", body])
+        lines.extend(["", _fenced_if_needed(body)])
         sections.append("\n".join(lines))
 
     header = [
@@ -559,7 +575,7 @@ def _judge_report(
     if not rel.lower().endswith(".json"):
         return "not_machine_readable", []
     try:
-        report = json.loads(data.decode("utf-8"))
+        report = json.loads(data.decode("utf-8-sig"))  # Windows editors add a byte order mark
     except (ValueError, RecursionError):
         return None, [f"REPORT_NOT_PASSED: {rel} is not valid JSON"]
     if not isinstance(report, dict):

@@ -360,8 +360,19 @@ def _error_code(error: BaseException) -> str:
     return next(code for kind, code in _ERROR_CODES if isinstance(error, kind))
 
 
+def _printable(value):
+    """`value` with unpaired surrogates escaped: a file name need not be UTF-8, but output must be."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "backslashreplace").decode("utf-8")
+    if isinstance(value, dict):
+        return {_printable(key): _printable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_printable(item) for item in value]
+    return value
+
+
 def _envelope(args: argparse.Namespace, status: str, data: dict | None, error: dict | None) -> dict:
-    return {
+    envelope = {
         "schema": RESULT_SCHEMA,
         "component": "howlwriter",
         "command": ["linkedin", args.linkedin_command],
@@ -369,12 +380,18 @@ def _envelope(args: argparse.Namespace, status: str, data: dict | None, error: d
         "data": data,
         "error": error,
     }
+    return _printable(envelope)
 
 
 def _guarded(handler):
     def run(args: argparse.Namespace) -> int:
         try:
             return handler(args)
+        except KeyboardInterrupt:
+            if args.json:
+                failure = {"code": "interrupted", "message": "interrupted"}
+                print(json.dumps(_envelope(args, "failed", None, failure), indent=2))
+            raise  # main() prints the line and exits 130
         except (RevisionConflictError, ValueError, OSError, RuntimeError) as error:
             if not args.json:
                 if isinstance(error, (RevisionConflictError, OSError)):
@@ -410,7 +427,7 @@ def _emit(args: argparse.Namespace, payload: dict, text: str, *, status: str = "
     if args.json:
         print(json.dumps(_envelope(args, status, payload, None), indent=2, ensure_ascii=False))
     else:
-        print(text)
+        print(_printable(text))
 
 
 def _read_text(source: str) -> str:
@@ -961,7 +978,9 @@ def _load_campaign_specs(spec_path: Path) -> list[CampaignPostSpec]:
     if not found:
         raise FileNotFoundError(f"spec file not found: {spec_path}")
     try:
-        raw = json.loads(spec_path.read_text(encoding="utf-8"))
+        raw = json.loads(spec_path.read_text(encoding="utf-8-sig"))
+    except UnicodeDecodeError:
+        raise ValueError(f"spec file is not UTF-8 text: {spec_path}") from None
     except json.JSONDecodeError as error:
         raise ValueError(f"invalid spec JSON ({spec_path}): {error}") from None
     if not isinstance(raw, list) or not raw:
@@ -991,9 +1010,10 @@ def _load_campaign_specs(spec_path: Path) -> list[CampaignPostSpec]:
             val = entry.get(opt_key)
             if val is not None and (not isinstance(val, str) or not val.strip()):
                 raise ValueError(f"spec[{idx}].{opt_key} must be a non-empty string or null")
-        for key in ("id", "post_path", "media_path", "alt_text_path", "scheduled_date"):
+        single_line = [(key, entry.get(key) or "") for key in sorted(_ALLOWED_SPEC_KEYS - {"urls"})]
+        for key, value in [*single_line, *(("urls", url) for url in urls_raw)]:
             # Zl and Zp are the Unicode line and paragraph separators.
-            if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in entry.get(key) or ""):
+            if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in value):
                 raise ValueError(f"spec[{idx}].{key} must not contain control characters or line breaks")
         specs.append(
             CampaignPostSpec(
@@ -1204,6 +1224,26 @@ def _release_refused(
 _QA_REPORT = "VERIFICATION/visual_qa_report.json"
 
 
+def _with_own_report(package_dir: Path, required_reports: list[str]) -> list[str]:
+    """The required reports, plus our QA report when an earlier run left one: it must not be sealed
+    failing or outdated just because this run was not asked for visual QA."""
+    try:
+        mode = os.stat(package_dir / _QA_REPORT, follow_symlinks=False).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return required_reports
+    return [*required_reports, _QA_REPORT] if stat.S_ISREG(mode) else required_reports
+
+
+def _with_own_report_hint(errors: list[str]) -> list[str]:
+    """`errors`, saying how to go on when our QA report is one of the reasons."""
+    refused = any(
+        error.startswith("REPORT_") and error.partition(": ")[2].startswith(_QA_REPORT) for error in errors
+    )
+    if not refused:
+        return errors
+    return [*errors, f"to go on, run again with --visual-qa, or delete {_QA_REPORT}"]
+
+
 def _release_package(args: argparse.Namespace) -> int:
     # A contradictory command line asks for nothing that can be refused, so nothing is touched.
     if args.spec and args.from_repo:
@@ -1235,9 +1275,10 @@ def _release_package(args: argparse.Namespace) -> int:
             package_dir,
             posts,
             manifest_relpath=args.manifest,
-            required_reports=args.require_report,
+            required_reports=_with_own_report(package_dir, args.require_report),
             verify_only=True,
         )
+        result["errors"] = _with_own_report_hint(result["errors"])
         return _emit_release(args, result)
 
     # Outside the guard below: it may delete a stale manifest, so never in the repository.
@@ -1297,6 +1338,8 @@ def _seal_package(
     required_reports = [
         rel for rel in args.require_report if not (args.visual_qa and Path(rel).as_posix() == qa_report_rel)
     ]
+    if not args.visual_qa:
+        required_reports = _with_own_report(package_dir, required_reports)
     refusals, missing, _records = preflight_campaign(
         package_dir,
         posts,
@@ -1310,7 +1353,7 @@ def _seal_package(
     if refusals or series_errors:
         errors = series_errors + refusals + discard_stale_manifest(package_dir, args.manifest, reserved)
         return _release_refused(
-            args, manifest_target, errors, {**details, "missing_reports": missing}
+            args, manifest_target, _with_own_report_hint(errors), {**details, "missing_reports": missing}
         )
     write_package_files(package_dir, planned)
 
@@ -1334,7 +1377,9 @@ def _seal_package(
             unchecked=unchecked,
         )
         write_package_files(
-            pkg_root, {qa_report_rel: (json.dumps(qa_report, indent=2) + "\n").encode("utf-8")}
+            pkg_root,
+            # A name that is not UTF-8 becomes a JSON escape, which reads back as the same name.
+            {qa_report_rel: (json.dumps(qa_report, indent=2) + "\n").encode("utf-8", "backslashreplace")},
         )
         details["visual_qa"] = qa_report
         required_reports.append(qa_report_rel)

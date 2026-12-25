@@ -40,7 +40,7 @@ _NOT_X_BUT_Y = re.compile(
 )
 
 _FORMULAIC_CONTRAST = re.compile(
-    r"\bnot only\s[^,.;!?]{1,300}?(?:,\s{0,300})?but also\b|"
+    r"\bnot only\s[^,.;!?]{1,400}?(?:,\s{0,300})?but also\b|"
     r"\b(?:this|it)\s{1,300}is(?:n't| not)\s(?:just |merely |about )?"
     r"[^,.;!?]{1,300}?[;:,]\s{0,300}(?:it is|it's)\s{1,300}"
     r"(?:about|a matter of|simply)\b",
@@ -58,6 +58,7 @@ _TRAILING_CONTRAST = re.compile(
     rf"(?:^|(?<=[,.;:!?]\s)|(?<=\n)){_CLAUSE_CHAR}+,\s+not\s+"
     r"(?!(?:just|only|merely|simply|even|yet|least|really|quite|anymore|at\s+all|"
     r"surprisingly|unexpectedly|coincidentally|incidentally|unreasonably|knowing|realizing|"
+    r"all|much|many|every(?:one|body|thing|where|day|time)?|enough|always|often|long|until|before|"
     r"to\s+(?:mention|say)|that\s+(?:it|this|i|we|you|they))\b)"
     rf"(?=[\w\"'`(]){_CLAUSE_CHAR}+",
     re.IGNORECASE,

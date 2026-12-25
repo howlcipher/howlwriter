@@ -513,8 +513,12 @@ it: anyone who can edit the package can also write a new manifest.
   cannot be judged: it is accepted and recorded as `not_machine_readable`. Verification judges the
   recorded reports again. With `--visual-qa` the run writes its own QA report and then judges it, so
   that one need not exist before.
+- The package holds `VERIFICATION/visual_qa_report.json`, this run does not write it anew (no
+  `--visual-qa`), and it would not pass as a `--require-report` file: it says that it failed, is
+  outdated or covers other images. `--verify-only` judges it too. Run again with `--visual-qa`, or
+  delete the report.
 - `--visual-qa` fails or did not run.
-- A listed post is empty or holds only white space or invisible characters (`EMPTY_POST`).
+- A listed post is empty or holds only white space, format or control characters (`EMPTY_POST`).
 - A post, image, alt text, required report or `--manifest` is named like a temporary file of this
   command (`.howlwriter-<32 hex digits>.tmp`; `RESERVED_NAME`).
 - The package holds a symlink, there is no post, or `--manifest` does not end in `.json`, names a
@@ -522,6 +526,13 @@ it: anyone who can edit the package can also write a new manifest.
   a campaign manifest. With `--from-repo`, `--manifest` may not be below `POSTS/` or `media/`.
 - With `--from-repo`, two posts share a date or have identical text. Other series findings are
   warnings. The result carries them as `series_diversity`.
+
+Words in `ALL_POSTS.md` and `CALENDAR.md` are counted by splitting at white space, as `wc -w`
+does, so hashtags, emoji and dashes that stand alone count. `ALL_POSTS.md` shows each post's text as
+it is. A post with a line that could open a Markdown block running into the next post (a code
+fence, `<script`, `<pre`, `<style`, `<textarea`, `<!`, `<?`) or that is a heading is shown in a
+fenced `text` block instead. The seal covers the files and their contents, not empty folders or
+permissions.
 
 `--from-repo` writes each post's text and alt text exactly as the queue stores them, so the
 manifest's `queue_fingerprint` can be checked against an approval. It packages every post that is
@@ -558,12 +569,14 @@ materialized files and the QA report behind for you to read. A refused seal keep
 manifest that still verifies, removes one that no longer does, and says so. It never removes a post,
 image, alt text, derived document or required report, even one named as `--manifest`. When a spec
 cannot be used, it keeps every file that the spec mentions. Options that contradict each other are an
-error that touches nothing. A run that writes, with `--from-repo` or `--spec`, refuses a
-`--package-dir` that overlaps the repository named by `--repo` or `HOWLWRITER_LINKEDIN_REPO`, is a
+error that touches nothing. A run that writes refuses, with `--from-repo` or when `--repo` or
+`HOWLWRITER_LINKEDIN_REPO` names a repository, a `--package-dir` that overlaps that repository, is a
 symlink or would be created below one, without touching anything in it. Exit code `3` means the
 package was refused. Exit code `1` means the input could not be used, for example
 a bad spec, a missing post file, an unsafe path, or a queue post that cannot be packaged. A spec
-with a line break or other control character in an `id`, a path or a `scheduled_date` is a bad spec.
+with a line break or other control character in an `id`, a path, a URL or a `scheduled_date` is a
+bad spec. So is a spec, post or alt text that is not UTF-8; the message names the file. A byte order
+mark is accepted in a spec and in a JSON report.
 
 A file system error, such as a permission that is missing or a name that is too long, also exits
 `1`, with one `error:` line naming the file and the reason (and the usual error result with
