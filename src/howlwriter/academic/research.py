@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+import html
 import json
 from pathlib import Path
 import re
@@ -321,6 +322,10 @@ def fetch_crossref_sources(
                 published_at=pub_date.isoformat() if pub_date else None,
                 freshness_status=FreshnessStatus.VERSION_UNKNOWN,
             ),
+            container_title=html.unescape((item.get("container-title") or [""])[0]) or None,
+            volume=item.get("volume") or None,
+            issue=item.get("issue") or None,
+            pages=item.get("page") or None,
         )
         sources.append(src)
 

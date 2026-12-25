@@ -19,6 +19,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
     parser.add_argument("style", choices=[s.value for s in CitationStyle])
     parser.add_argument("sources_path")
     parser.add_argument("--out", default=None)
+    parser.add_argument("--markdown", action="store_true", help="Write italics as *...*.")
     parser.set_defaults(handler=run)
     return parser
 
@@ -28,7 +29,7 @@ def run(args: argparse.Namespace) -> int:
     raw = json.loads(Path(args.sources_path).read_text(encoding="utf-8"))
     sources = [source_from_dict(entry) for entry in raw]
 
-    result = formatter.reference_page(sources)
+    result = formatter.reference_page(sources, markdown=args.markdown)
     if args.out:
         Path(args.out).write_text(result.text, encoding="utf-8")
         print(f"Wrote {args.out}")

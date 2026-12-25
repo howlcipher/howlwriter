@@ -24,6 +24,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
         default="page",
         help="Which citation form to render (default: a full reference page).",
     )
+    parser.add_argument("--markdown", action="store_true", help="Write italics as *...*.")
     parser.set_defaults(handler=run)
     return parser
 
@@ -44,19 +45,18 @@ def run(args: argparse.Namespace) -> int:
     sources = _load_sources(args.sources_path)
 
     if args.form == "page":
-        result = formatter.reference_page(sources)
+        result = formatter.reference_page(sources, markdown=args.markdown)
         print(result.text)
         _print_warnings(result)
         return 0
 
     method = {
-        "reference": formatter.reference_entry,
-        "in-text": formatter.in_text_parenthetical,
-        "narrative": formatter.narrative,
+        "reference": formatter.reference_entries,
+        "in-text": formatter.in_text_citations,
+        "narrative": formatter.narratives,
     }[args.form]
 
-    for source in sources:
-        result = method(source)
+    for result in method(sources, markdown=args.markdown):
         print(result.text)
         _print_warnings(result)
     return 0

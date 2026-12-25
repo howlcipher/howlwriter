@@ -353,6 +353,9 @@ WANG = {"name": "王, 伟", "familyName": "王", "givenName": "伟"}
         (IVANOV, "Ivanov, Pyotr", "NEEDS_REVIEW"),
         (PERSON, "Трит, Йонас", "NEEDS_REVIEW"),
         ({"name": "Müller, Jörg", "familyName": "Müller", "givenName": "Jörg"}, "Muller, Jorg", "VERIFIED"),
+        ({"name": "Sørås, Øystein", "familyName": "Sørås", "givenName": "Øystein"}, "Soras, Oystein", "VERIFIED"),
+        ({"name": "Weiß, Łucja", "familyName": "Weiß", "givenName": "Łucja"}, "Weiss, L.", "VERIFIED"),
+        ({"name": "Sørås, Øystein", "familyName": "Sørås", "givenName": "Øystein"}, "Saras, Oystein", "MISMATCH"),
     ],
 )
 def test_authors_in_every_script_are_compared(verify, registries, creator, cited, state):

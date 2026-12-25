@@ -123,9 +123,6 @@ def test_get_formatter_returns_apa7():
     assert isinstance(get_formatter(CitationStyle.APA7), APA7Formatter)
 
 
-_UNIMPLEMENTED_STYLES = [CitationStyle.MLA, CitationStyle.CHICAGO, CitationStyle.IEEE, CitationStyle.HARVARD]
-
-
 def test_title_is_rendered_in_sentence_case():
     result = formatter.reference_entry(
         _source(title="A Study of Things: A Longitudinal Analysis")
@@ -144,10 +141,9 @@ def test_proper_nouns_with_internal_caps_are_preserved():
     assert "Using iPhone in iOS development." in result.text
 
 
-@pytest.mark.parametrize("style", _UNIMPLEMENTED_STYLES)
-def test_get_formatter_raises_for_unimplemented_styles(style):
-    with pytest.raises(NotImplementedError):
-        get_formatter(style)
+@pytest.mark.parametrize("style", list(CitationStyle))
+def test_every_style_has_a_formatter(style):
+    assert get_formatter(style).reference_entry(_source()).text
 
 
 @pytest.mark.parametrize(
@@ -227,3 +223,51 @@ def test_identical_organizational_author_and_publisher_is_not_repeated():
     source.publisher = "U.S. Government Accountability Office"
     result = formatter.reference_entry(source)
     assert result.text.count("U.S. Government Accountability Office") == 1
+
+
+def test_a_generational_suffix_is_not_taken_for_the_surname():
+    source = _source(authors=["Orin Vale Jr."])
+    assert formatter.reference_entry(source).text.startswith("Vale, O., Jr. (2024).")
+    assert formatter.in_text_parenthetical(source).text == "(Vale, 2024)"
+
+
+def test_a_publisher_ending_in_a_period_does_not_double_it():
+    result = formatter.reference_entry(_source(publisher="Kettle & Sons Inc."))
+    assert "Inc. https://" in result.text
+    assert ".." not in result.text
+
+
+def test_a_group_name_with_a_comma_is_not_inverted():
+    source = _source(authors=["Ministry of Kites, Ropes and Sails"])
+    assert formatter.reference_entry(source).text.startswith("Ministry of Kites, Ropes and Sails (2024).")
+
+
+def test_a_title_opening_with_an_accented_letter_keeps_its_case():
+    result = formatter.reference_entry(_source(title="Étude Of The Northern Tides"))
+    assert "Étude of the northern tides." in result.text
+
+
+def test_repeated_ids_still_get_their_own_year_letters():
+    sources = [_source(title="Second"), _source(title="First")]
+    assert [r.text for r in formatter.in_text_citations(sources)] == ["(Smith, 2024b)", "(Smith, 2024a)"]
+
+
+@pytest.mark.parametrize(
+    ("author", "listed", "cited"),
+    [
+        ("Jan van der Berg", "van der Berg, J.", "van der Berg"),
+        ("van der Berg, Jan", "van der Berg, J.", "van der Berg"),
+        ("Ludwig van Beethoven", "van Beethoven, L.", "van Beethoven"),
+        ("Jean-Paul Sartre", "Sartre, J.-P.", "Sartre"),
+        ("Ada B. Quill", "Quill, A. B.", "Quill"),
+        ("Martin King Jr.", "King, M., Jr.", "King"),
+        ("王 伟", "王 伟", "王 伟"),
+        ("Plato", "Plato", "Plato"),
+    ],
+)
+def test_names_are_taken_apart_the_same_way_in_every_style(author, listed, cited):
+    source = _source(authors=[author], publication_date=date(2020, 5, 4))
+
+    entry = APA7Formatter().reference_entry(source).text
+    assert entry.startswith(f"{listed} (2020)")
+    assert APA7Formatter().in_text_parenthetical(source).text == f"({cited}, 2020)"
