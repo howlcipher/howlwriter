@@ -6,6 +6,7 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* `howlwriter benchmark run` reports the stage times that the pipeline measured. They were fixed shares of the total before.
 * Tests run without a network. A slow service elsewhere no longer fails CI.
 * `dogfood/per_piece_ablation_runner.py --resume` calls the provider again for prompts that failed. A used-up quota no longer leaves gaps in the benchmark.
 * Look up DOIs in DataCite when Crossref has no record, so data sets, software and arXiv papers are compared with their record instead of being called fabricated. A DOI is only called fabricated when doi.org says that it does not exist; a DOI of another agency (JaLC, mEDRA) is named as such. A citation is `VERIFIED` only when a record confirms its title too. All titles of a record count (translations, main title with subtitle), names in other scripts are compared, and `CITATION_AUTHOR_SCRIPT` asks for a review when a name and its transliteration meet. `citations verify --offline` can no longer be combined with `--check-links`, which made requests.

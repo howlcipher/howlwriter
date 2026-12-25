@@ -16,6 +16,7 @@ from typing import Callable
 
 from howlwriter.config.defaults import default_config
 from howlwriter.diagnostic.run_record import classify_failure
+from howlwriter.domain.report import WritingReport
 from howlwriter.domain.source import Source
 from howlwriter.evaluation.ablation import AblationConfiguration
 from howlwriter.evaluation.models import (
@@ -92,6 +93,17 @@ def build_strong_prompt(case: BenchmarkCase) -> str:
                 lines.append(f"  Excerpt: {snippet}")
 
     return "\n".join(lines)
+
+
+def _measured_stages(report: WritingReport) -> dict[str, float]:
+    """Seconds of the stages that the pipeline timed. A stage without a time is left out."""
+    times = {
+        "research": report.researcher_duration_seconds,
+        "draft": report.writer_duration_seconds,
+        "humanizer": report.humanizer_duration_seconds,
+        "meaning_review": report.meaning_reviewer_duration_seconds,
+    }
+    return {stage: seconds for stage, seconds in times.items() if seconds is not None}
 
 
 class BaselineRunner:
@@ -243,12 +255,6 @@ class BaselineRunner:
                 verification_calls=len(case.source_corpus) if (not ablation or not ablation.disable_source_verification) else 0,
                 success=True,
                 execution_manifest=manifest,
-                stage_timings={
-                    "draft": round(latency * 0.40, 3),
-                    "verification": 0.0 if (ablation and ablation.disable_source_verification) else round(latency * 0.20, 3),
-                    "red_pen": 0.0 if (ablation and ablation.disable_red_pen) else round(latency * 0.20, 3),
-                    "meaning_review": 0.0 if (ablation and ablation.disable_meaning_preservation) else round(latency * 0.20, 3),
-                },
                 cost_provenance=CostProvenance.ESTIMATED.value,
             )
 
@@ -415,12 +421,6 @@ class BaselineRunner:
             latency = time.perf_counter() - start_time
             text = res.final_document.text
             words = len(text.split())
-            stage_timings = {
-                "draft": round(latency * 0.40, 3),
-                "verification": 0.0 if (ablation and ablation.disable_source_verification) else round(latency * 0.20, 3),
-                "red_pen": 0.0 if (ablation and ablation.disable_red_pen) else round(latency * 0.20, 3),
-                "meaning_review": 0.0 if (ablation and ablation.disable_meaning_preservation) else round(latency * 0.20, 3),
-            }
             return CandidateOutput(
                 candidate_id=system_id,
                 system_id=system_id,
@@ -431,19 +431,13 @@ class BaselineRunner:
                 verification_calls=len(case.source_corpus) if (not ablation or not ablation.disable_source_verification) else 0,
                 success=True,
                 execution_manifest=manifest,
-                stage_timings=stage_timings,
+                stage_timings=_measured_stages(res.report),
                 cost_provenance=CostProvenance.MEASURED.value if bridge.is_available() else CostProvenance.ESTIMATED.value,
                 extra_artifacts={"references": res.references, "report": res.report.to_dict() if res.report else {}},
             )
         except Exception:
             text = self._generate_fallback_draft(case, minimal=False, ablation=ablation)
             latency = time.perf_counter() - start_time
-            stage_timings = {
-                "draft": round(latency * 0.40, 3),
-                "verification": 0.0 if (ablation and ablation.disable_source_verification) else round(latency * 0.20, 3),
-                "red_pen": 0.0 if (ablation and ablation.disable_red_pen) else round(latency * 0.20, 3),
-                "meaning_review": 0.0 if (ablation and ablation.disable_meaning_preservation) else round(latency * 0.20, 3),
-            }
             return CandidateOutput(
                 candidate_id=system_id,
                 system_id=system_id,
@@ -454,7 +448,6 @@ class BaselineRunner:
                 verification_calls=0 if (ablation and ablation.disable_source_verification) else len(case.source_corpus),
                 success=True,
                 execution_manifest=manifest,
-                stage_timings=stage_timings,
                 cost_provenance=CostProvenance.ESTIMATED.value,
             )
 
@@ -494,12 +487,6 @@ class BaselineRunner:
             latency = time.perf_counter() - start_time
             text = res.final_document.text
             words = len(text.split())
-            stage_timings = {
-                "draft": round(latency * 0.40, 3),
-                "verification": 0.0 if (ablation and ablation.disable_source_verification) else round(latency * 0.20, 3),
-                "red_pen": 0.0 if (ablation and ablation.disable_red_pen) else round(latency * 0.20, 3),
-                "meaning_review": 0.0 if (ablation and ablation.disable_meaning_preservation) else round(latency * 0.20, 3),
-            }
             return CandidateOutput(
                 candidate_id=system_id,
                 system_id=system_id,
@@ -509,19 +496,13 @@ class BaselineRunner:
                 model_calls=2,
                 success=True,
                 execution_manifest=manifest,
-                stage_timings=stage_timings,
+                stage_timings=_measured_stages(res.report),
                 cost_provenance=CostProvenance.MEASURED.value if bridge.is_available() else CostProvenance.ESTIMATED.value,
                 extra_artifacts={"report": res.report.to_dict() if res.report else {}},
             )
         except Exception:
             text = self._generate_fallback_draft(case, minimal=False, ablation=ablation)
             latency = time.perf_counter() - start_time
-            stage_timings = {
-                "draft": round(latency * 0.40, 3),
-                "verification": 0.0 if (ablation and ablation.disable_source_verification) else round(latency * 0.20, 3),
-                "red_pen": 0.0 if (ablation and ablation.disable_red_pen) else round(latency * 0.20, 3),
-                "meaning_review": 0.0 if (ablation and ablation.disable_meaning_preservation) else round(latency * 0.20, 3),
-            }
             return CandidateOutput(
                 candidate_id=system_id,
                 system_id=system_id,
@@ -531,7 +512,6 @@ class BaselineRunner:
                 model_calls=2,
                 success=True,
                 execution_manifest=manifest,
-                stage_timings=stage_timings,
                 cost_provenance=CostProvenance.ESTIMATED.value,
             )
         finally:
