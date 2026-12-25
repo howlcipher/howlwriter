@@ -25,7 +25,7 @@ import re
 import unicodedata
 from typing import Any, Protocol
 
-from howlwriter.citations.apa7 import _ORG_WORDS, _is_organizational
+from howlwriter.citations.common import _ORG_WORDS, _is_organizational, plain_letters
 from howlwriter.domain.serialization import DataClassSerializationMixin
 from howlwriter.domain.source import Source
 from howlwriter.research.integrity import (
@@ -171,10 +171,6 @@ class RecordProvider(Protocol):
 # ---------------------------------------------------------------- helpers
 
 
-def _ascii_fold(text: str) -> str:
-    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
-
-
 def _is_latin(text: str) -> bool:
     """Whether every letter of a name is Latin. Modifier marks such as an apostrophe aside."""
     return all(unicodedata.name(char, "").startswith("LATIN")
@@ -185,7 +181,7 @@ def _is_latin(text: str) -> bool:
 def _surname_key(name: str) -> str:
     """Latin names compare without accents and punctuation; names in other scripts as they are."""
     if _is_latin(name):
-        folded = re.sub(r"[^a-z]", "", _ascii_fold(name).lower())
+        folded = re.sub(r"[^a-z]", "", plain_letters(name))
         if folded:
             return folded
     return "".join(char for char in unicodedata.normalize("NFKC", name).casefold()
@@ -216,7 +212,7 @@ def _parse_author(name: str) -> CanonicalAuthor:
 def _initial(given: str) -> str:
     for char in unicodedata.normalize("NFKC", given).casefold():
         if unicodedata.category(char).startswith("L"):
-            return _ascii_fold(char) or char
+            return plain_letters(char)[:1]
     return ""
 
 

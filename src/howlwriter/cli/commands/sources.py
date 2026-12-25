@@ -70,7 +70,7 @@ def extract_sources_from_path(path: Path) -> list[Source]:
                 Source(
                     id=f"S{len(sources)+1:03d}",
                     title=f"DOI Reference {clean_doi}",
-                    authors=["Unknown"],
+                    authors=[],
                     doi=clean_doi,
                     source_type=SourceType.JOURNAL_ARTICLE,
                 )
@@ -87,7 +87,7 @@ def extract_sources_from_path(path: Path) -> list[Source]:
                 Source(
                     id=f"S{len(sources)+1:03d}",
                     title=title.strip() or "Web Source",
-                    authors=["Unknown"],
+                    authors=[],
                     url=clean_url,
                     source_type=SourceType.WEBSITE,
                 )
@@ -103,7 +103,7 @@ def extract_sources_from_path(path: Path) -> list[Source]:
                 Source(
                     id=f"S{len(sources)+1:03d}",
                     title=f"Web Source {clean_url}",
-                    authors=["Unknown"],
+                    authors=[],
                     url=clean_url,
                     source_type=SourceType.WEBSITE,
                 )

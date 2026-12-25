@@ -9,6 +9,7 @@ support" without denormalizing data into either object.
 from __future__ import annotations
 
 import enum
+import re
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -117,6 +118,11 @@ class Source(DataClassSerializationMixin):
     # Stable id of the material-ledger entry and content hash, for local files.
     material_id: str | None = None
     content_sha256: str | None = None
+    # Where an article appeared: journal (or other container), volume, issue, pages.
+    container_title: str | None = None
+    volume: str | None = None
+    issue: str | None = None
+    pages: str | None = None
 
     @property
     def was_accessed(self) -> bool:
@@ -166,15 +172,29 @@ class Evidence(DataClassSerializationMixin):
     notes: str = ""
 
 
+def _recorded_date(value: object) -> date | None:
+    """A date. A year or a month alone is stored as its first day, as research does."""
+    text = str(value or "").strip()
+    if re.fullmatch(r"\d{4}(-\d{2})?", text):
+        text += "-01" if "-" in text else "-01-01"
+    return date.fromisoformat(text) if text else None
+
+
 def source_from_dict(entry: dict) -> Source:
     """Builds a Source from a plain JSON-decoded dict, parsing its date
     fields. Shared by every CLI command that reads a sources.json file, so
     the parsing rules live in exactly one place."""
     entry = dict(entry)
-    if entry.get("publication_date"):
-        entry["publication_date"] = date.fromisoformat(entry["publication_date"])
-    if entry.get("access_date"):
-        entry["access_date"] = date.fromisoformat(entry["access_date"])
+    for name in ("id", "title", "publisher", "url", "doi", "container_title", "volume", "issue", "pages"):
+        if isinstance(entry.get(name), (int, float)):
+            entry[name] = str(entry[name])
+    entry["title"] = entry.get("title") or ""
+    if not entry.get("id"):
+        raise ValueError(f"A source has no id: {entry['title'] or 'it has no title either'}")
+    authors = entry.get("authors") or []
+    entry["authors"] = [str(a) for a in ([authors] if isinstance(authors, str) else authors) if a]
+    for name in ("publication_date", "access_date"):
+        entry[name] = _recorded_date(entry.get(name))
     if entry.get("source_type"):
         entry["source_type"] = SourceType(entry["source_type"])
     if entry.get("freshness") and isinstance(entry["freshness"], dict):

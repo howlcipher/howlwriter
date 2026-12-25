@@ -17,8 +17,8 @@ PROPOSE -> CHALLENGE -> EVALUATE -> VERIFY -> REVISE -> AUTHORIZE -> OUTPUT
 Given a draft, HowlWriter can lint it against configurable style rules,
 detect (and, only when explicitly configured, safely rewrite) common
 LLM-writing habits, critique it without rewriting it, extract candidate
-factual claims, track which sources support which claims, format APA 7
-citations, learn an author's voice from a corpus of their own writing,
+factual claims, track which sources support which claims, format citations
+in APA 7, MLA 9, Chicago, IEEE or Harvard, learn an author's voice from a corpus of their own writing,
 check whether a rewrite preserved the original's meaning, and run the
 whole workflow through a local web interface.
 
@@ -86,7 +86,7 @@ src/howlwriter/
 ├── facts/        Heuristic claim extraction + verification
 ├── research/     Crossref / arXiv scholarly retrieval, source integrity,
 │                 SSRF defense, and semantic authority classification
-├── citations/    APA 7 formatter (MLA/Chicago/IEEE/Harvard reserved)
+├── citations/    APA 7, MLA 9, Chicago, IEEE and Harvard formatters
 ├── voice/        Voice corpus profiling: build a private personal voice
 │                 from a corpus of your own writing (voice/corpus/), plus
 │                 the original deterministic corpus-stats learner
@@ -119,7 +119,8 @@ See [docs/architecture.md](docs/architecture.md) for the full walkthrough.
 - Whitespace/heading normalization (`PassthroughEditor`)
 - Red Pen (deterministic critique, never auto-rewrites)
 - Heuristic claim extraction (every claim starts `UNVERIFIABLE`, honestly)
-- The APA 7 citation formatter, including missing-metadata warnings
+- Citation formatters for APA 7, MLA 9, Chicago 18 (author-date), IEEE and
+  Harvard, including missing-metadata warnings ([docs/citations.md](docs/citations.md))
 - The voice corpus-stats learner
 - Voice Corpus Profiling: corpus discovery, safe DOCX/ODT/RTF/HTML/TXT/MD
   extraction (PDF via the optional `corpus` extra), academic-apparatus
@@ -170,8 +171,8 @@ See [docs/architecture.md](docs/architecture.md) for the full walkthrough.
   comparison (`ModelMeaningReviewer`)
 - Drafting from nothing (`WRITER`) has no deterministic path at all
 
-**Deferred entirely, named rather than half-built:** MLA/Chicago/IEEE/
-Harvard citation styles, and folders for commands other than `lint` and `evaluate`.
+**Deferred entirely, named rather than half-built:** folders for commands other than
+`lint` and `evaluate`.
 
 ## Installation
 
@@ -251,9 +252,9 @@ howlwriter red-pen draft.md          # or: howlwriter critique draft.md
 # Real, deterministic claim extraction (every claim starts UNVERIFIABLE)
 howlwriter fact-check draft.md
 
-# APA 7 citations from collected source metadata
-howlwriter cite apa7 sources.json --form page
-howlwriter references apa7 sources.json
+# Citations from collected source metadata: apa7, mla, chicago, ieee or harvard
+howlwriter cite apa7 sources.json --form in-text
+howlwriter references mla sources.json --markdown
 
 # Was this source actually retrieved?
 howlwriter sources sources.json

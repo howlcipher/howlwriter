@@ -27,7 +27,7 @@ src/howlwriter/
 │                 calibrated personal scores: naturalness, voice_match,
 │                 drift, perturb (controls), empirical (statistics), and
 │                 personal (the `howlwriter evaluate` orchestrator)
-├── citations/    CitationStyle registry + the APA7Formatter
+├── citations/    CitationStyle registry + one formatter per style
 ├── voice/        Voice corpus profiling (voice/corpus/: discovery,
 │                 extraction, cleanup, quality, dedup, features, traits,
 │                 split, aggregation, validation, the private store) plus

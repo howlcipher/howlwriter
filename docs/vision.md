@@ -68,7 +68,7 @@ DOI, or page number merely because the real one can't be verified. See
 
 ## Citations
 
-Starting with APA 7, eventually MLA, Chicago, IEEE, and Harvard. Citation
+APA 7 came first; MLA, Chicago, IEEE, and Harvard are available too. Citation
 formatting operates only on collected source metadata; missing metadata
 gets the citation style's own missing-information rule (e.g. `(n.d.)`), a
 retrieval attempt, or an explicit warning -- never a fabricated value. See

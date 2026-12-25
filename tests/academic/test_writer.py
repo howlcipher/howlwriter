@@ -136,3 +136,18 @@ def test_writer_without_sources_forbids_citations_instead_of_asking_for_them():
     prompt = backend.executed_calls[-1]["prompt"]
     assert "NO SOURCES WERE PROVIDED" in prompt
     assert "Insert APA 7 in-text citations" not in prompt
+
+
+def test_writer_prompt_names_no_author_for_the_placeholder_unknown():
+    source = Source(
+        id="S001", title="Why kites fail", authors=["Unknown"], url="https://www.example.org/kites",
+        publication_date=date(2020, 5, 4),
+    )
+    spec = AssignmentSpec(title="Kites", topic="Kite failures", target_words=100, outline=["Introduction"])
+    backend = FakeAgentBackend(agent_id="fake_writer", default_stdout="body_markdown: Kites fail.")
+
+    ModelAcademicWriter().draft_paper(spec, [source], custom_backend=backend)
+
+    prompt = backend.executed_calls[0]["prompt"]
+    assert "Authors: No listed author" in prompt
+    assert "Unknown" not in prompt

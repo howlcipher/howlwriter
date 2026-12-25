@@ -1,56 +1,130 @@
 # Citations
 
-## Scope for v1: APA 7 only
+`howlwriter cite <style> sources.json` prints citations and
+`howlwriter references <style> sources.json` prints the reference page. The
+styles are `apa7`, `mla`, `chicago`, `ieee` and `harvard`. `cite --form`
+selects `page` (the default), `reference`, `in-text` or `narrative`.
+`references` prints the same text as `cite --form page`, and `--out` writes it
+to a file.
 
-`citations/styles.py`'s `CitationStyle` enum reserves `MLA`, `CHICAGO`,
-`IEEE`, and `HARVARD` as names, matching the spec's "start with APA 7
-(future: MLA, Chicago, IEEE, Harvard)." Asking `get_formatter()` for any of
-them raises `NotImplementedError` naming the style -- there is no fallback
-to APA7 and no partial implementation pretending otherwise.
+Italics are written as `*...*` with `--markdown`. Without the flag the same
+text has no asterisks.
 
-`citations/apa7.py`'s `APA7Formatter` operates only on `Source` metadata
-that's actually present. It is a **basic** representation (author, year,
-title, publisher, one locator) -- it does not attempt full academic-citation
-depth (volume/issue/page ranges, edition, translator), which `Source`'s
-schema doesn't carry and which is out of scope for the MVP goal of a
-"basic APA7 citation representation."
+The rest of HowlWriter (academic papers, assignment packages, the web app)
+uses APA 7.
 
-## The three forms, plus a reference page
+## The styles
 
-- `reference_entry(source)` -- a full reference-list entry
-- `in_text_parenthetical(source)` -- `(Smith, 2024)` / `(Smith & Jones,
-  2024)` / `(Smith et al., 2024)`
-- `narrative(source)` -- `Smith (2024)` / `Smith and Jones (2024)` /
-  `Smith et al. (2024)`
-- `reference_page(sources)` -- every source's reference entry,
-  alphabetized by first-author surname (or by title, when a source has no
-  author)
+In-text and narrative forms are computed from the whole list, in file order,
+because a label can depend on the other entries.
 
-Organizational authors (names ending in "Organization," "Institute,"
-"University," and similar) are printed as-is rather than inverted into
-"Last, F." form.
+**APA 7** (`apa7`). Alphabetical by author, or by title without its article. In
+text `(Quill, 2014)`. Works of the same authors and year get letters (2014a,
+2014b) in the order of their titles, again without the article. So do works
+without an author that share title and year. A journal article with a recorded
+journal prints journal, volume, issue and pages in place of the publisher.
+A newspaper or site with a recorded container prints it. Titles are put in
+sentence case.
 
-## Never hallucinate missing metadata
+**MLA 9** (`mla`). Alphabetical by author, or by title without its article.
+Headline capitals with all prepositions small. Three or more authors become
+"et al.". A later work of the same authors starts with `---.`, and the text
+then adds a short title. An organisation that is author and publisher is left
+out as author only when the publisher is really printed. A page names the site
+and, if different, its publisher. The second number of a page range is
+shortened (300-14, 103-04). Web addresses lose `https://`; DOIs stay links. The
+access date is printed only for an undated work.
 
-A missing `publication_date` produces the APA7 undated-source form
-(`n.d.`) and a `CITATION_METADATA_MISSING` warning naming the field:
+**Chicago 18, author-date** (`chicago`). Headline capitals with prepositions of
+up to four letters small. Up to six authors, otherwise the first three and
+"et al.". Undated works say `n.d.`, with the access date if there is one. A
+newspaper loses its initial "The". Data sets follow the book form, because the
+guides used show no other.
 
-```
-CITATION_METADATA_MISSING
-Publication date could not be verified.
-APA reference will use the appropriate undated-source format.
-```
+**IEEE** (`ieee`). Numbered in file order, not sorted. Sentence case for the
+titles of articles and pages, headline capitals for books. A page prints its
+own date unless a day of access is printed. An undated entry says "(n.d.)"
+unless a day of access is printed. Up to six authors,
+otherwise the first and "et al.". Journal names are printed as recorded.
 
-A missing author moves the title into the author position, per APA7 rules,
-with the same warning shape naming `authors`. A missing URL/DOI omits the
-locator and warns naming `url`. Every formatting method returns both its
-rendered text and the list of warnings it raised -- callers see exactly
-which fields were assumed missing, never a citation that quietly guessed.
+**Harvard, Cite Them Right** (`harvard`). Alphabetical. Sentence case, single
+quotation marks around article titles. Up to ten authors in the reference and
+three in the text. A DOI link is preferred to a web address with its access
+date.
 
-## What's not attempted yet
+## Labels in the text
 
-Citation *validation* -- checking that a formatted citation is actually
-correct, or that a claimed source genuinely exists -- has no
-implementation. `WritingRole.CITATION_VALIDATOR` is part of the role
-vocabulary (`integration/model_role.py`) but nothing in this codebase
-currently fills it; that's future work, not a hidden shortcut.
+For MLA, Chicago and Harvard a label points to one work.
+
+* First authors who share a surname get initials, or the whole given name when
+  the initials are the same.
+* Given names that could belong to one person ("G." and "Grete") do not count
+  as two people.
+* Chicago and Harvard name as many authors as needed until two lists of the
+  same year differ.
+* What is still equal gets letters in the order of the page (Chicago and
+  Harvard) or a short title (MLA).
+* A short title is the whole title when another work has the same part before
+  the colon.
+* When MLA titles are equal too, the first recorded fact that differs follows
+  in square brackets: `("Annual Report" [2020])`. If nothing differs, a warning
+  says that both works have the same label.
+
+## Titles and names
+
+* Elisions, "v." and single small letters other than articles stay as typed.
+* Titles in other scripts stay as they are.
+* A period that belongs to an abbreviation (etc., al., Inc., Jr.) stays.
+* A name written as "Family, Given" decides how it is sorted and shortened.
+* A source of type "other" with a container and a volume, issue or pages is
+  printed as an article.
+
+## Papers
+
+A drafted paper is searched for the labels that the writer was given. Any other
+citation needs the whole name of an author or, for a work without one, the
+title. A shortened or differently spelled name counts when exactly one work of
+that year fits: "World Bank" for "The World Bank", "Muller" for "Müller". What
+fits no work is reported as unresolved, and so is an abbreviation that stands
+for a name.
+
+## Source fields
+
+Besides title, authors, publisher, dates, URL, DOI and type, a source may
+record `container_title` (the journal or other container), `volume`, `issue`
+and `pages`. All four are optional, so older files still load. Research fills
+them from Crossref. A date may be a day, a month (`2020-05`) or a year (`2020`),
+and a single author may be plain text instead of a list.
+
+## Nothing is invented
+
+A missing fact is left out, or written the way the style writes it, and named
+in a `CITATION_METADATA_MISSING` warning on stderr. A converted title raises
+`CITATION_TITLE_CASE`, because proper nouns may need a manual check. A
+recorded container title, volume, issue or page range that an entry does not
+print raises `CITATION_METADATA_UNUSED`.
+
+* The publisher of a journal article is not treated as its journal. The one
+  exception: `container_title` is missing and the publisher's own name says it
+  is a periodical (Journal, Review, Proceedings, Transactions, Quarterly,
+  Annals, Bulletin, Magazine or Letters).
+* A lone author "Unknown" means no author.
+* A publication date of January 1 prints only the year, and the first of any
+  other month only month and year, because research stores partial dates that
+  way. Access dates are printed in full.
+
+## Not attempted
+
+* Automatic journal abbreviations.
+* Editors, translators, editions and chapters.
+* Page numbers in text.
+* APA 7 does not tell apart authors who share a surname, or lists of authors
+  that "et al." makes equal.
+* Titles are treated as English.
+* A publisher that is also the author is not repeated.
+* Chicago keeps page ranges in full.
+* Recognising every proper noun when a title changes case.
+
+Organisations are recognised by words in their names, so an unusual one may be
+inverted like a person. Citation validation (whether a cited source really
+exists and says what is claimed) is not part of formatting.

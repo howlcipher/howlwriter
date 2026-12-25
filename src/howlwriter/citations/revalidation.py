@@ -14,7 +14,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import re
 
-from howlwriter.citations.extract import extract_in_text_citations
+from howlwriter.citations.apa7 import _short_title
+from howlwriter.citations.common import PARTICLES
+from howlwriter.citations.extract import extract_in_text_citations, name_words
 from howlwriter.domain.sentences import split_sentences
 from howlwriter.domain.serialization import DataClassSerializationMixin
 from howlwriter.research.integrity import _compute_string_similarity, _normalize_title
@@ -31,14 +33,17 @@ REFERENCE_INCONSISTENT_WITH_CITATION = "REFERENCE_INCONSISTENT_WITH_CITATION"
 REFERENCE_SECTION_REMOVED = "REFERENCE_SECTION_REMOVED"
 CITATION_NAMES_CHANGED = "CITATION_NAMES_CHANGED"
 
-_WORD = re.compile(r"[a-z0-9]+")
+_WORD = re.compile(r"[^\W_]+")
+_ENTRY_YEAR = re.compile(r"\((\d{4}[a-z]*|n\.d\.(?:-[a-z]+)?)\)")
+# "A. B.", "J.-P.", "J. von" and "Jr." after a surname.
+_GIVEN = re.compile(r"(?:-?[^\W\d_]\.\s?)+\w*|Jr\.?|Sr\.?|I{2,3}|IV")
 _DOI = re.compile(r"10\.\d{4,9}/[^\s)]+", re.I)
 
 
 @dataclass
 class ReferenceEntry(DataClassSerializationMixin):
     raw: str
-    lead: str  # first author or organization, lower-cased
+    lead: str  # what stands for the first author, organization or title: see _lead
     year: str
     doi: str = ""
     url: str = ""
@@ -78,10 +83,34 @@ def _names_signature(names: str) -> str:
     return " ".join(t for t in _WORD.findall(names.lower()) if t not in {"and", "al", "et"})
 
 
+def _lead(names: str) -> str:
+    """The word for a first author or a title: "berg" for "van der Berg, J."."""
+    first = re.split(r",|\s&\s|\s+and\s|\s+et\s+al\b", names, maxsplit=1)[0]
+    words = name_words(first)
+    return next((w for w in words if w not in PARTICLES and len(w) > 1), words[0] if words else "")
+
+
 def citation_key(names: str, year: str | None) -> tuple[str, str]:
     """(lead name, year): "Autio et al." and "Autio, Schwartz & Hall" are the same work."""
-    tokens = _WORD.findall(names.lower())
-    return (tokens[0] if tokens else "", year or "")
+    return _lead(names), year or ""
+
+
+def listed_names(text: str) -> set[str]:
+    """What a text may call the works in its reference list: authors as in a label, or a short title."""
+    found: set[str] = set()
+    for line in split_body_and_references(text)[1].split("\n"):
+        year = _ENTRY_YEAR.search(line)
+        head = re.sub(r"[*_]", "", line[: year.start()]).strip() if year else ""
+        parts = [p for p in re.split(r",\s+&\s+|,\s+|\s+&\s+", head) if p]
+        names = [p for p in parts if not _GIVEN.fullmatch(p)]
+        if not names:
+            continue
+        found |= {names[0], f"{names[0]} et al.", " & ".join(names[:2])}
+        if len(names) == len(parts):
+            # No initials: a group, several groups or a title.
+            head = re.sub(r",\s+&\s", " & ", head)
+            found |= {head, head.rstrip("."), f'"{_short_title(head)}"'}
+    return found | {name.removeprefix("The ") for name in found}
 
 
 def parse_references(text: str) -> list[ReferenceEntry]:
@@ -90,26 +119,27 @@ def parse_references(text: str) -> list[ReferenceEntry]:
     for line in (ln.strip() for ln in refs.split("\n")):
         if not line:
             continue
-        year = re.search(r"\((\d{4}[a-z]?|n\.d\.)\)", line)
+        year = _ENTRY_YEAR.search(line)
         if not year:
             continue
-        lead_tokens = _WORD.findall(line[: year.start()].lower())
+        head = re.sub(r"[*_]", "", line[: year.start()])
         doi = _DOI.search(line)
         url = re.search(r"https?://\S+", line)
         after_year = line[year.end():].lstrip(". ").strip()
         title = re.sub(r"[*_]", "", re.split(r"(?<=[a-z0-9\)])\.\s", after_year, maxsplit=1)[0]).strip()
         entries.append(ReferenceEntry(
-            raw=line, lead=lead_tokens[0] if lead_tokens else "", year=year.group(1), title=title,
-            authors=" ".join(lead_tokens),
+            raw=line, lead=_lead(head), year=year.group(1), title=title,
+            authors=" ".join(_WORD.findall(head.lower())),
             doi=doi.group(0).rstrip(".,").lower() if doi else "",
             url=url.group(0).rstrip(".,") if url else ""))
     return entries
 
 
-def _cited_sentences(body: str) -> dict[str, set[tuple[str, str]]]:
+def _cited_sentences(body: str, known: set[str]) -> dict[str, set[tuple[str, str]]]:
     out: dict[str, set[tuple[str, str]]] = {}
     for sentence in split_sentences(body):
-        keys = {citation_key(c.names, c.year) for c in extract_in_text_citations(sentence) if c.source_id is None}
+        found = extract_in_text_citations(sentence, known)
+        keys = {citation_key(c.names, c.year) for c in found if c.source_id is None}
         out[sentence] = keys
     return out
 
@@ -126,20 +156,22 @@ def citation_delta(before: str, after: str) -> CitationDelta:
     a_body, _ = split_body_and_references(after)
     changes: list[CitationChange] = []
 
-    b_found = [c for c in extract_in_text_citations(b_body) if c.source_id is None]
-    a_found = [c for c in extract_in_text_citations(a_body) if c.source_id is None]
+    known = listed_names(before) | listed_names(after)
+    b_found = [c for c in extract_in_text_citations(b_body, known) if c.source_id is None]
+    a_found = [c for c in extract_in_text_citations(a_body, known) if c.source_id is None]
     b_cites = {citation_key(c.names, c.year): c.raw for c in b_found}
     a_cites = {citation_key(c.names, c.year): c.raw for c in a_found}
     b_names = {citation_key(c.names, c.year): _names_signature(c.names) for c in b_found}
     a_names = {citation_key(c.names, c.year): _names_signature(c.names) for c in a_found}
-    a_by_lead = {lead: (key, raw) for key, raw in a_cites.items() for lead in [key[0]]}
-    b_by_lead = {key[0]: (key, raw) for key, raw in b_cites.items()}
+    # A changed year is one work that went and one that came. Works cited in both versions are neither.
+    new_by_lead = {key[0]: (key, raw) for key, raw in a_cites.items() if key not in b_cites}
+    gone_leads = {key[0] for key in b_cites if key not in a_cites}
 
     for key, raw in b_cites.items():
         if key in a_cites:
             continue
-        counterpart = a_by_lead.get(key[0])
-        if counterpart and counterpart[0][1] != key[1]:
+        counterpart = new_by_lead.get(key[0])
+        if counterpart:
             changes.append(CitationChange(
                 CITATION_YEAR_CHANGED,
                 f"Citation year changed for {key[0]}: {key[1]} -> {counterpart[0][1]}. If this is a correction, "
@@ -148,7 +180,7 @@ def citation_delta(before: str, after: str) -> CitationDelta:
             changes.append(CitationChange(
                 CITATION_REMOVED, f"Citation {raw} no longer appears in the text.", "error", raw, ""))
     for key, raw in a_cites.items():
-        if key not in b_cites and key[0] not in b_by_lead:
+        if key not in b_cites and key[0] not in gone_leads:
             changes.append(CitationChange(CITATION_ADDED, f"Citation {raw} was added.", "warning", "", raw))
         elif key in b_cites and b_names.get(key) != a_names.get(key):
             changes.append(CitationChange(
@@ -156,11 +188,11 @@ def citation_delta(before: str, after: str) -> CitationDelta:
                 f"The authors named in the citation changed ({b_cites[key]} -> {raw}).", "warning", b_cites[key], raw))
 
     # A retained claim that lost its citation, or a cited claim that disappeared.
-    b_sent = _cited_sentences(b_body)
-    a_sent = _cited_sentences(a_body)
+    b_sent = _cited_sentences(b_body, known)
+    a_sent = _cited_sentences(a_body, known)
     a_words = {s: _stem_words(s) for s in a_sent}
     for sentence, keys in b_sent.items():
-        if not keys:
+        if not keys or sentence in a_sent:
             continue
         words = _stem_words(sentence)
         if len(words) < 4:

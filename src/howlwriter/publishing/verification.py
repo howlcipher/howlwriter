@@ -23,7 +23,12 @@ import re
 from typing import Any
 
 from howlwriter.citations.extract import extract_in_text_citations
-from howlwriter.citations.revalidation import citation_key, parse_references, split_body_and_references
+from howlwriter.citations.revalidation import (
+    citation_key,
+    listed_names,
+    parse_references,
+    split_body_and_references,
+)
 from howlwriter.domain.serialization import DataClassSerializationMixin
 
 EMPTY_APPROVED = "READBACK_NOTHING_APPROVED"
@@ -216,8 +221,11 @@ def verify_readback(
 
     approved_body, _ = split_body_and_references(approved_text)
     read_body, _ = split_body_and_references(read)
-    approved_cites = {citation_key(c.names, c.year) for c in extract_in_text_citations(approved_body) if c.source_id is None}
-    read_cites = {citation_key(c.names, c.year) for c in extract_in_text_citations(norm_read_or(read_body, read)) if c.source_id is None}
+    known = listed_names(approved_text)
+    approved_cites, read_cites = (
+        {citation_key(c.names, c.year) for c in extract_in_text_citations(body, known) if c.source_id is None}
+        for body in (approved_body, norm_read_or(read_body, read))
+    )
     for lead, year in sorted(approved_cites - read_cites):
         findings.append(ReadbackFinding(CITATION_LOST, f"In-text citation ({lead} {year}) did not survive publication.",
                                         "error"))

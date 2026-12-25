@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from howlwriter.citations.revalidation import (
     CITATION_ADDED,
     CITATION_REMOVED,
@@ -135,3 +137,56 @@ class TestAuditRegressions:
         revised = two.replace("(2020)", "(2021)")
         changed = [c for c in citation_delta(two, revised).changes if c.code == REFERENCE_CHANGED]
         assert len(changed) == 1 and "2020 -> 2021" in changed[0].message
+
+
+def _warned(before, after):
+    return [c.code for c in citation_delta(before, after).changes if c.severity != "info"]
+
+
+TWO_YEARS = "Tides rise near the old harbour in winter (Quill, 2019). Ropes weaken in cold water near the pier (Quill, 2020)."
+
+
+def test_works_of_one_author_are_told_apart():
+    assert CITATION_REMOVED in _warned(TWO_YEARS, TWO_YEARS.replace(" (Quill, 2020)", ""))
+    assert _warned(TWO_YEARS, TWO_YEARS + " Crates float near the quay (Quill, 2021).") == [CITATION_ADDED]
+    assert _warned(TWO_YEARS, TWO_YEARS.replace("2020", "2021")) == [CITATION_YEAR_CHANGED]
+
+
+@pytest.mark.parametrize(("first", "second"), [("van Dijk", "van der Berg"), ("de la Cruz", "de la Vega")])
+def test_names_that_share_a_particle_are_told_apart(first, second):
+    running = f"{first} (2020) reported that walls cracked in winter.\n\n{second} (2020) reported that ropes weakened in spring."
+    grouped = f"Walls cracked often over the winter ({first}, 2020).\n\nRopes weakened quickly in the spring ({second}, 2020)."
+    entries = [f"{name}, J. (2020). Notes. https://example.org/{i}" for i, name in enumerate((first, second))]
+    page = "\n\n# References\n\n"
+
+    assert CITATION_REMOVED in _warned(running, running.replace(f"{first} (2020)", "They"))
+    assert CITATION_REMOVED in _warned(grouped, grouped.replace(f" ({first}, 2020)", ""))
+    for text in (running, grouped):
+        assert _warned(text, text + page + "\n\n".join(entries)) == []
+        assert _warned(text, text + page + entries[1]) == [REFERENCE_MISSING]
+
+
+@pytest.mark.parametrize(
+    "group",
+    ["National Harbour Agency", "The World Bank", "Department of Health, Education, and Welfare", "Kettle & Sons Inc."],
+)
+def test_a_group_is_the_same_author_in_running_text_and_in_parentheses(group):
+    in_text = group.replace("The ", "the ")
+    running = f"As {in_text} (2020) shows, the walls of the old harbour cracked in winter."
+    grouped = f"The walls of the old harbour cracked in winter ({group}, 2020)."
+    references = f"\n\n# References\n\n{group} (2020). Notes. https://example.org/notes"
+
+    assert _warned(running, running + references) == []
+    assert _warned(running + references, grouped + references) == []
+
+
+def test_a_group_without_an_entry_is_reported():
+    text = "The National Harbour Agency (2020) found cracks in the walls of the old harbour."
+
+    assert REFERENCE_MISSING in _warned(text, f"{text}\n\n# References\n\nRopes Union (2020). Notes. https://example.org/2")
+
+
+def test_an_unchanged_sentence_is_not_compared_with_a_similar_one():
+    text = "The quay number 1 cracked in winter near the harbour (Quill, 2019). The quay number 2 cracked in winter near the harbour (Baker, 2020)."
+
+    assert _warned(text, text) == []

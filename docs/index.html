@@ -382,7 +382,7 @@
 ├── redpen/       RedPenEngine (pure critique and argumentation challenge)
 ├── facts/        HeuristicClaimExtractor + ClaimVerifier Protocol
 ├── research/     Researcher Protocol (search &amp; source discovery seam)
-├── citations/    APA7Formatter with missing-metadata warnings (MLA/Chicago reserved)
+├── citations/    APA 7, MLA 9, Chicago, IEEE and Harvard, with missing-metadata warnings
 ├── voice/        CorpusStatsLearner (deterministic standard library statistics)
 ├── review/       MeaningPreservationReviewer (heuristic diff) + ModelMeaningReviewer
 ├── integration/  HowlPlaneWritingBridge + WritingRole protocols + ModelRoleNotConfiguredError
@@ -442,7 +442,7 @@
                                 </tr>
                                 <tr>
                                     <td><strong>Citations &amp; Claims</strong></td>
-                                    <td>APA 7 formatter, metadata warnings, claim span extraction</td>
+                                    <td>Citation formatters (APA 7, MLA 9, Chicago, IEEE, Harvard), metadata warnings, claim span extraction</td>
                                     <td><code>FACT_CHECKER</code> &amp; <code>RESEARCHER</code> verify external truth</td>
                                 </tr>
                                 <tr>
@@ -695,7 +695,7 @@
             <!-- 08 Provenance Graph & Citations -->
             <section id="provenance" class="tech-panel">
                 <div class="tech-header">
-                    <h2><span class="sec-id">SECTION // 08</span> Provenance Graph &amp; APA 7 Citations</h2>
+                    <h2><span class="sec-id">SECTION // 08</span> Provenance Graph &amp; Citations</h2>
                     <span class="subsystem-tag">HWR-MOD-PROVENANCE</span>
                 </div>
                 <div class="tech-body">
@@ -719,6 +719,7 @@
                                 <li><strong>Parenthetical:</strong> <code>(Smith, 2024)</code> / <code>(Smith &amp; Jones, 2024)</code></li>
                                 <li><strong>Narrative:</strong> <code>Smith (2024)</code> / <code>Smith et al. (2024)</code></li>
                                 <li><strong>Reference List:</strong> Alphabetized entries with locator formatting.</li>
+                                <li><strong>Other Styles:</strong> MLA 9, Chicago, IEEE and Harvard.</li>
                                 <li><strong>Missing Metadata Warnings:</strong> Emits <code>CITATION_METADATA_MISSING</code> warnings instead of fabricating dates or authors.</li>
                             </ul>
                         </div>
@@ -754,9 +755,9 @@ howlwriter red-pen draft.md
 # 4. Extract factual claims (all claims start UNVERIFIABLE)
 howlwriter fact-check draft.md
 
-# 5. Generate formatted APA 7 citations from source metadata
-howlwriter cite apa7 sources.json --form parenthetical
-howlwriter references apa7 sources.json
+# 5. Generate formatted citations (apa7, mla, chicago, ieee, harvard)
+howlwriter cite apa7 sources.json --form in-text
+howlwriter references mla sources.json
 
 # 6. Learn author voice profile from a corpus of real writing
 howlwriter voice learn post1.md post2.md --author "Jane Doe"
@@ -848,8 +849,8 @@ STATUS: READY</code></pre>
                                 </tr>
                                 <tr>
                                     <td><strong>Citations</strong></td>
-                                    <td><span class="chip chip-pass">WORKING NOW</span> Full APA 7 formatter &amp; missing metadata warnings</td>
-                                    <td>MLA, Chicago, IEEE, Harvard citation styles</td>
+                                    <td><span class="chip chip-pass">WORKING NOW</span> Citations in APA 7, MLA 9, Chicago, IEEE and Harvard, with missing metadata warnings</td>
+                                    <td>Editions, editors and translators in entries</td>
                                 </tr>
                                 <tr>
                                     <td><strong>Fact Verification</strong></td>

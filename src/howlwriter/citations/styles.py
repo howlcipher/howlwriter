@@ -1,11 +1,4 @@
-"""Citation style registry.
-
-Only APA7 has a real implementation for v1, matching the spec's "start with
-APA 7 (future: MLA, Chicago, IEEE, Harvard)" instruction. The other names
-are reserved so callers can refer to them without guessing a string; asking
-for one raises NotImplementedError rather than silently falling back to
-APA7 or fabricating a different format.
-"""
+"""Citation style registry: one formatter for every style."""
 
 from __future__ import annotations
 
@@ -21,10 +14,16 @@ class CitationStyle(enum.Enum):
 
 
 def get_formatter(style: CitationStyle):
-    if style is CitationStyle.APA7:
-        from howlwriter.citations.apa7 import APA7Formatter
+    from howlwriter.citations.apa7 import APA7Formatter
+    from howlwriter.citations.chicago import ChicagoFormatter
+    from howlwriter.citations.harvard import HarvardFormatter
+    from howlwriter.citations.ieee import IEEEFormatter
+    from howlwriter.citations.mla import MLAFormatter
 
-        return APA7Formatter()
-    raise NotImplementedError(
-        f"citation style {style.value!r} is reserved but not implemented yet; only APA7 is available."
-    )
+    return {
+        CitationStyle.APA7: APA7Formatter,
+        CitationStyle.MLA: MLAFormatter,
+        CitationStyle.CHICAGO: ChicagoFormatter,
+        CitationStyle.IEEE: IEEEFormatter,
+        CitationStyle.HARVARD: HarvardFormatter,
+    }[style]()

@@ -15,6 +15,7 @@ from howlwriter.replies.untrusted import FENCE_RULE, fence_untrusted, one_line
 from howlwriter.academic.redundancy import RedundancyResult
 from howlwriter.academic.spec import AssignmentSpec
 from howlwriter.citations.apa7 import APA7Formatter, citation_years
+from howlwriter.citations.common import authors_of
 from howlwriter.config.schema import HowlWriterConfig
 from howlwriter.domain.document import Document
 from howlwriter.domain.modes import WritingMode
@@ -91,7 +92,8 @@ class ModelAcademicWriter:
             year_str = years[s.id]
             parenthetical = one_line(formatter.in_text_parenthetical(s, year=year_str).text, 120)
             narrative = one_line(formatter.narrative(s, year=year_str).text, 120)
-            authors_str = one_line(", ".join(s.authors), 300) if s.authors else "No listed author"
+            authors = authors_of(s)
+            authors_str = one_line(", ".join(authors), 300) if authors else "No listed author"
             safe_id = re.sub(r"[^A-Za-z0-9._-]", "", s.id)[:24] or "source"
             safe_title = one_line(s.title, 300)
 
