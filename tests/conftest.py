@@ -1,4 +1,8 @@
+import errno
+import ipaddress
 import os
+import socket
+
 import pytest
 
 from howlwriter.integration.howlplane_bridge import set_howlplane_bridge
@@ -72,6 +76,35 @@ def hermetic_home(request, tmp_path_factory, monkeypatch):
     ):
         monkeypatch.setenv(name, value)
     yield
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """No test may wait for a service elsewhere: CI failed when one of them was slow.
+
+    Names resolve without a query, to a public address because the code refuses private ones.
+    Only this computer can be reached.
+    """
+    lookup, connect = socket.getaddrinfo, socket.socket.connect
+
+    def resolve(host, port, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host or "localhost"
+        if name.endswith(".invalid"):
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        try:
+            ipaddress.ip_address(name)
+        except ValueError:
+            host = host if name == "localhost" else "93.184.215.14"
+        return lookup(host, port, *args, **kwargs)
+
+    def reach(self, address):
+        if self.family in (socket.AF_INET, socket.AF_INET6):
+            if address[0] != "localhost" and not ipaddress.ip_address(address[0]).is_loopback:
+                raise ConnectionRefusedError(errno.ECONNREFUSED, f"tests run without a network: {address[0]}")
+        return connect(self, address)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(socket.socket, "connect", reach)
 
 
 @pytest.fixture(autouse=True)
