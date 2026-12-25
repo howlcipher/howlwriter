@@ -1,0 +1,473 @@
+"""The DOM check judges the text that is drawn, and fails what it cannot look into."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from howlwriter.linkedin import visual_qa
+
+from tests.linkedin.test_visual_qa import require_chromium
+
+_CSS = (
+    "html, body { margin: 0; padding: 0; width: 600px; height: 600px; overflow: hidden; }"
+    "body { font: 20px sans-serif; position: relative; }"
+    "h1, h2, p { margin: 0; font-size: 20px; }"
+    ".at { position: absolute; left: 20px; }"
+)
+
+
+def _check(tmp_path: Path, body: str, css: str = "") -> dict:
+    require_chromium()
+    path = tmp_path / "card.html"
+    path.write_text(
+        f'<!doctype html><html><head><meta charset="utf-8"><style>{_CSS}{css}</style></head>'
+        f"<body>{body}</body></html>",
+        encoding="utf-8",
+    )
+    return visual_qa.check_html_dom_qa(path, viewport=(600, 600))
+
+
+def _svg(content: str) -> str:
+    return f'<svg width="500" height="300" font-size="20">{content}</svg>'
+
+
+_WRAPS = "one two three four five six seven eight"
+_NEXT = '<h2 class="at" style="top:50px">Next heading</h2>'
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'<h1 class="at" style="top:20px;width:120px;height:24px">{_WRAPS}</h1>{_NEXT}',
+        f'<div data-qa-label="a" class="at" style="top:20px;width:120px;height:24px">{_WRAPS}</div>'
+        f"{_NEXT}",
+        '<h1 class="at" style="top:20px;width:60px;white-space:nowrap">A long headline here</h1>'
+        '<h2 style="position:absolute;left:130px;top:20px">Neighbour</h2>',
+        _svg('<text y="40"><tspan x="20">First span</tspan><tspan x="20">Second span</tspan></text>'),
+        _svg('<path id="p" d="M20 40H400" fill="none"/><text><textPath href="#p">First path'
+             '</textPath><textPath href="#p">Second path</textPath></text>'),
+        # The padding of an explicit label is part of it.
+        '<div data-qa-label="padded" class="at" style="top:20px;padding:30px">a</div>'
+        '<h2 class="at" style="top:25px">b</h2>',
+    ],
+    ids=["wrapped", "wrapped-label", "nowrap", "tspans", "textpaths", "padding"],
+)
+def test_overlapping_text_is_reported(tmp_path: Path, body: str):
+    res = _check(tmp_path, body)
+    assert res["checks"]["label_overlaps"], res["problems"]
+    assert res["passed"] is False
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'<h1 class="at" style="top:20px;width:120px;height:24px">{_WRAPS}</h1>'
+        + _svg('<line x1="0" y1="55" x2="400" y2="55" stroke="red" stroke-width="2"/>'),
+        f'<div data-qa-label="a" class="at" style="top:20px;width:120px;height:24px">{_WRAPS}</div>'
+        '<svg width="500" height="300"><line x1="0" y1="55" x2="400" y2="55" stroke="red"/></svg>',
+        # Between two words.
+        '<h1 class="at" style="top:20px;word-spacing:80px">left right</h1>'
+        '<svg width="500" height="300" style="position:absolute;left:0;top:0">'
+        '<line x1="90" y1="0" x2="90" y2="100" stroke="red"/></svg>',
+    ],
+    ids=["heading", "label", "between-words"],
+)
+def test_a_line_through_drawn_text_is_reported(tmp_path: Path, body: str):
+    res = _check(tmp_path, body)
+    assert res["checks"]["line_label_collisions"], res["problems"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<h1 class="at" style="top:20px;height:200px">Title</h1>'
+        '<div data-qa-label="badge" class="at" style="top:120px">Badge</div>',
+        '<p class="at" style="top:20px"><span data-qa-label="a">Next to</span>'
+        '<span data-qa-label="b">each other</span></p>',
+        '<h1 class="at" style="top:20px;letter-spacing:-1px;font-kerning:normal">AV<span>To</span></h1>',
+        *(
+            f'<div class="at" style="top:20px;width:110px"><h1 style="line-height:{height}">{_WRAPS}'
+            f'</h1><h2 style="line-height:{height}">stacked right below</h2></div>'
+            for height in ("1", "0.9")
+        ),
+        _svg('<text y="80" font-size="60"><tspan x="20">Tight gjpqy</tspan>'
+             '<tspan x="20" dy="1em">Lines ABCd</tspan></text>'),
+        _svg('<text y="80" font-size="60"><tspan x="20">A</tspan><tspan dx="-4">V</tspan></text>'),
+        _svg('<text x="20" y="40">one <tspan font-weight="bold">two</tspan> three</text>'),
+        _svg('<g transform="rotate(30 100 100)"><text y="60"><tspan x="40">turned line</tspan>'
+             '<tspan x="40" dy="24">second line</tspan></text></g>'),
+    ],
+    ids=["below-badge", "inline", "kerned", "height-1", "height-0.9", "tight-svg", "kerned-svg",
+         "inline-svg", "turned-svg"],
+)
+def test_clean_text_stays_clean(tmp_path: Path, body: str):
+    res = _check(tmp_path, body)
+    assert res["passed"] is True, res["problems"]
+
+
+@pytest.mark.parametrize(
+    ("body", "side"),
+    [
+        ('<input style="width:60px" value="a value far too long to fit">', "right"),
+        ('<input style="width:60px" placeholder="a placeholder far too long to fit">', "right"),
+        ('<input type="number" style="width:60px" placeholder="a number of some long kind">',
+         "right"),
+        ('<textarea style="width:200px;height:24px">one\ntwo\nthree</textarea>', "bottom"),
+        ('<textarea style="width:100px;height:24px" placeholder="one two three four five six">'
+         "</textarea>", "bottom"),
+    ],
+    ids=["value", "placeholder", "number", "textarea", "textarea-placeholder"],
+)
+def test_form_text_that_does_not_fit_is_clipped(tmp_path: Path, body: str, side: str):
+    res = _check(tmp_path, body)
+    assert side in {item["side"] for item in res["checks"]["clipped_text"]}, res["problems"]
+    assert res["passed"] is False
+
+
+def test_fitting_and_hidden_form_fields_are_clean(tmp_path: Path):
+    res = _check(
+        tmp_path,
+        '<input value="fits"><input placeholder="fits"><textarea>fits</textarea>'
+        '<input style="width:20px;display:none" value="hidden and much too long">'
+        '<input style="width:20px;visibility:hidden" value="hidden and much too long">'
+        '<input type="checkbox"><input style="width:20px">',
+    )
+    assert res["passed"] is True, res["problems"]
+
+
+_SHADOW = '<{tag}><template shadowrootmode="{mode}"><p>unseen</p></template></{tag}>'
+
+
+@pytest.mark.parametrize(
+    ("body", "element"),
+    [
+        ("<iframe srcdoc='<p>inside</p>'></iframe>", "iframe"),
+        ("<object></object>", "object"),
+        ('<embed type="text/plain">', "embed"),
+        ("<canvas></canvas>", "canvas"),
+        ("<video></video>", "video"),
+        (_SHADOW.format(tag="div", mode="open"), "div"),
+        (_SHADOW.format(tag="section", mode="closed"), "section"),
+        (_SHADOW.format(tag="my-card", mode="closed"), "my-card"),
+    ],
+)
+def test_content_that_cannot_be_looked_into_fails(tmp_path: Path, body: str, element: str):
+    res = _check(tmp_path, body)
+    assert res["passed"] is False
+    assert [p for p in res["problems"] if p.startswith(f"unchecked_content: {element}")]
+    assert len(res["checks"]["unchecked_content"]) == 1
+    hidden = _check(tmp_path, f'<div style="display:none">{body}</div>')
+    assert hidden["passed"] is True, hidden["problems"]
+
+
+def test_a_frameset_fails_and_a_missing_frame_stays_missing(tmp_path: Path):
+    require_chromium()
+    card = tmp_path / "set.html"
+    card.write_text(
+        '<!doctype html><html><frameset><frame src="gone.html"></frameset></html>', encoding="utf-8"
+    )
+    res = visual_qa.check_html_dom_qa(card)
+    assert "missing_asset: gone.html" in res["problems"]
+    assert [p for p in res["problems"] if p.startswith("unchecked_content: frame")]
+
+
+def test_text_that_cannot_be_measured_gets_a_note_and_still_passes(tmp_path: Path):
+    res = _check(
+        tmp_path,
+        '<p class="b">x</p><p class="a" data-n="42">x</p>'
+        '<p style="clip-path:inset(0)">path</p>'
+        '<p style="position:absolute;top:200px;clip:rect(0,90px,90px,0)">clip</p>'
+        '<div style="mask-image:linear-gradient(black,black)"><p>mask</p></div>'
+        '<p style="clip-path:inset(0)">fourth</p>',
+        '.b::before { content: "before" } .a::after { content: attr(data-n) }',
+    )
+    assert res["status"] == "ok", res["problems"]
+    generated, masked = res["notes"]
+    assert "::before" in generated and 'p "x", p "x"' in generated
+    assert all(f'"{word}"' in masked for word in ("path", "clip", "mask"))
+    assert "fourth" not in masked
+    assert "unmeasured" not in res["checks"]
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        '<input value="typed">',
+        '<input placeholder="hint">',
+        '<input type="submit" value="Send">',
+        "<textarea>typed</textarea>",
+        '<textarea placeholder="hint"></textarea>',
+        "<select><option>choice</option></select>",
+    ],
+    ids=["value", "placeholder", "button", "textarea", "textarea-placeholder", "select"],
+)
+def test_masked_form_text_gets_a_note(tmp_path: Path, field: str):
+    res = _check(tmp_path, f'<div style="clip-path:inset(0)">{field}</div>')
+    assert res["status"] == "ok", res["problems"]
+    assert any("clip-path" in note for note in res.get("notes", [])), res
+
+
+def test_masked_form_controls_without_text_get_no_note(tmp_path: Path):
+    res = _check(
+        tmp_path,
+        '<div style="clip-path:inset(0)"><input><input type="checkbox"><textarea></textarea>'
+        '<input type="submit" style="display:none" value="Send"><select></select></div>',
+    )
+    assert res["status"] == "ok" and "notes" not in res, res
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # Side by side on one line, further into each other than kerning goes.
+        _svg('<text y="80" font-size="60"><tspan x="20">A</tspan><tspan dx="-10">V</tspan></text>'),
+        # Two lines closer than 0.9em.
+        _svg('<text y="80" font-size="60"><tspan x="20">First</tspan>'
+             '<tspan x="20" dy="0.6em">Second</tspan></text>'),
+        _svg('<text y="80" font-size="60"><tspan data-qa-label="a" x="20">A</tspan>'
+             '<tspan data-qa-label="b" dx="-10">V</tspan></text>'),
+        # The first line stands in the <text> itself.
+        _svg('<text x="20" y="80" font-size="60">First<tspan x="20" dy="0.6em">Second</tspan></text>'),
+        _svg('<text x="20" y="80" font-size="60">First<tspan x="40" y="80">Second</tspan></text>'),
+        _svg('<g transform="rotate(8)"><text x="20" y="80" font-size="60">First'
+             '<tspan x="20" dy="0.6em">Second</tspan></text></g>'),
+        _svg('<text x="20" y="80" font-size="60"><tspan>Outer<tspan x="40" y="85">Inner</tspan>'
+             "</tspan></text>"),
+    ],
+    ids=["deep-kerning", "half-line", "explicit-spans", "text-and-span", "text-and-span-on-one-spot",
+         "turned-text-and-span", "nested-spans"],
+)
+def test_spans_of_one_text_keep_the_minimum_overlap(tmp_path: Path, body: str):
+    res = _check(tmp_path, body)
+    assert res["checks"]["label_overlaps"], res["problems"]
+
+
+_SAME_SPOT = '<tspan x="60" y="60">First span</tspan><tspan x="60" y="60">Second span</tspan>'
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        f'<g transform="rotate(30 100 100)"><text>{_SAME_SPOT}</text></g>',
+        f'<text transform="rotate(30 100 100)">{_SAME_SPOT}</text>',
+        f'<text style="transform:rotate(12deg)">{_SAME_SPOT}</text>',
+        f'<g transform="skewX(20)"><text>{_SAME_SPOT}</text></g>',
+        f'<g transform="translate(400 0) scale(-1 1)"><text>{_SAME_SPOT}</text></g>',
+        '<g transform="rotate(30 100 100)"><text><tspan data-qa-label="a" x="60" y="60">First'
+        '</tspan><tspan x="60" y="60">Second</tspan></text></g>',
+    ],
+    ids=["group", "attribute", "css", "skew", "flip", "explicit"],
+)
+def test_spans_drawn_on_one_spot_in_turned_text_are_reported(tmp_path: Path, content: str):
+    res = _check(tmp_path, _svg(content))
+    pairs = res["checks"]["label_overlaps"]
+    assert len(pairs) == 1 and pairs[0]["a"].startswith("tspan"), res["problems"]
+
+
+def test_explicit_spans_on_separate_lines_of_turned_text_are_clean(tmp_path: Path):
+    res = _check(
+        tmp_path,
+        _svg('<g transform="rotate(30 100 100)"><text><tspan data-qa-label="a" x="60" y="60">'
+             'A turned line of text</tspan><tspan data-qa-label="b" x="60" y="100">and another'
+             "</tspan></text></g>"),
+    )
+    assert res["passed"] is True, res["problems"]
+
+
+# Fonts large enough that 0.1em is far more than the 2px minimum.
+@pytest.mark.parametrize(
+    "spans",
+    [
+        '<tspan x="20">H</tspan><tspan dx="-16">H</tspan>',
+        '<tspan x="20">nn</tspan><tspan dx="-18">nn</tspan>',
+        '<tspan x="20" style="font-kerning:none">A</tspan><tspan dx="-16">V</tspan>',
+    ],
+    ids=["capitals", "lowercase", "no-kerning"],
+)
+@pytest.mark.parametrize("turn", ["", "rotate(8)"], ids=["level", "turned"])
+def test_large_spans_pushed_together_are_reported(tmp_path: Path, spans: str, turn: str):
+    res = _check(tmp_path, _svg(f'<text transform="{turn}" y="180" font-size="200">{spans}</text>'))
+    assert res["checks"]["label_overlaps"], res["problems"]
+
+
+@pytest.mark.parametrize(
+    "spans",
+    [
+        '<tspan x="20">H</tspan><tspan>H</tspan>',
+        '<tspan x="20">A</tspan><tspan dx="-8">V</tspan>',
+        '<tspan x="20" letter-spacing="-12">nn</tspan><tspan>nn</tspan>',
+    ],
+    ids=["natural", "kerned", "letter-spacing"],
+)
+def test_large_spans_as_typeset_are_clean(tmp_path: Path, spans: str):
+    res = _check(tmp_path, _svg(f'<text y="180" font-size="200">{spans}</text>'))
+    assert res["passed"] is True, res["problems"]
+
+
+@pytest.mark.parametrize(
+    ("body", "css"),
+    [
+        ('<div style="clip-path:inset(0)"><p class="g"></p></div>', '.g::before { content: "made" }'),
+        ('<div style="mask-image:linear-gradient(black,black)"><p class="g"></p></div>',
+         '.g::after { content: "made" }'),
+        ('<p class="g"></p>', '.g::before { content: "made"; clip-path: inset(0) }'),
+        ('<p class="g"></p>',
+         '.g::after { content: "made"; mask-image: linear-gradient(black,black) }'),
+        ('<p class="g"></p>',
+         '.g::before { content: "made"; position: absolute; clip: rect(0,90px,90px,0) }'),
+        ('<p class="g" style="visibility:hidden;clip-path:inset(0)"></p>',
+         '.g::before { content: "made"; visibility: visible }'),
+    ],
+    ids=["ancestor-clip", "ancestor-mask", "own-clip-path", "own-mask", "own-clip", "hidden-host"],
+)
+def test_masked_generated_text_gets_both_notes(tmp_path: Path, body: str, css: str):
+    res = _check(tmp_path, body, css)
+    assert res["status"] == "ok", res["problems"]
+    generated, masked = res["notes"]
+    assert "::before" in generated and "clip-path" in masked
+
+
+def test_a_smaller_word_does_not_take_the_height_of_a_larger_one(tmp_path: Path):
+    res = _check(
+        tmp_path,
+        '<h1 class="at" style="top:20px;line-height:80px"><span style="font-size:60px">Big</span> '
+        'small words here</h1>'
+        # Above the small words, level with the top of the large one.
+        '<div data-qa-label="badge" class="at" style="top:35px;left:170px;font-size:10px;'
+        'line-height:10px">badge</div>',
+    )
+    assert res["passed"] is True, res["problems"]
+
+
+def test_a_span_shifted_sideways_is_not_joined_to_its_line(tmp_path: Path):
+    res = _check(
+        tmp_path,
+        '<h1 class="at" style="top:20px">left <span style="position:relative;left:300px">right'
+        '</span></h1><div data-qa-label="badge" class="at" style="top:20px;left:150px">badge</div>',
+    )
+    assert res["passed"] is True, res["problems"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<div>plain text<p>a paragraph</p></div><span>a span</span>",
+        '<div style="display:flex;gap:9px"><span slot="named">slotted</span><p>next</p></div>',
+        '<my-card>custom <b slot="x">element</b></my-card><font-face>reserved name</font-face>',
+    ],
+    ids=["plain", "slot-attribute", "custom"],
+)
+def test_the_shadow_root_probe_leaves_the_card_as_drawn(tmp_path: Path, body: str):
+    require_chromium()
+    path = tmp_path / "card.html"
+    path.write_text(
+        f"<!doctype html><html><head><style>{_CSS}</style></head><body>{body}</body></html>",
+        encoding="utf-8",
+    )
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            page = browser.new_page(
+                viewport={"width": 600, "height": 600}, java_script_enabled=False
+            )
+            page.goto(path.as_uri())
+            before = page.screenshot()
+            checks = page.evaluate(
+                visual_qa._DOM_QA_JS, {"width": 600, "height": 600, "tolerance": 1.0}
+            )
+            assert checks["unchecked_content"] == []
+            assert page.screenshot() == before
+        finally:
+            browser.close()
+
+
+def test_decorative_and_hidden_generated_content_gets_no_note(tmp_path: Path):
+    res = _check(
+        tmp_path,
+        '<p class="one">x</p><p class="hid">x</p><p class="img">x</p>'
+        '<div style="clip-path:inset(0);width:9px;height:9px"></div>',
+        '.one::before { content: "•" } .hid::after { content: "secret"; visibility: hidden }'
+        ".img::before { content: linear-gradient(red, blue) }",
+    )
+    assert res["status"] == "ok" and "notes" not in res, res
+
+
+def test_empty_results_carry_the_new_check():
+    assert visual_qa._empty_dom_checks()["unchecked_content"] == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '<text x="20" y="40">First<tspan x="20" dy="1em">Second</tspan></text>',
+        '<text x="20" y="40">One <tspan>two <tspan font-weight="700">three</tspan> four</tspan> five</text>',
+        '<text x="20" y="40">E = mc<tspan dy="-0.4em" font-size="0.6em">2</tspan></text>',
+        # The box of a text of two lines is empty beside the short one.
+        '<text><tspan x="20" y="40">A long first line of text</tspan><tspan x="20" y="70">Short</tspan>'
+        '</text><text x="150" y="70">Badge</text>'
+        '<line x1="150" y1="66" x2="300" y2="66" stroke="red" transform="translate(80 0)"/>',
+    ],
+    ids=["next-line", "nested-in-one-line", "superscript", "beside-the-short-line"],
+)
+def test_a_text_and_its_own_spans_are_clean(tmp_path: Path, content: str):
+    res = _check(tmp_path, _svg(content))
+    assert res["passed"] is True, res["problems"]
+
+
+_CONNECTOR = '<line x1="20" y1="100" x2="480" y2="100" stroke="gray" stroke-width="6"/>'
+_ON_TOP = '<text x="250" y="107" text-anchor="middle">Build</text>'
+_FILLED = '<rect x="180" y="60" width="140" height="80" {}/>'
+_FADING = (
+    '<linearGradient id="g"><stop offset="0" stop-color="navy"/>'
+    '<stop offset="1" stop-color="navy" stop-opacity="{}"/></linearGradient>'
+)
+_BEHIND = '<div style="position:absolute;left:0;top:0">' + _svg(_CONNECTOR) + "</div>"
+_HTML_BOX = (
+    _BEHIND + '<div class="at" style="top:70px;left:180px;padding:15px;background:{}">'
+    "<span data-qa-label>Build</span></div>"
+)
+_CHIP = '<div data-qa-label class="at" style="top:70px;left:180px;padding:15px;background:white">Build</div>'
+
+
+@pytest.mark.parametrize(
+    ("body", "crossed"),
+    [
+        (_svg(_CONNECTOR + _FILLED.format('fill="white"') + _ON_TOP), False),
+        (_svg(_CONNECTOR + '<circle cx="250" cy="100" r="60" fill="white"/>' + _ON_TOP), False),
+        (_svg(_FADING.format(1) + _CONNECTOR + _FILLED.format('fill="url(#g)"') + _ON_TOP), False),
+        (_HTML_BOX.format("white"), False),
+        (_BEHIND + _CHIP, False),
+        (_BEHIND.replace('x2="480"', 'x2="180"') + _CHIP.replace(";background:white", ""), False),
+        (_svg(_CONNECTOR + _ON_TOP), True),
+        (_svg(_FILLED.format('fill="white"') + _CONNECTOR + _ON_TOP), True),
+        (_svg(_CONNECTOR + _FILLED.format('fill="none" stroke="black"') + _ON_TOP), True),
+        (_svg(_CONNECTOR + _FILLED.format('fill="white" fill-opacity="0.5"') + _ON_TOP), True),
+        (_svg(_CONNECTOR + f'<g opacity="0.9">{_FILLED.format("")}{_ON_TOP}</g>'), True),
+        (_svg(_FADING.format(0) + _CONNECTOR + _FILLED.format('fill="url(#g)"') + _ON_TOP), True),
+        # The box ends in the middle of the word, so the line shows behind the rest of it.
+        (_svg(_CONNECTOR + '<rect x="250" y="60" width="140" height="80" fill="white"/>' + _ON_TOP), True),
+        (_HTML_BOX.format("rgb(255 255 255 / 50%)"), True),
+        (_HTML_BOX.format("none"), True),
+        (_CHIP + _BEHIND, True),
+        (_svg(_CONNECTOR.replace("/>", ' stroke-dasharray="10 14"/>') + _FILLED.format('fill="white"')
+              + _ON_TOP), False),
+        (_svg(_CONNECTOR.replace("/>", ' stroke-dasharray="10 14"/>') + _ON_TOP), True),
+        # A thick line whose edge reaches into the letters.
+        (_svg(_CONNECTOR.replace('width="6"', 'width="30"') + _ON_TOP.replace('"107"', '"84"')), True),
+    ],
+    ids=[
+        "box", "circle", "gradient", "html-box", "own-background", "ends-at-the-edge",
+        "nothing-between", "line-above-box", "outline-only", "half-transparent", "faded-group",
+        "fading-gradient", "half-covered", "html-half-transparent", "html-no-background",
+        "line-above-own-background", "dashed-behind-box", "dashed", "touching-from-above",
+    ],
+)
+def test_a_line_crosses_text_only_where_it_is_seen(tmp_path: Path, body: str, crossed: bool):
+    """Flow charts draw their connectors first and the boxes with the text on top."""
+    res = _check(tmp_path, body)
+    assert bool(res["checks"]["line_label_collisions"]) is crossed, res["problems"]
+    assert res["passed"] is not crossed

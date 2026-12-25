@@ -424,10 +424,22 @@ howlwriter linkedin release-package --package-dir ./campaign --verify-only
 ```
 
 Optional Playwright DOM-QA checks, offline, viewport overflow, cut-off text (hidden or ellipsized
-by an element's overflow, or past the viewport), label overlaps, SVG line-label collisions, and SVG
-pill-box overlaps against polyline/path segments. An element without text of its own that is
-clipped inside the viewport is treated as decoration, so check images and drawings by eye. Card
-scripts are not run, and a card with a `<script>` element gets a note saying so.
+by an element's overflow, past the viewport, or too long for an input or textarea), label overlaps,
+SVG line-label collisions, and SVG pill-box overlaps against polyline/path segments. Labels are
+headings, `data-qa-label` elements and SVG text, `tspan` and `textPath`. They are compared by their
+drawn lines of text; a `data-qa-label` element also by its box, and a turned label by its bounding
+box only. The words of one `<text>` and its spans are compared with each other, in a turned `<text>`
+as they lie before the turn. They may meet sideways by 2px more than the font's kerning and negative
+letter spacing pull them together, or sit on lines about 0.9em or more apart. Other labels are not
+compared with their own ancestors. A line that passes behind a filled, opaque shape under the label,
+or behind the label's own background, does not cross it, and neither does one that ends at its edge.
+A rendered `iframe`, `frame`, `object`, `embed`, `canvas`, `video` or shadow root fails as
+`unchecked_content`, because nothing measured what it shows. A note names up to three elements with
+`::before` or `::after` text (two or more letters or digits, not counting CSS counters), and up to
+three with text under `clip-path`, `clip` or `mask`; notes do not change the status. An element
+without text of its own that is clipped inside the viewport is treated as decoration, so check images
+and drawings by eye. Also not judged: colours and contrast, very small text, and text covered by
+another element. Card scripts are not run, and a card with a `<script>` element gets a note saying so.
 
 The report's `status` is `passed`, `failed` or `not_executed`, and `passed` is true only for
 `passed`. `not_executed` means nothing failed, but HTML cards were given and not all of them were
