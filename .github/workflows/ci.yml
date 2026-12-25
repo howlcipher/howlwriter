@@ -171,7 +171,7 @@ jobs:
         with:
           repository: howlcipher/howlproof
           path: deps/howlproof
-          ref: a735cfe9f4ebc59ecd276fa454fc2be4a3864a44
+          ref: 709d7bcc61ad2ecb069d11da5de08ed06bbe2545
 
       - name: Install dependencies with pinned HowlProof
         run: |
