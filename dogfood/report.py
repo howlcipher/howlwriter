@@ -50,43 +50,9 @@ def _recompute(payload: dict, arm: str) -> dict:
     return analyze_batch(texts)
 
 
-def _recompute_ablation(payload: dict, arm: str) -> dict:
-    """Recompute an ablation arm from output and stored structural evidence."""
-    from metrics import analyze_batch, grouped_variation
-    from howlwriter.voice.corpus.features import DocumentFeatures
-
-    records = payload["generations"][arm]
-    texts = [
-        record["output"]
-        for record in records
-        if record.get("status") == "OK" and record.get("output")
-    ]
-    evidence = payload.get("structural_evidence") or {}
-    corpus = [
-        DocumentFeatures.from_dict(item)
-        for item in evidence.get("training_feature_vectors", [])
-    ]
-    professional = [
-        DocumentFeatures.from_dict(item)
-        for item in evidence.get("professional_feature_vectors", [])
-    ]
-    if not corpus:
-        raise ValueError(
-            "ablation artifact has no structural evidence; cannot verify diversity"
-        )
-    analysis = analyze_batch(
-        texts,
-        corpus_features=corpus,
-        context_features=professional,
-    )
-    analysis["variation"] = grouped_variation(records)
-    analysis["failed"] = sum(
-        1 for record in records if record.get("status") == "ERROR"
-    )
-    return analysis
-
-
 def report_per_piece_ablation() -> bool:
+    from metrics import analyze_stored_arm
+
     payload = _load("per_piece_ablation")
     if payload is None:
         print("## Per-piece structural ablation")
@@ -94,7 +60,7 @@ def report_per_piece_ablation() -> bool:
         return False
 
     arms = ("medium_only", "shared_band", "per_piece")
-    recomputed = {arm: _recompute_ablation(payload, arm) for arm in arms}
+    recomputed = {arm: analyze_stored_arm(payload, arm) for arm in arms}
     converged = {
         arm: len(recomputed[arm]["diversity"]["converged_dimensions"])
         for arm in arms
@@ -145,6 +111,8 @@ def report_per_piece_ablation() -> bool:
     print(
         "Converged dimension counts: "
         + ", ".join(f"{arm}={converged[arm]}" for arm in arms)
+        + ". Batches of the corpus's own passages: at most "
+        + str(max(recomputed[arm]["diversity"]["own_converged_dimensions"] for arm in arms))
         + "."
     )
     print()

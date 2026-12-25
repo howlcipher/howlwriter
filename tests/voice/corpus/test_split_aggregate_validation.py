@@ -410,8 +410,8 @@ def test_a_sufficient_context_slice_is_used_as_the_baseline():
 def test_a_large_length_gap_withholds_a_pass_rather_than_granting_one():
     """Short outputs against long corpus documents cannot earn a PASS.
 
-    The structural dimensions are dominated by length at that ratio, so a clean
-    sheet means the comparison was never in a position to detect anything.
+    The structural dimensions are dominated by length at that ratio, so none of
+    them is compared, in either direction.
     """
     corpus = [extract_features(synthetic_prose(i, paragraphs=40)) for i in range(10)]
     generated = [synthetic_prose(100 + i, paragraphs=2) for i in range(10)]
@@ -419,7 +419,8 @@ def test_a_large_length_gap_withholds_a_pass_rather_than_granting_one():
     result = compare(corpus, generated)
 
     assert result.verdict != PASS
-    assert any("much shorter than the corpus" in note for note in result.notes)
+    assert result.dimensions == []
+    assert any("only 0 of 10 corpus documents have a passage" in note for note in result.notes)
 
 
 def test_diversity_needs_enough_samples_to_say_anything():
@@ -448,7 +449,8 @@ def test_an_empty_corpus_vector_cannot_distort_the_baseline():
     assert clean.converged_dimensions == []
     assert polluted.verdict == clean.verdict
     assert polluted.converged_dimensions == []
-    assert any("no measurable text" in note for note in polluted.notes)
+    assert (clean.documents, polluted.documents) == (10, 10)
+    assert any("from 10 of 11 corpus documents" in note for note in polluted.notes)
     for a, b in zip(clean.dimensions, polluted.dimensions):
         assert a.corpus_variation == b.corpus_variation
 
@@ -457,7 +459,7 @@ def test_much_shorter_outputs_than_the_corpus_are_flagged_as_such():
     corpus = [extract_features(synthetic_prose(i, paragraphs=10)) for i in range(10)]
     snippets = [synthetic_prose(200 + i, paragraphs=1)[:120] for i in range(8)]
     result = compare(corpus, snippets)
-    assert any("much shorter than the corpus" in note for note in result.notes)
+    assert any("about the same length as the outputs" in note for note in result.notes)
 
 
 def test_generated_outputs_with_no_measurable_text_are_not_evaluated():

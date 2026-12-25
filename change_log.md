@@ -11,7 +11,11 @@ The root project marker identifies the canonical HowlWriter plan.
 * `howlwriter benchmark compare` no longer passes a run in which HowlWriter failed or a figure is missing.
 * A step that has no model is recorded as `CONFIGURATION_FAILURE`, no longer as `OUTPUT_WRITE_FAILURE`.
 * `howlwriter benchmark run` reports the stage times that the pipeline measured. They were fixed shares of the total before.
-* The twenty-prompt benchmark was repeated with a structural target per piece. Generated pieces still vary too little on 11 of 18 dimensions; `docs/voice-corpus.md` has the figures.
+* The twenty-prompt benchmark was repeated with a structural target per piece. Generated pieces still vary too little on 9 of 18 dimensions; `docs/voice-corpus.md` has the figures.
+* The check for generated pieces that are too much alike holds them to passages of the corpus of the same length. Whole documents of up to several thousand words were the yardstick for posts of 200 words before. A line of hashtags no longer counts as prose; it alone made two of the dimensions converge in the benchmark of 2026-12-25, whose figures are corrected. The benchmark scripts need the source documents of the voice for this and stop before the first model call if fewer than eight can be read.
+* `dogfood/per_piece_ablation_runner.py --evaluate` judges a stored run again without calling a model and keeps the earlier evaluation. Runs stored before this change need it before `dogfood/report.py` can show them.
+* `dogfood/benchmark_runner.py` judges by training documents only. Held-out, excluded and duplicate documents counted too before.
+* `dogfood/verify_report.py` no longer calls a complete benchmark inconsistent.
 * Tests run without a network. A slow service elsewhere no longer fails CI.
 * `dogfood/per_piece_ablation_runner.py --resume` calls the provider again for prompts that failed. A used-up quota no longer leaves gaps in the benchmark.
 * `howlwriter publish --to google-docs --update-doc ID --section "Name"` changes one section of a Google document and leaves the rest as it is. Headings, lists, bold, italic, struck-through text, code and links become formatting; tables, images and unchanged paragraphs with their comments stay. It shows the difference and sends nothing before a person agrees to exactly that. The extra `gdocs` now also installs `markdown-it-py`. Not yet tried on a real Google account.

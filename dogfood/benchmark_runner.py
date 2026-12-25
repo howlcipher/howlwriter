@@ -64,9 +64,9 @@ def _write(name: str, payload: dict) -> Path:
     return path
 
 
-def _corpus_features():
-    """Training-document feature vectors, for the diversity comparison."""
-    from howlwriter.voice.corpus.features import DocumentFeatures
+def _corpus_texts() -> list[str]:
+    """The training documents that the generated batches are judged by."""
+    from metrics import readable_training_texts
     from howlwriter.voice.corpus.store import VoiceStore
 
     store = VoiceStore(VOICE_NAME)
@@ -75,11 +75,15 @@ def _corpus_features():
             f"voice {VOICE_NAME!r} not found. Build it first with "
             f"`howlwriter voice build --name {VOICE_NAME} --source ...`"
         )
-    return [
-        DocumentFeatures.from_dict(entry["features"])
-        for entry in store.load_features().values()
-        if entry.get("features")
-    ]
+    return [item.text for item in readable_training_texts(store)[0]]
+
+
+def _judge(texts: list[str], corpus: list[str]) -> dict:
+    from metrics import analyze_batch
+    from howlwriter.voice.corpus.diversity import piece_lengths
+    from howlwriter.voice.corpus.passages import measured_passages
+
+    return analyze_batch(texts, corpus_features=measured_passages(corpus, piece_lengths(texts)))
 
 
 def _profile_reference() -> str:
@@ -170,12 +174,11 @@ def _run_prompt_suite(prompts: list[dict], arms: dict, label: str) -> dict:
 
 
 def _analyze(generations: dict[str, list[dict]], corpus) -> dict:
-    from metrics import analyze_batch
+    from metrics import generated_texts
 
     analysis = {}
     for arm, records in generations.items():
-        texts = [r["output"] for r in records if r.get("status") == "OK" and r.get("output")]
-        analysis[arm] = analyze_batch(texts, corpus_features=corpus)
+        analysis[arm] = _judge(generated_texts(records), corpus)
         analysis[arm]["attempted"] = len(records)
         analysis[arm]["failed"] = sum(1 for r in records if r.get("status") != "OK")
     return analysis
@@ -202,7 +205,7 @@ def run_structural() -> dict:
     """10.1 -- a fresh generation of the existing twenty prompts."""
     from dogfood_structural_variance_runner import PROMPTS
 
-    corpus = _corpus_features()
+    corpus = _corpus_texts()
     result = _run_prompt_suite(
         PROMPTS,
         {"medium_only": _medium_only, "full_howlwriter": _full_howlwriter},
@@ -225,7 +228,7 @@ def run_mixed() -> dict:
     """10.2 and 10.4 -- register flexibility and first-person preservation."""
     from dogfood_mixed_context_runner import PROMPTS
 
-    corpus = _corpus_features()
+    corpus = _corpus_texts()
     result = _run_prompt_suite(
         PROMPTS,
         {"medium_only": _medium_only, "full_howlwriter": _full_howlwriter},
@@ -259,7 +262,7 @@ def run_outline_progression() -> dict:
     from howlwriter.pipeline.howl import run_howl_pipeline
     from howlwriter.provenance.assemble import finalize
 
-    corpus = _corpus_features()
+    corpus = _corpus_texts()
     records = []
     started = time.time()
 
@@ -302,17 +305,12 @@ def run_outline_progression() -> dict:
             print(f"    FAILED: {type(exc).__name__}: {exc}")
         records.append(entry)
 
-    from metrics import analyze_batch
-
     payload = _envelope(
         "outline_progression",
         {
             "total_duration_seconds": round(time.time() - started, 2),
             "levels": records,
-            "analysis": analyze_batch(
-                [r["output"] for r in records if r.get("output")],
-                corpus_features=corpus,
-            ),
+            "analysis": _judge([r["output"] for r in records if r.get("output")], corpus),
         },
     )
     _write("outline_progression", payload)

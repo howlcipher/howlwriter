@@ -108,6 +108,37 @@ def synthetic_prose(seed: int, paragraphs: int = 6, topic: str = "systems") -> s
     return "\n\n".join(out)
 
 
+
+_SYLLABLES = "ba be bi do da fe ga ke la li lo ma mi no pa po ra re si ta ti va vo".split()
+#: Made-up words, a few of them frequent and most of them rare, as in real prose.
+_VOCABULARY = sorted({a + b + c for a in _SYLLABLES for b in _SYLLABLES for c in ("", "n", "rel")})
+random.Random(7).shuffle(_VOCABULARY)
+_FREQUENCY = [1 / (rank + 3) for rank in range(len(_VOCABULARY))]
+
+
+def authored_prose(seed: int, words: int) -> str:
+    """A document of about `words` words by one made-up author.
+
+    The seed sets the habits of this document (sentence and paragraph size,
+    brackets, questions), so documents differ as those of a real person do.
+    """
+    rng = random.Random(seed)
+    sentence, paragraph = rng.uniform(11, 24), rng.uniform(2.2, 6.5)
+    bracket, question = rng.choice([0, 0.03, 0.1]), rng.choice([0, 0.02, 0.08])
+    paragraphs, total = [], 0
+    while total < words:
+        block = []
+        for _ in range(max(1, round(rng.gauss(paragraph, paragraph / 3)))):
+            count = max(4, round(rng.gauss(sentence, sentence / 2.5)))
+            chosen = rng.choices(_VOCABULARY, _FREQUENCY, k=count)
+            total += len(chosen)
+            if rng.random() < bracket:
+                chosen[1] = f"({chosen[1]})"
+            block.append(" ".join(chosen).capitalize() + ("?" if rng.random() < question else "."))
+        paragraphs.append(" ".join(block))
+    return "\n\n".join(paragraphs)
+
+
 @pytest.fixture
 def corpus_dir(tmp_path: Path) -> Path:
     root = tmp_path / "corpus"

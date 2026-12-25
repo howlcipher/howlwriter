@@ -55,11 +55,11 @@ def main() -> int:
             False,
         ))
     else:
-        from report import _recompute_ablation
+        from metrics import analyze_stored_arm
 
         arms = ("medium_only", "shared_band", "per_piece")
         recomputed = {
-            arm: _recompute_ablation(ablation, arm)
+            arm: analyze_stored_arm(ablation, arm)
             for arm in arms
         }
         expected_records = ablation["total_prompts"] * ablation["repeats"]
@@ -150,12 +150,8 @@ def main() -> int:
         evidence = ablation.get("structural_evidence") or {}
         checks.append((
             "the ablation stores privacy-safe structural evidence for offline recomputation",
-            len(evidence.get("training_feature_vectors", []))
-            == ablation.get("corpus_evidence", {}).get("eligible_training_vectors")
-            and len(evidence.get("professional_feature_vectors", []))
-            == ablation.get("corpus_evidence", {}).get(
-                "professional_training_vectors"
-            ),
+            len(evidence.get("documents", []))
+            == ablation.get("corpus_evidence", {}).get("training_documents"),
         ))
 
     structural = _load("structural_variance_v2")

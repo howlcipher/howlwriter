@@ -10,6 +10,11 @@ The arms differ in exactly one layer:
 Every response is checkpointed immediately. Raw outputs are also written as
 individual Markdown files so an interrupted or partially failed run remains
 auditable and no successful generation is silently discarded.
+
+The pieces are judged by passages of the voice's training documents that are as
+long as they are. Those documents have to be readable: their text is read into
+memory, and only numbers about it are stored. `--evaluate` judges a stored run
+again and never calls a model.
 """
 
 from __future__ import annotations
@@ -28,7 +33,7 @@ sys.path.insert(0, str(DOGFOOD_DIR))
 sys.path.insert(0, str(DOGFOOD_DIR.parent / "src"))
 
 from dogfood_structural_variance_runner import PROMPTS  # noqa: E402
-from metrics import analyze_batch, grouped_variation  # noqa: E402
+from metrics import analyze_stored_arm, generated_texts, readable_training_texts  # noqa: E402
 
 from howlwriter.config.defaults import default_config  # noqa: E402
 from howlwriter.domain.document import Document  # noqa: E402
@@ -42,14 +47,10 @@ from howlwriter.integration.howlplane_bridge import (  # noqa: E402
     HowlPlaneWritingBridge,
     set_howlplane_bridge,
 )
-from howlwriter.voice.corpus.features import DocumentFeatures  # noqa: E402
+from howlwriter.voice.corpus.diversity import piece_lengths  # noqa: E402
+from howlwriter.voice.corpus.passages import TrainingText, measured_passages  # noqa: E402
 from howlwriter.voice.corpus.store import VoiceStore  # noqa: E402
 from howlwriter.voice.realization import derive_structural_realization  # noqa: E402
-from howlplane.control_plane.role_binding import (  # noqa: E402
-    RoleBinding,
-    RoleBindingRegistry,
-    RoleDispatcher,
-)
 
 ARMS = ("medium_only", "shared_band", "per_piece")
 SCHEMA = "howlwriter.structural_ablation/v1"
@@ -57,6 +58,8 @@ SCHEMA = "howlwriter.structural_ablation/v1"
 
 def _configure_provider(provider: str) -> None:
     """Bind every arm to the same provider through the same dispatcher."""
+    from howlplane.control_plane.role_binding import RoleBinding, RoleBindingRegistry, RoleDispatcher
+
     registry = RoleBindingRegistry()
     registry.register_binding(
         RoleBinding(domain="writing", role="humanizer", provider=provider)
@@ -142,41 +145,12 @@ def _generate(
     }
 
 
-def _eligible_corpus(
-    store: VoiceStore,
-) -> tuple[list[DocumentFeatures], list[DocumentFeatures]]:
-    sources = store.load_sources()
-    cached = store.load_features()
-    eligible = {
-        key
-        for key, source in sources.items()
-        if source.split == "train"
-        and source.inclusion in ("include", "include_low_weight")
-    }
-    ordered_keys = sorted(eligible)
-    corpus = [
-        DocumentFeatures.from_dict(cached[key]["features"])
-        for key in ordered_keys
-        if key in cached and isinstance(cached[key].get("features"), dict)
-    ]
-    professional = [
-        DocumentFeatures.from_dict(cached[key]["features"])
-        for key in ordered_keys
-        if key in cached
-        and sources[key].context == "professional"
-        and isinstance(cached[key].get("features"), dict)
-    ]
-    return corpus, professional
-
-
 def _new_payload(
     *,
     provider: str,
     repeats: int,
     target_words: int,
     seed_base: int,
-    corpus: list[DocumentFeatures],
-    professional: list[DocumentFeatures],
 ) -> dict[str, Any]:
     return {
         "schema": SCHEMA,
@@ -194,19 +168,8 @@ def _new_payload(
             "model": "PROVIDER_DID_NOT_REPORT_UNLESS_RECORDED_PER_CALL",
         },
         "voice": "local_profile",
-        "corpus_evidence": {
-            "eligible_training_vectors": len(corpus),
-            "professional_training_vectors": len(professional),
-            "raw_text_persisted": False,
-            "source_identity_persisted": False,
-        },
-        # Numeric/categorical structural measurements make report verification
-        # self-contained without persisting the private profile name, paths, or
-        # source keys. Structural statistics are the permitted evidence here.
-        "structural_evidence": {
-            "training_feature_vectors": [item.to_dict() for item in corpus],
-            "professional_feature_vectors": [item.to_dict() for item in professional],
-        },
+        "corpus_evidence": {},
+        "structural_evidence": {},
         "arm_definitions": {
             "medium_only": "mode rules; no personal voice profile",
             "shared_band": "mode rules plus prior corpus-wide shared-band voice",
@@ -226,28 +189,32 @@ def _record_exists(
     )
 
 
-def _refresh_analysis(
-    payload: dict[str, Any],
-    corpus: list[DocumentFeatures],
-    professional: list[DocumentFeatures],
+def _evaluate(
+    payload: dict[str, Any], texts: list[TrainingText], left_out: dict[str, int]
 ) -> None:
-    for arm in ARMS:
-        records = payload["generations"][arm]
-        texts = [
-            record["output"]
-            for record in records
-            if record.get("status") == "OK" and record.get("output")
-        ]
-        analysis = analyze_batch(
-            texts,
-            corpus_features=corpus,
-            context_features=professional,
-        )
-        analysis["failed"] = sum(
-            1 for record in records if record.get("status") == "ERROR"
-        )
-        analysis["variation"] = grouped_variation(records)
-        payload["analysis"][arm] = analysis
+    """Judge every arm by passages of the corpus that are as long as its pieces.
+
+    The measurements of the passages go into the artifact, so a report can be
+    checked from it alone. Numbers are the permitted evidence here: no text, no
+    profile name, no path and no source key. An earlier evaluation is kept.
+    """
+    parts = ("corpus_evidence", "structural_evidence", "analysis", "central_success_test")
+    earlier = {part: payload[part] for part in parts if payload.get(part)}
+    pieces = [text for arm in ARMS for text in generated_texts(payload["generations"][arm])]
+    measured = measured_passages([item.text for item in texts], piece_lengths(pieces))
+    payload["corpus_evidence"] = {
+        "training_documents": len(texts),
+        "left_out": left_out,
+        "raw_text_persisted": False,
+        "source_identity_persisted": False,
+    }
+    payload["structural_evidence"] = {
+        "documents": [
+            {"context": item.context, "passages": [passage.to_dict() for passage in passages]}
+            for item, passages in zip(texts, measured)
+        ],
+    }
+    payload["analysis"] = {arm: analyze_stored_arm(payload, arm) for arm in ARMS}
     converged = {
         arm: len(
             payload["analysis"][arm]
@@ -267,6 +234,31 @@ def _refresh_analysis(
             and converged["per_piece"] < converged["shared_band"]
         ),
     }
+    if earlier.get("analysis") not in (None, payload["analysis"]):
+        payload.setdefault("earlier_evaluations", []).append(earlier)
+
+
+def _print_result(payload: dict[str, Any]) -> None:
+    """The verdicts, and per dimension how much the pieces vary compared with real passages."""
+    results = [payload["analysis"][arm]["diversity"] for arm in ARMS]
+    print(f"{'':36s}" + "".join(f"{arm:>13s}" for arm in ARMS))
+    print(f"{'verdict':36s}" + "".join(f"{r['verdict']:>13s}" for r in results))
+    print(f"{'converged dimensions':36s}" + "".join(f"{len(r['converged_dimensions']):13d}" for r in results))
+    print(f"{'in batches of real passages, at most':36s}" + "".join(
+        f"{r['own_converged_dimensions']:13d}" for r in results))
+    for rows in zip(*(r["dimensions"] for r in results)):
+        cells = [
+            ("-" if row["ratio"] is None else f"{row['ratio']:.2f}", "*" if row["converged"] else " ")
+            for row in rows
+        ]
+        print(f"{rows[0]['name']:36s}" + "".join(f"{ratio:>12s}{mark}" for ratio, mark in cells))
+    print(
+        "Variation of the pieces divided by that of real passages of the same length.\n"
+        "* = converged, - = real passages barely vary here either."
+    )
+    corpus = payload["corpus_evidence"]
+    left_out = ", ".join(f"{count} {reason}" for reason, count in corpus["left_out"].items())
+    print(f"Training documents read: {corpus['training_documents']}. Left out: {left_out or 'none'}.")
 
 
 def _validate_resume(
@@ -304,11 +296,17 @@ def run(args: argparse.Namespace) -> int:
     if not store.exists():
         raise RuntimeError("requested local voice profile does not exist")
 
-    profile_path = str(store.directory / "profile.json")
-    corpus, professional = _eligible_corpus(store)
-    if len(corpus) < 2:
-        raise RuntimeError("fewer than two eligible training structural vectors")
+    if args.evaluate and not report_path.is_file():
+        raise SystemExit(f"no stored run in {output_dir}")
+    texts, left_out = readable_training_texts(store)
+    if args.evaluate:
+        payload = json.loads(report_path.read_text(encoding="utf-8"))
+        _evaluate(payload, texts, left_out)
+        _atomic_json(report_path, payload)
+        _print_result(payload)
+        return 0
 
+    profile_path = str(store.directory / "profile.json")
     _configure_provider(args.provider)
     if args.resume and report_path.is_file():
         payload = json.loads(report_path.read_text(encoding="utf-8"))
@@ -327,8 +325,6 @@ def run(args: argparse.Namespace) -> int:
             repeats=args.repeats,
             target_words=args.target_words,
             seed_base=args.seed_base,
-            corpus=corpus,
-            professional=professional,
         )
 
     started = time.monotonic()
@@ -390,7 +386,6 @@ def run(args: argparse.Namespace) -> int:
                     time.monotonic() - call_started, 3
                 )
                 payload["generations"][arm].append(record)
-                _refresh_analysis(payload, corpus, professional)
                 payload["elapsed_seconds"] = round(
                     time.monotonic() - started, 3
                 )
@@ -398,8 +393,9 @@ def run(args: argparse.Namespace) -> int:
 
     payload["completed_at"] = datetime.now(timezone.utc).isoformat()
     payload["elapsed_seconds"] = round(time.monotonic() - started, 3)
-    _refresh_analysis(payload, corpus, professional)
+    _evaluate(payload, texts, left_out)
     _atomic_json(report_path, payload)
+    _print_result(payload)
     failures = sum(
         analysis.get("failed", 0) for analysis in payload["analysis"].values()
     )
@@ -435,6 +431,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument(
+        "--evaluate",
+        action="store_true",
+        help="judge the run stored in --output-dir again; calls no model",
+    )
     args = parser.parse_args(argv)
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")

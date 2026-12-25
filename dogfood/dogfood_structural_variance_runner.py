@@ -27,8 +27,10 @@ from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import WritingRole
 from howlwriter.linting.engine import LintEngine
 from howlwriter.voice.corpus import diversity as diversity_stage
-from howlwriter.voice.corpus.features import DocumentFeatures, extract_features
+from howlwriter.voice.corpus.features import extract_features
+from howlwriter.voice.corpus.passages import measured_passages
 from howlwriter.voice.corpus.store import VoiceStore
+from metrics import readable_training_texts
 
 DOGFOOD_DIR = Path(__file__).resolve().parent
 RESULTS_DIR = DOGFOOD_DIR / "structural_variance_experiment_results"
@@ -369,28 +371,8 @@ def main():
         raise RuntimeError("Local voice 'william' not found. Please ensure voice is built.")
 
     profile_path = str(store.directory / "profile.json")
-    sources = store.load_sources()
-    raw_feats = store.load_features()
-
-    included_train_keys = {
-        k for k, r in sources.items()
-        if r.inclusion == "include" and r.split == "train"
-    }
-    corpus_features = [
-        DocumentFeatures.from_dict(raw_feats[k]["features"])
-        for k in included_train_keys if k in raw_feats and "features" in raw_feats[k]
-    ]
-    print(f"Loaded {len(corpus_features)} training corpus feature vectors for 'william'.")
-
-    pro_keys = {
-        k for k, r in sources.items()
-        if r.inclusion == "include" and r.split == "train" and r.context == "professional"
-    }
-    pro_features = [
-        DocumentFeatures.from_dict(raw_feats[k]["features"])
-        for k in pro_keys if k in raw_feats and "features" in raw_feats[k]
-    ]
-    print(f"Professional context slice contains {len(pro_features)} feature vectors.\n")
+    texts, _ = readable_training_texts(store)
+    print(f"Read {len(texts)} training documents of 'william'.\n")
 
     baseline_results = []
     medium_results = []
@@ -475,20 +457,14 @@ def main():
     full_stats = compute_batch_stats(full_texts)
 
     # Compute diversity comparisons
-    div_base = diversity_stage.compare(
-        corpus_features,
-        base_texts,
-        context_corpus_features=pro_features if len(pro_features) >= 2 else None,
+    batches = (base_texts, med_texts, full_texts)
+    corpus = measured_passages(
+        [item.text for item in texts],
+        diversity_stage.piece_lengths([text for batch in batches for text in batch]),
     )
-    div_med = diversity_stage.compare(
-        corpus_features,
-        med_texts,
-        context_corpus_features=pro_features if len(pro_features) >= 2 else None,
-    )
-    div_full = diversity_stage.compare(
-        corpus_features,
-        full_texts,
-        context_corpus_features=pro_features if len(pro_features) >= 2 else None,
+    professional = [passages for item, passages in zip(texts, corpus) if item.context == "professional"]
+    div_base, div_med, div_full = (
+        diversity_stage.compare(corpus, batch, context_corpus_features=professional) for batch in batches
     )
 
     # Check structural symmetry rule matches across Full HowlWriter outputs
