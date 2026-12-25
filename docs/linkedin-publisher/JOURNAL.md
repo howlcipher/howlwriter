@@ -362,3 +362,28 @@ Operational lessons recorded from the V2 build:
    symlink; run pytest with uv's Python 3.14 and `PYTHONNOUSERSITE=1` to avoid a broken
    user-site `langsmith` pytest plugin.
 
+## 2026-12-24: Campaign visual QA and release packaging finished
+
+`howlwriter linkedin visual-qa` and `howlwriter linkedin release-package` now cover what the
+V2 build did by hand. The package is sealed last, after every report exists, and an untouched
+copy and several tampered copies are verified before the command reports success.
+`ALL_POSTS.md` and the word counts in the calendar are generated from the posts. No real
+campaign has been packaged with these commands yet.
+
+Behaviour to know when returning to an older package:
+
+- `--verify-only` also judges a visual QA report that the manifest does not list.
+- A package sealed earlier can report `DERIVED_DOC_DRIFT` when one of its posts has to be
+  fenced in `ALL_POSTS.md`. Run it once with `--generate-docs`.
+- Outputs of `visual-qa` may not lie inside the package's `media/` or `html/` folders. Move
+  previews and contact sheets of earlier runs out of them.
+
+Lessons:
+
+1. **Boxes are not what a reader sees.** Checks on element boxes and font boxes refused 21 of
+   45 good cards in a review and passed several broken ones. The check now compares the ink of
+   letters, and counts a line only where it is painted and visible.
+2. **Collect cards in both directions.** Every rule was tuned against a set of good and bad
+   cards, looked at by eye first. A rule that only has bad examples grows false alarms.
+3. **Say what was not judged.** Everything the check cannot measure ends up in a problem or a
+   note, so that a pass never hides it. The README lists the limits.
