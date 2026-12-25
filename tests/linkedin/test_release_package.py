@@ -843,3 +843,53 @@ def test_public_path_helpers(tmp_path: Path):
     (tmp_path / "f").write_text("x", encoding="utf-8")
     with pytest.raises(ValueError, match="through a file"):
         resolve_writable_inside(tmp_path, "f/b")
+
+
+def _one_post_doc(tmp_path: Path, text: str) -> str:
+    (tmp_path / "a.txt").write_text(text, encoding="utf-8")
+    (tmp_path / "b.txt").write_text("Second post.", encoding="utf-8")
+    specs = [CampaignPostSpec(id="p1", post_path="a.txt"), CampaignPostSpec(id="p2", post_path="b.txt")]
+    return render_all_posts_markdown(tmp_path, specs)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "```",
+        "   ~~~~ python",
+        "<!-- note",
+        "<script>",
+        "<PRE>",
+        "<style",
+        "<textarea>",
+        "<?php",
+        "<!DOCTYPE",
+        "## p9",
+        "#",
+        "###### deep",
+    ],
+)
+def test_a_post_that_opens_a_block_is_fenced(tmp_path: Path, line: str):
+    text = f"Look:\n{line}\nEnd with ````` inside."
+    assert f"\n\n``````text\n{text}\n``````\n\n---\n" in _one_post_doc(tmp_path, text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["#tea and #code", "Use `x` and ``y``.", "    ok\n    ```", "a ``` b", "####### seven", "a < b <3"],
+)
+def test_an_ordinary_post_keeps_its_look(tmp_path: Path, text: str):
+    # The body is stripped, so only the first line loses its indent.
+    assert f"\n\n{text.strip()}\n\n---\n" in _one_post_doc(tmp_path, text)
+
+
+def test_drift_of_a_fenced_document_is_still_noticed(tmp_path: Path):
+    (tmp_path / "a.txt").write_text("```\nunclosed", encoding="utf-8")
+    specs = [CampaignPostSpec(id="p1", post_path="a.txt")]
+    assert seal_and_verify_campaign(tmp_path, specs, generate_docs=True)["ok"]
+    doc = tmp_path / "ALL_POSTS.md"
+    assert "````text\n```\nunclosed\n````\n" in doc.read_text(encoding="utf-8")
+    assert seal_and_verify_campaign(tmp_path, specs, verify_only=True)["ok"]
+    doc.write_text(doc.read_text(encoding="utf-8").replace("unclosed", "changed"), encoding="utf-8")
+    result = seal_and_verify_campaign(tmp_path, specs, verify_only=True)
+    assert "DERIVED_DOC_DRIFT: ALL_POSTS.md" in result["errors"]

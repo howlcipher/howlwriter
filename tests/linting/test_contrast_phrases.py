@@ -126,3 +126,31 @@ def test_new_forms_add_no_lint_findings():
 def test_lint_expressions_keep_their_matches(text, phrase):
     found = _NOT_X_BUT_Y.search(text) or _FORMULAIC_CONTRAST.search(text)
     assert found is not None and found.group(0) == phrase
+
+
+@pytest.mark.parametrize(
+    "word",
+    "all much many every everyone everybody everything everywhere everyday everytime "
+    "enough always often long until before yet".split(),
+)
+def test_quantifiers_and_time_words_after_not_are_not_a_contrast(word):
+    assert contrast_phrases(f"Unfortunately, not {word} tests pass.") == []
+
+
+def test_ordinary_sentences_pass_and_a_real_contrast_still_matches():
+    assert contrast_phrases("Unfortunately, not all tests pass.") == []
+    assert contrast_phrases("Today, not much happened.") == []
+    assert contrast_phrases("It is a tool, not a toy") == ["It is a tool, not a toy"]
+    assert contrast_phrases("It is a tool, not allspice.")
+
+
+def test_a_long_not_only_but_also_is_found():
+    text = f"It is not only {'x' * 380} but also safer."
+    assert contrast_phrases(text) == [f"not only {'x' * 380} but also"]
+
+
+@pytest.mark.parametrize("text", [("not only a " * 50_000)[:500_000], "not only" + " " * 500_000])
+def test_the_wider_gap_stays_linear(text):
+    started = time.perf_counter()
+    list(_FORMULAIC_CONTRAST.finditer(text))
+    assert time.perf_counter() - started < 2.0

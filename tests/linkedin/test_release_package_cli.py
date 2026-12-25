@@ -581,3 +581,154 @@ def test_command_imports_no_private_release_names():
         if name.startswith("_")
         and getattr(value, "__module__", "") == "howlwriter.linkedin.release_package"
     ]
+
+
+# 13. The tool's own report
+
+_OWN_REPORT = "VERIFICATION/visual_qa_report.json"
+
+
+def _spec_for(campaign: Campaign) -> Path:
+    spec = campaign.tmp / "spec.json"
+    keys = ("id", "post_path", "media_path", "alt_text_path")
+    spec.write_text(json.dumps([{key: e[key] for key in keys} for e in campaign.entries()]), "utf-8")
+    return spec
+
+
+def test_a_failed_qa_report_is_not_sealed_by_the_next_run(campaign: Campaign):
+    campaign.add("Body.", image=True)
+    campaign.release("--from-repo")
+    tiny = campaign.pkg / "media" / "tiny.png"
+    tiny.write_bytes(_png_bytes(10, 10))
+    spec = _spec_for(campaign)
+    campaign.release("--spec", str(spec), "--visual-qa", expect=3)
+    result = campaign.release("--spec", str(spec), expect=3)
+    assert f"REPORT_NOT_PASSED: {_OWN_REPORT}" in _errors(result)
+    assert f"run again with --visual-qa, or delete {_OWN_REPORT}" in _errors(result)
+    assert not campaign.manifest.exists()
+
+    (campaign.pkg / _OWN_REPORT).unlink()
+    assert campaign.release("--spec", str(spec))["sealed"]
+
+
+def test_a_passing_qa_report_stays_accepted_until_it_is_outdated(campaign: Campaign):
+    campaign.add("Post with a card.", image=True)
+    campaign.release("--from-repo", "--visual-qa")
+    result = campaign.release("--from-repo")
+    assert [r["path"] for r in result["reports"]] == [_OWN_REPORT]
+    assert campaign.release("--verify-only")["ok"]
+
+    card = next((campaign.pkg / "media").iterdir())
+    spec = _spec_for(campaign)
+    card.write_bytes(_png_bytes(800, 1000, (1, 2, 3)))
+    result = campaign.release("--spec", str(spec), expect=3)
+    assert "REPORT_OUTDATED" in _errors(result) and "--visual-qa" in _errors(result)
+    assert campaign.release("--spec", str(spec), "--visual-qa")["sealed"]
+
+
+def test_verify_only_judges_an_unrecorded_qa_report(campaign: Campaign):
+    campaign.add("Body.")
+    report = campaign.pkg / _OWN_REPORT
+    report.parent.mkdir(parents=True)
+    report.write_text('{"passed": true}', encoding="utf-8")
+    campaign.release("--from-repo")
+    manifest = json.loads(campaign.manifest.read_text(encoding="utf-8"))
+    # As a version that did not judge the report would have sealed it.
+    report.write_text('{"passed": false}', encoding="utf-8")
+    data = report.read_bytes()
+    manifest["files"][_OWN_REPORT] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    manifest["reports"] = []
+    campaign.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+    result = campaign.release("--verify-only", expect=3)
+    assert f"REPORT_NOT_PASSED: {_OWN_REPORT}" in _errors(result)
+
+
+# 14. Text that cannot be read or printed
+
+
+@pytest.mark.parametrize("which", ["post.txt", "alt.txt", "spec.json"])
+def test_a_file_that_is_not_utf8_is_named(campaign: Campaign, which: str):
+    campaign.pkg.mkdir()
+    (campaign.pkg / "post.txt").write_text("Caf\u00e9.", encoding="utf-8")
+    (campaign.pkg / "alt.txt").write_text("A card.", encoding="utf-8")
+    (campaign.pkg / "card.png").write_bytes(_png_bytes(800, 1000))
+    spec = campaign.tmp / "spec.json"
+    entry = {"id": "A", "post_path": "post.txt", "media_path": "card.png", "alt_text_path": "alt.txt"}
+    spec.write_text(json.dumps([entry]), encoding="utf-8")
+    assert campaign.release("--spec", str(spec))["sealed"]
+
+    target = spec if which == "spec.json" else campaign.pkg / which
+    target.write_bytes(b"Caf\xe9.")
+    captured = campaign.text("--spec", str(spec), expect=1)
+    message = captured.err.strip()
+    assert which in message and "not UTF-8" in message and "codec" not in message
+    assert len(message.splitlines()) == 1
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_a_file_name_that_is_not_utf8_reaches_the_real_refusal(campaign: Campaign, as_json: bool):
+    campaign.add("Body.")
+    stray = campaign.pkg / "POSTS" / os.fsdecode(b"caf\xe9.txt")
+    stray.parent.mkdir(parents=True)
+    stray.write_text("x", encoding="utf-8")
+    if as_json:
+        out = _errors(campaign.release("--from-repo", expect=3))
+    else:
+        out = campaign.text("--from-repo", expect=3).out
+    assert "LEFTOVER_FILES" in out and "caf\\udce9.txt" in out
+
+
+def test_a_file_name_that_is_not_utf8_passes_through_visual_qa(campaign: Campaign):
+    campaign.add("Body.", image=True)
+    campaign.release("--from-repo")
+    spec = _spec_for(campaign)
+    (campaign.pkg / "media" / os.fsdecode(b"caf\xe9.png")).write_bytes(_png_bytes(800, 1000))
+    assert campaign.release("--spec", str(spec), "--visual-qa")["sealed"]
+    assert campaign.release("--spec", str(spec))["sealed"]
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_a_byte_order_mark_is_accepted_in_spec_and_report(campaign: Campaign, passed: bool):
+    campaign.pkg.mkdir()
+    (campaign.pkg / "a.txt").write_text("Body.", encoding="utf-8")
+    (campaign.pkg / "check.json").write_text(json.dumps({"passed": passed}), encoding="utf-8-sig")
+    spec = campaign.tmp / "spec.json"
+    spec.write_text(json.dumps([{"id": "A", "post_path": "a.txt"}]), encoding="utf-8-sig")
+    result = campaign.release(
+        "--spec", str(spec), "--require-report", "check.json", expect=0 if passed else 3
+    )
+    assert passed or "REPORT_NOT_PASSED: check.json says passed=false" in _errors(result)
+
+
+@pytest.mark.parametrize("url", ["https://example.com/a\n## p9", "https://example.com/\x1b", "a\u2028b"])
+def test_control_characters_in_a_url_are_refused(campaign: Campaign, url: str):
+    campaign.pkg.mkdir()
+    (campaign.pkg / "a.txt").write_text("Body.", encoding="utf-8")
+    spec = campaign.tmp / "spec.json"
+    entry = {"id": "A", "post_path": "a.txt", "urls": [url]}
+    spec.write_text(json.dumps([entry]), encoding="utf-8")
+    captured = campaign.text("--spec", str(spec), expect=1)
+    assert "urls must not contain control characters" in captured.err
+    spec.write_text(json.dumps([{**entry, "urls": ["https://example.com/caf\u00e9"]}]), "utf-8")
+    assert campaign.release("--spec", str(spec))["sealed"]
+
+
+# 15. Ctrl-C
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_ctrl_c_is_one_line_and_exit_130(campaign: Campaign, monkeypatch, as_json: bool):
+    def interrupted(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    campaign.add("Body.")
+    monkeypatch.setattr(linkedin_command, "preflight_campaign", interrupted)
+    argv = ["--repo", str(campaign.repo), "release-package", "--package-dir", str(campaign.pkg)]
+    captured = _cli(
+        campaign.capsys, *argv, "--from-repo", *(["--json"] if as_json else []), expect=130
+    )
+    assert captured.err == "interrupted\n"
+    if as_json:
+        assert check_envelope(json.loads(captured.out), "release-package", "failed") is None
+    else:
+        assert captured.out == ""
