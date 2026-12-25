@@ -18,6 +18,7 @@ import stat
 import struct
 import uuid
 import zlib
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import unquote, urlsplit
@@ -400,6 +401,19 @@ _DOM_QA_JS = r"""
     return t0 <= t1;
   }
 
+  // Measure the card as it ends up: entry animations finished, endless ones at their base state.
+  function settle() {
+    for (const animation of document.getAnimations()) {
+      try {
+        if (animation.effect.getComputedTiming().endTime === Infinity) animation.cancel();
+        else animation.finish();
+      } catch (_err) {
+        animation.cancel();
+      }
+    }
+  }
+  settle();
+
   const docEl = document.documentElement;
   const SVG_NS = "http://www.w3.org/2000/svg";
   const rootStyle = window.getComputedStyle(docEl);
@@ -652,17 +666,44 @@ _DOM_QA_JS = r"""
     }
   }
 
+  // Chromium draws no letter that falls off its path, and gives it an empty box. This covers
+  // startOffset, text-anchor, pathLength, textLength and a path that is not there.
+  function undrawnLetters(el) {
+    let text = el.textContent.replace(/\s+/g, " ");
+    const count = el.getNumberOfChars();
+    if (count < text.length) text = text.trimStart();
+    let lost = 0;
+    for (let i = 0; i < count; i++) {
+      const box = el.getExtentOfChar(i);
+      if (text[i] !== " " && !box.x && !box.y && !box.width && !box.height) lost++;
+    }
+    return lost;
+  }
+  const shortPaths = new Set();
+  for (const el of document.querySelectorAll("textPath")) {
+    if (el.namespaceURI !== SVG_NS || !isRendered(el)) continue;
+    const lost = undrawnLetters(el);
+    if (!lost) continue;
+    shortPaths.add(el);
+    clipped_text.push({
+      element: describeEl(el),
+      detail: `does not fit on its path, ${lost} character(s) are not drawn`,
+    });
+  }
+
   const overflow = [];
   const excused = [];
   for (const el of document.querySelectorAll(svgDocument ? "*" : "body, body *")) {
     if (!isRendered(el)) continue;
+    // Reported above; where its undrawn letters are said to be means nothing.
+    if (el.namespaceURI === SVG_NS && shortPaths.has(el.closest("textPath"))) continue;
     if (el.localName === "input" || el.localName === "textarea") addFieldLoss(el);
     const texts = textRects(el);
+    const lost = {};
     if (texts.length) {
       const chain = clippers(el, true);
       const turned = chain.filter((c) => c !== viewportSource && isTurned(c));
       const bounds = clipBounds(chain.filter((c) => !turned.includes(c)));
-      const lost = {};
       addTextLoss(el, {
         minX: Math.max(bounds.minX, 0), maxX: Math.min(bounds.maxX, width),
         minY: Math.max(bounds.minY, 0), maxY: Math.min(bounds.maxY, height),
@@ -686,7 +727,8 @@ _DOM_QA_JS = r"""
       rect.right > width + tolerance ||
       rect.bottom > height + tolerance
     ) {
-      if (!texts.length) {
+      // Clipped inside the card with all of its own text left: decoration.
+      if (!Object.keys(lost).length && !fieldText(el)) {
         const bounds = clipBounds(clippers(el, false));
         const left = Math.max(rect.left, bounds.minX), right = Math.min(rect.right, bounds.maxX);
         const top = Math.max(rect.top, bounds.minY), bottom = Math.min(rect.bottom, bounds.maxY);
@@ -740,6 +782,7 @@ _DOM_QA_JS = r"""
     if (styles[i] === null) el.removeAttribute("style");
     else el.setAttribute("style", styles[i]);
   });
+  settle();  // showing an element again starts its animations anew
   overflow.unshift(...documentOverflow);
 
   // Screen rectangles of a turned label are only its bounding box.
@@ -1131,6 +1174,43 @@ _DOM_QA_JS = r"""
     .filter((el) => EMBEDDED.has(el.localName) || el.shadowRoot || hasClosedRoot(el))
     .map((el) => ({ element: describeEl(el) }));
 
+  // What a <use> draws cannot be measured, so text there is unchecked. A target that is not
+  // there, or in another file that was not drawn, is an icon missing on the card.
+  function useProblem(use, nested, seen) {
+    const href = use.href.baseVal;
+    const [address, ...fragment] = href.split("#");
+    const local = href && (!address ||
+      new URL(address, document.baseURI).href === document.URL.split("#")[0]);
+    if (!local) {
+      const box = !nested && href ? use.getBBox() : null;
+      return box && (box.width || box.height) ? null : "missing";
+    }
+    const id = fragment.join("#");
+    let target = document.getElementById(id);
+    if (!target) {
+      try {
+        target = document.getElementById(decodeURIComponent(id));
+      } catch (_err) { /* not percent-encoded */ }
+    }
+    if (!target) return "missing";
+    if (seen.has(target)) return null;
+    seen.add(target);
+    const inside = [target, ...target.querySelectorAll("*")];
+    if (inside.some((n) => ["text", "foreignObject"].includes(n.localName) && n.textContent.trim())) {
+      return "text";
+    }
+    const problems = inside.filter((n) => n.localName === "use").map((n) => useProblem(n, true, seen));
+    return problems.find(Boolean) || null;
+  }
+  const missing_uses = [];
+  for (const el of everything) {
+    if (el.localName !== "use" || el.namespaceURI !== SVG_NS || !isRendered(el)) continue;
+    const problem = useProblem(el, false, new Set());
+    const element = `use href="${el.href.baseVal}"`;
+    if (problem === "text") unchecked_content.push({ element: `${element} (draws text)` });
+    if (problem === "missing") missing_uses.push({ element });
+  }
+
   return {
     overflow,
     label_overlaps,
@@ -1138,6 +1218,7 @@ _DOM_QA_JS = r"""
     pill_polyline_overlaps,
     clipped_text,
     unchecked_content,
+    missing_uses,
     unmeasured,
   };
 }
@@ -1437,6 +1518,28 @@ def _svg_canvas(root: ElementTree.Element) -> tuple[float, float] | None:
     return (sides[0], sides[1]) if min(sides) > 0 else None
 
 
+class _ViewportMeta(HTMLParser):
+    """The content of the last viewport meta tag; comments and scripts are not tags."""
+
+    content = ""
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "meta" and (values.get("name") or "").lower() == "viewport":
+            self.content = values.get("content") or ""
+
+
+def _stated_size(data: bytes) -> tuple[int, int] | None:
+    """The size an HTML card states as plain numbers in its viewport meta tag, else None."""
+    meta = _ViewportMeta()
+    meta.feed(data.decode("utf-8", "replace"))
+    pairs = dict(re.findall(r"([\w-]+)\s*=\s*([^\s,;]+)", meta.content.lower()))
+    sides = [pairs.get("width", ""), pairs.get("height", "")]
+    if not all(re.fullmatch(r"[0-9]{3,4}", side) and 200 <= int(side) <= 4000 for side in sides):
+        return None
+    return int(sides[0]), int(sides[1])
+
+
 def pillow_available() -> bool:
     """Return True when Pillow's Image and ImageDraw modules are available."""
     return Image is not None and ImageDraw is not None
@@ -1618,6 +1721,15 @@ def _check_assets(page: Any, card: Path, root: Path, fonts: set[Path], refused_f
     return problems
 
 
+def _is_one_flat_colour(page: Any, blank: Any) -> bool:
+    """Whether the card looks like a page that only has the colour of its top left corner."""
+    corner = page.screenshot(animations="disabled", clip={"x": 0, "y": 0, "width": 1, "height": 1})
+    row = zlib.decompress(b"".join(data for tag, data, _ in _png_chunks(corner) if tag == b"IDAT"))
+    colour = "rgb({}, {}, {})".format(*row[1:4])  # after the row's filter byte
+    blank.evaluate("(colour) => { document.documentElement.style.background = colour; }", colour)
+    return page.screenshot(animations="disabled") == blank.screenshot()
+
+
 def _inspect_card(
     browser: Any,
     card: Path,
@@ -1682,6 +1794,11 @@ def _inspect_card(
         for problem in _check_assets(page, card, root, fonts, refused_font):
             _note(problem)
         checks = page.evaluate(_DOM_QA_JS, {"width": width, "height": height, "tolerance": 1.0})
+        # Only asked of a card that would otherwise pass.
+        failed = blocked or any(found for kind, found in checks.items() if kind != "unmeasured")
+        if not failed and hasattr(page, "screenshot") and _is_one_flat_colour(page, context.new_page()):
+            why = " (card scripts are not run)" if has_script else ""
+            checks["unchecked_content"].append({"element": f"nothing visible was drawn{why}"})
     finally:
         context.close()
     return checks, has_script
@@ -1702,7 +1819,8 @@ def check_html_dom_qa(
     scripts disabled. The card and every file it loads must lie below `asset_root`
     (default: its parent directory); anything else is a ``blocked_asset`` problem. A file that
     is not there is ``missing_asset``; an image or font that cannot be used is ``broken_asset``.
-    An SVG with absolute width and height is checked at that size, not at `viewport`. Degrades
+    An SVG with absolute width and height, and an HTML card whose viewport meta tag gives both as
+    numbers, is checked at that size, not at `viewport`. Degrades
     cleanly with ``status="skipped"`` and ``reason="playwright_unavailable"`` when
     Playwright or Chromium is unavailable.
     """
@@ -1738,7 +1856,12 @@ def check_html_dom_qa(
         return _rejected(f"unreadable file ({type(error).__name__})")
     if not data.strip():
         return _rejected("file is empty")
-    canvas = None
+    canvas = stated = None
+    if html_path.suffix.lower() in (".html", ".htm"):
+        stated = _stated_size(data)
+        if stated is not None:
+            width, height = stated
+            vp_dict = {"width": width, "height": height}
     if html_path.suffix.lower() == ".svg":
         svg = _svg_root(data)
         if svg is None:
@@ -1811,9 +1934,8 @@ def check_html_dom_qa(
 
     problems: list[str] = list(blocked)
     for item in checks["clipped_text"]:
-        problems.append(
-            f"clipped_text: {item['element']} loses {item['pixels']}px on the {item['side']}"
-        )
+        detail = item.get("detail") or f"loses {item['pixels']}px on the {item['side']}"
+        problems.append(f"clipped_text: {item['element']} {detail}")
     for item in checks["overflow"]:
         problems.append(f"overflow: {item['element']} ({item['detail']})")
     for item in checks["label_overlaps"]:
@@ -1827,10 +1949,14 @@ def check_html_dom_qa(
         problems.append(f"pill_polyline_overlap: {item['pill']} intersects {item['polyline']}")
     for item in checks["unchecked_content"]:
         problems.append(f"unchecked_content: {item['element']}")
+    for item in checks.pop("missing_uses", []):
+        problems.append(f"missing_asset: {item['element']}")
 
     # Notes do not change the status; they name what nobody could measure.
     unmeasured = checks.pop("unmeasured", {})
     notes = [_SCRIPT_NOTE] if has_script else []
+    if stated is not None:
+        notes.append(f"checked at {width}x{height}, the size its viewport meta tag states")
     for kind, what in (
         ("generated", "text drawn by ::before or ::after was not measured"),
         ("masked", "text under clip-path, clip or mask may be hidden and was not judged"),
@@ -2196,6 +2322,7 @@ def build_qa_report(
     base_dir: Path | None = None,
     asset_root: Path | None = None,
     unchecked: Sequence[tuple[Path, str]] | None = None,
+    others: Sequence[Path] = (),
 ) -> dict[str, Any]:
     """Run image checks, optional previews/sheet, and optional HTML DOM-QA into a JSON report.
 
@@ -2203,7 +2330,8 @@ def build_qa_report(
     were not all checked, or nothing was checked at all); ``passed`` is true only for
     "passed". `unchecked` lists (path, reason) for what the caller could not look at; any
     entry fails the report. Recorded and quoted paths are relative to `base_dir`, or bare
-    file names outside it. Raises ValueError, before anything is checked or written, when an
+    file names outside it. A note names the files in `others` that were neither checked, loaded
+    by a card nor written by this command. Raises ValueError, before anything is checked or written, when an
     output is an input, two outputs collide, or an output is a file this command did not write.
     It also raises, after the cards are inspected and before anything is written, when a card
     loads an output.
@@ -2309,6 +2437,12 @@ def build_qa_report(
     report["status"] = status
     report["passed"] = status == "passed"
     checked = [path for _label, path in [*entries, *(html_entries or [])]]
+    seen = {os.path.realpath(p) for p in [*checked, *requested, *outputs]}
+    unseen = [p for p in others if os.path.realpath(p) not in seen and not _written_by_us(p)]
+    if unseen:
+        names = [_portable_path(str(p.parent.resolve() / p.name), base) for p in unseen[:5]]
+        more = f" and {len(unseen) - 5} more" if len(unseen) > 5 else ""
+        report["notes"] = [f"not looked at: {', '.join(names)}{more}"]
     checked += [p for p in (asset_root, mobile_preview_dir, contact_sheet_path) if p is not None]
     _make_portable(report, base_dir, checked)
 

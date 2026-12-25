@@ -434,12 +434,16 @@ letter spacing pull them together, or sit on lines about 0.9em or more apart. Ot
 compared with their own ancestors. A line that passes behind a filled, opaque shape under the label,
 or behind the label's own background, does not cross it, and neither does one that ends at its edge.
 A rendered `iframe`, `frame`, `object`, `embed`, `canvas`, `video` or shadow root fails as
-`unchecked_content`, because nothing measured what it shows. A note names up to three elements with
+`unchecked_content`, because nothing measured what it shows. So does a `<use>` that draws text, and
+a card that shows nothing but one flat colour, as a page does that its scripts would have filled. A `<use>` whose target is not there, or lies in another file that the browser does
+not draw, is a `missing_asset`. Text that does not fit on its `textPath` is cut-off text. Finite
+animations and transitions are finished before anything is measured, and endless ones are stopped at
+their base state. A note names up to three elements with
 `::before` or `::after` text (two or more letters or digits, not counting CSS counters), and up to
 three with text under `clip-path`, `clip` or `mask`; notes do not change the status. An element
-without text of its own that is clipped inside the viewport is treated as decoration, so check images
-and drawings by eye. Also not judged: colours and contrast, very small text, and text covered by
-another element. Card scripts are not run, and a card with a `<script>` element gets a note saying so.
+that is clipped inside the viewport and loses none of its own text is treated as decoration, so check
+images and drawings by eye. Also not judged: colours and contrast, very small text, and text covered by
+another element. SVG `<animate>` elements are not finished. Card scripts are not run, and a card with a `<script>` element gets a note saying so.
 
 The report's `status` is `passed`, `failed` or `not_executed`, and `passed` is true only for
 `passed`. `not_executed` means nothing failed, but HTML cards were given and not all of them were
@@ -466,12 +470,19 @@ and any folder that cannot be listed is named under `unchecked`, and the run fai
 file's path inside the folder without its suffix, with `/` written as `-`. Files that would share a
 label keep the suffix, and a number is added if they still match.
 
+A note names the HTML, SVG, PNG and JPEG files of a package that lie outside `html/` and `media/`,
+and HTML files in `media/`, because none of them were looked at. It leaves out `VERIFICATION/`, files that a card loads, and files
+that `visual-qa` wrote. `--report`, `--contact-sheet` and `--mobile-preview-dir` may not point below
+the package's `media/` or `html/`, because the next run would read the output as an input.
+
 `--package-dir` is always searched, also when `--image`, `--html` or `--html-dir` are given, and a
 package file that is also named that way is checked once. `--repo` media is used only when none of
 those options yields a file.
 
 An SVG card whose root has absolute `width` and `height` is checked at that size instead of
-`--viewport`; a side above 8192 px fails. An empty card fails, and so does an SVG file that browsers
+`--viewport`; a side above 8192 px fails. An HTML card can state its size too, with
+`<meta name="viewport" content="width=1200, height=627">`. When both are plain numbers from 200 to
+4000, it is checked at that size and a note says so; any other value keeps `--viewport`. An empty card fails, and so does an SVG file that browsers
 do not draw: malformed XML, or a root without `xmlns="http://www.w3.org/2000/svg"`. Pictures
 embedded as base64 `data:` URLs are checked like files. A card also fails with `missing_asset` when
 a file it asks for is not there, and with `broken_asset` when an image or font cannot be used.
