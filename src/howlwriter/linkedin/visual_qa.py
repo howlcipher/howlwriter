@@ -898,14 +898,20 @@ _DOM_QA_JS = r"""
     return drawn && local ? drawn.multiply(local.inverse()) : null;
   }
 
-  function alphaOf(colour) {
-    if (colour === "transparent") return 0;
-    const match = colour.match(/^(?:rgba|hsla)\(.*,\s*([\d.e-]+%?)\)$/) ||
-      colour.match(/\/\s*([\d.e-]+%?|none)\s*\)$/);
-    if (!match) return 1;
-    if (match[1] === "none") return 0;
-    return parseFloat(match[1]) / (match[1].endsWith("%") ? 100 : 1);
+  const pixel = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas")
+    .getContext("2d", { willReadFrequently: true });
+  const colours = new Map();
+  // Any CSS colour as red, green, blue and alpha, each from 0 to 1.
+  function rgba(colour) {
+    if (!colours.has(colour)) {
+      pixel.clearRect(0, 0, 1, 1);
+      pixel.fillStyle = colour;
+      pixel.fillRect(0, 0, 1, 1);
+      colours.set(colour, [...pixel.getImageData(0, 0, 1, 1).data].map((value) => value / 255));
+    }
+    return colours.get(colour);
   }
+  const alphaOf = (colour) => rgba(colour)[3];
 
   function opacityOf(el) {
     let opacity = 1;
@@ -918,7 +924,183 @@ _DOM_QA_JS = r"""
     return (paint.startsWith("url") ? 1 : alphaOf(paint)) * parseFloat(own || "1");
   }
 
-  // How strongly text is painted: opacity and alpha, whatever the colour.
+  // How much of a text or line shows is its opacity times how far its colour is from the
+  // colour below it: the largest step in red, green or blue. This much or less is faint.
+  const FAINT = 0.2 + 1e-6;
+  const step = (a, b) => Math.max(...[0, 1, 2].map((i) => Math.abs(a[i] - b[i])));
+  // `others` are the colours that can be there; a colour that cannot be told counts as far off.
+  const apart = (colour, others, pick = Math.max) =>
+    colour && others ? pick(...others.map((other) => step(colour, other))) : 1;
+  const over = (below, [r, g, b, alpha]) => [r, g, b].map((v, i) => below[i] + (v - below[i]) * alpha);
+
+  const bare = (cs) => cs.backgroundImage === "none" && alphaOf(cs.backgroundColor) === 0;
+  // The page itself takes the background of <html> or, without one, that of <body>.
+  const pageSource = document.body && bare(rootStyle) ? document.body : docEl;
+  const PICTURES = new Set(["img", "video", "canvas", "iframe", "frame", "object", "embed"]);
+  const NOTHING = { alpha: 0, layers: [] };
+
+  // The box of a ::before or ::after cannot be looked at, but it may be the background.
+  const hasPaintedPseudo = (el) => ["::before", "::after"].some((which) => {
+    const cs = window.getComputedStyle(el, which);
+    return cs.content !== "none" && cs.content !== "normal" && !bare(cs);
+  });
+
+  // The background of a box: the alpha it surely has everywhere, and its layers from the top,
+  // each with the colours it can have at a point. Without layers, that cannot be told.
+  function boxPaint(el) {
+    const cs = window.getComputedStyle(el);
+    if (/text/.test(cs.backgroundClip)) return NOTHING;
+    const setting = (name, i) => cs[name].split(", ")[i % cs[name].split(", ").length];
+    let through = 1 - alphaOf(cs.backgroundColor);
+    let known = !PICTURES.has(el.localName) && !hasPaintedPseudo(el);
+    const layers = [];
+    const images = cs.backgroundImage.match(/[\w-]+\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|none/g);
+    (images || []).forEach((image, i) => {
+      if (image === "none") return;
+      const found = /gradient\(/.test(image) &&
+        image.match(/\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|transparent/g);
+      if (!found) {
+        known = false;
+        return;
+      }
+      const stops = found.map(rgba);
+      // Only a gradient that fills the box can be counted on.
+      const fills = /^auto( auto)?$/.test(setting("backgroundSize", i)) &&
+        setting("backgroundPosition", i) === "0% 0%" && setting("backgroundRepeat", i) === "repeat";
+      if (fills) through *= 1 - Math.min(...stops.map((stop) => stop[3]));
+      layers.push(fills ? stops : [...stops, [0, 0, 0, 0]]);
+    });
+    layers.push([rgba(cs.backgroundColor)]);
+    return { alpha: 1 - through, layers: known ? layers : null };
+  }
+
+  const page = boxPaint(pageSource);
+
+  // The fill or stroke of an SVG shape, in the same form.
+  function shapePaint(value, opacity) {
+    if (value === "none") return NOTHING;
+    const faded = ([r, g, b, a], own) => [r, g, b, a * parseFloat(own) * parseFloat(opacity)];
+    const gradient = value.match(/^url\("?#([^")]+)"?\)/);
+    const stops = !value.startsWith("url") ? [faded(rgba(value), 1)]
+      : [...((gradient && document.getElementById(gradient[1])?.querySelectorAll("stop")) || [])]
+        .map((stop) => window.getComputedStyle(stop))
+        .map((stop) => faded(rgba(stop.stopColor), stop.stopOpacity));
+    if (!stops.length) return { alpha: 0, layers: null };
+    return { alpha: Math.min(...stops.map((stop) => stop[3])), layers: [stops] };
+  }
+
+  const paints = new Map();
+  function paintsOf(el) {
+    if (paints.has(el)) return paints.get(el);
+    let found = {};
+    if (el === pageSource) {
+      found.box = hasPaintedPseudo(el) ? { alpha: 0, layers: null } : NOTHING;
+    } else if (el.namespaceURI !== SVG_NS || el.parentNode.namespaceURI !== SVG_NS) {
+      found.box = boxPaint(el);
+    } else if (el instanceof SVGGeometryElement) {
+      const cs = window.getComputedStyle(el);
+      found = { fill: shapePaint(cs.fill, cs.fillOpacity), stroke: shapePaint(cs.stroke, cs.strokeOpacity) };
+    } else {
+      found.box = el.localName === "image" ? { alpha: 0, layers: null } : NOTHING;
+    }
+    paints.set(el, found);
+    return found;
+  }
+
+  // What an element that was hit at a point paints there.
+  function paintAt(el, x, y) {
+    const { box, fill, stroke } = paintsOf(el);
+    if (box) return box;
+    const point = new DOMPoint(x, y).matrixTransform(el.getScreenCTM().inverse());
+    const there = [];
+    if (stroke !== NOTHING && el.isPointInStroke(point)) there.push(stroke);
+    if (fill !== NOTHING && el.isPointInFill(point)) there.push(fill);
+    if (there.length < 2) return there[0] || NOTHING;
+    return {
+      alpha: 1 - (1 - stroke.alpha) * (1 - fill.alpha),
+      layers: stroke.layers && fill.layers && [...stroke.layers, ...fill.layers],
+    };
+  }
+
+  const blended = (cs) => cs.mixBlendMode !== "normal" || Boolean(cs.maskImage && cs.maskImage !== "none");
+
+  // The opacity of an element beside a line or text. A group that holds both fades them alike,
+  // so only what lies below it counts. Blending or a mask makes it uncertain: then none is sure.
+  function fade(el, other) {
+    let alpha = 1;
+    for (let p = el; p && !p.contains(other); p = p.parentElement) {
+      const cs = window.getComputedStyle(p);
+      if (blended(cs)) return 0;
+      alpha *= parseFloat(cs.opacity);
+    }
+    return alpha;
+  }
+
+  // Whether an element may show in other colours than its style says.
+  function recoloured(el, other = null) {
+    for (let p = el; p && !(other && p.contains(other)); p = p.parentElement) {
+      const cs = window.getComputedStyle(p);
+      const filter = cs.filter.replace(/\b(blur|drop-shadow|opacity)\((?:[^()]|\([^()]*\))*\)/g, "").trim();
+      if (blended(cs) || !["", "none"].includes(filter)) return true;
+    }
+    return false;
+  }
+
+  // The colours that can lie below `other` where these elements were hit; null if unknown.
+  function groundOf(below, other, x, y) {
+    const layers = [];
+    for (const el of below) {
+      const { alpha, layers: own } = paintAt(el, x, y);
+      if (own && !own.length) continue;
+      if (!own || recoloured(el, other)) return null;
+      const shown = fade(el, other);
+      layers.push(...own.map((stops) => stops.map(([r, g, b, a]) => [r, g, b, a * shown])));
+      if (alpha * shown > 0.99) break;
+    }
+    if (!page.layers) return null;
+    let grounds = [[1, 1, 1]];
+    for (const stops of [...layers, ...page.layers].reverse()) {
+      grounds = grounds.flatMap((ground) => stops.map((stop) => over(ground, stop)));
+      if (grounds.length > 200) return null;
+    }
+    return grounds;
+  }
+
+  // The colour of text; null for gradients and outlines.
+  function inkColour(el) {
+    const cs = window.getComputedStyle(el);
+    if (el.namespaceURI === SVG_NS) return /^(none|url)/.test(cs.fill) ? null : rgba(cs.fill);
+    for (let p = el; p; p = p.parentElement) {
+      if (/text/.test(window.getComputedStyle(p).backgroundClip)) return null;
+    }
+    const colour = rgba(cs.webkitTextFillColor);
+    return colour[3] ? colour : null;
+  }
+
+  // Faint text is decoration. It is looked at in several places, because a shape may lie below
+  // only a part of it. A line below the text is not its background.
+  function isFaint(node, rects) {
+    const strength = textStrength(node);
+    if (strength <= FAINT) return true;
+    const letters = recoloured(node) ? null : inkColour(node);
+    return [rects[0], rects[rects.length - 1]].every((r) => [0.2, 0.5, 0.8].every((part) => {
+      const x = r.left + part * (r.right - r.left), y = (r.top + r.bottom) / 2;
+      const stack = document.elementsFromPoint(x, y);
+      const place = stack.indexOf(node);
+      if (place < 0) return false;
+      const below = stack.slice(place).filter((el) => {
+        const { box, fill } = paintsOf(el);
+        if (box && !box.layers) return true;
+        const b = el.getBoundingClientRect();
+        const thin = Math.min(b.width, b.height) <= 0.25 * Math.min(r.width, r.height);
+        return !thin && (box || el.isPointInFill(
+          new DOMPoint(x, y).matrixTransform(el.getScreenCTM().inverse())));
+      });
+      return strength * apart(letters, groundOf(below, node, x, y)) <= FAINT;
+    }));
+  }
+
+  // How opaque text is painted.
   function textStrength(el) {
     const cs = window.getComputedStyle(el);
     if (el.namespaceURI === SVG_NS) {
@@ -940,11 +1122,11 @@ _DOM_QA_JS = r"""
     const words = [];
     for (const node of [label, ...label.querySelectorAll("*")]) {
       if (own && node.closest(SVG_LABELS) !== label) continue;
-      if (!isRendered(node) || marked(node) || !textRects(node).length) continue;
-      // Faint text is decoration.
-      if (textStrength(node) <= 0.2) continue;
+      if (!isRendered(node) || marked(node)) continue;
+      const drawn = textRects(node);
+      if (!drawn.length || isFaint(node, drawn)) continue;
       const turn = turnOf(node);
-      const rects = turn ? inLocalFrame(node, () => textRects(node)) : textRects(node);
+      const rects = turn ? inLocalFrame(node, () => textRects(node)) : drawn;
       const cs = window.getComputedStyle(node);
       const level = !/^(vertical|sideways)/.test(cs.writingMode) && !node.closest("textPath");
       const group = flowRoot(node, label);
@@ -1029,6 +1211,15 @@ _DOM_QA_JS = r"""
     return (kern + tightened) * left.em;
   }
 
+  // Elements without pointer events cannot be found at a point, so they get them for now.
+  const untouchable = [...document.querySelectorAll("*")]
+    .filter((el) => el.style && window.getComputedStyle(el).pointerEvents === "none")
+    .map((el) => [el, el.getAttribute("style")]);
+  // Through the attribute: a style set as a property can leave an empty attribute behind.
+  for (const [el, style] of untouchable) {
+    el.setAttribute("style", `${style || ""};pointer-events:auto !important`);
+  }
+
   const labelNodes = [];
   for (const el of document.querySelectorAll(
     "[data-qa-label], h1, h2, h3, h4, h5, h6, svg text, svg tspan, svg textPath")) {
@@ -1071,8 +1262,7 @@ _DOM_QA_JS = r"""
       Math.abs(p.left - q.left) <= 0.15 * em && Math.abs(p.base - q.base) <= 0.15 * em) return null;
     const ink = Math.max(1, 0.06 * em);
     if (a.label === b.label) {
-      // The lines of one label.
-      if (p.base === null || q.base === null || sameLine(p, q) || setInTurn(p, q)) return null;
+      if (p.base === null || q.base === null || setInTurn(p, q)) return null;
       return Math.max(1, 0.12 * em);
     }
     const { el, root } = a.label;
@@ -1127,7 +1317,8 @@ _DOM_QA_JS = r"""
     if (!(thick > 0 && Math.max(wide, high) >= 5 * thick)) return null;
     const middle = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
     const ends = wide > high ? [middle(a, d), middle(b, c)] : [middle(a, b), middle(d, c)];
-    return { segments: [[...ends[0], ...ends[1]]], halfStroke: thick / 2, strength, bar: true };
+    return { segments: [[...ends[0], ...ends[1]]], halfStroke: thick / 2, strength, bar: true,
+      colour: cs.fill.startsWith("url") || recoloured(el) ? null : rgba(cs.fill) };
   }
 
   const strokeGeoms = [];
@@ -1139,7 +1330,8 @@ _DOM_QA_JS = r"""
     if (hasVisibleStroke(el)) {
       const cs = window.getComputedStyle(el);
       const strength = paintAlpha(cs.stroke, cs.strokeOpacity) * opacityOf(el);
-      found.push({ ...extractSegments(el), strength });
+      found.push({ ...extractSegments(el), strength,
+        colour: cs.stroke.startsWith("url") || recoloured(el) ? null : rgba(cs.stroke) });
     }
     const ctm = el.localName === "rect" && el.getScreenCTM();
     if (ctm) found.push(barOf(el, ctm));
@@ -1149,59 +1341,38 @@ _DOM_QA_JS = r"""
     for (let p = el; p; p = p.parentElement) masked = masked || hides(window.getComputedStyle(p));
     if (masked) maskedLines.push(el);
     for (const geom of drawn) {
-      strokeGeoms.push({ ...geom, el, masked, tag: el.localName, desc: describeEl(el) });
+      let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [a, b, c, d] of geom.segments) {
+        [x0, x1] = [Math.min(x0, a, c), Math.max(x1, a, c)];
+        [y0, y1] = [Math.min(y0, b, d), Math.max(y1, b, d)];
+      }
+      strokeGeoms.push({ ...geom, el, masked, tag: el.localName, desc: describeEl(el),
+        width: x1 - x0, height: y1 - y0 });
     }
   }
 
-  // How much of a line an element hides where both were hit. A group that holds both fades
-  // them alike, so only what lies below it counts.
-  const paints = new Map();
-  function coverage(el, line) {
-    if (!paints.has(el)) paints.set(el, paintOf(el));
-    let alpha = paints.get(el);
-    for (let p = el; alpha && p && !p.contains(line); p = p.parentElement) {
-      const cs = window.getComputedStyle(p);
-      if (cs.mixBlendMode !== "normal" || (cs.maskImage && cs.maskImage !== "none")) return 0;
-      alpha *= parseFloat(cs.opacity);
-    }
-    return alpha;
+  // Whether a stroke holds a whole word, like a ribbon or a chart ring.
+  function holds(geom, box) {
+    const inverse = geom.el.getScreenCTM().inverse();
+    const inset = 0.1 * box.em;
+    return corners({ ...box, left: box.left + inset, right: box.right - inset,
+      top: box.top + inset, bottom: box.bottom - inset })
+      .every(([x, y]) => geom.el.isPointInStroke(new DOMPoint(x, y).matrixTransform(inverse)));
   }
 
-  // The alpha of an element's own background or fill.
-  function paintOf(el) {
-    const cs = window.getComputedStyle(el);
-    if (el.namespaceURI !== SVG_NS || el.parentNode.namespaceURI !== SVG_NS) {
-      if (/text/.test(cs.backgroundClip)) return 0;
-      let through = 1 - alphaOf(cs.backgroundColor);
-      const layers = cs.backgroundImage.match(/[\w-]+\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|none/g);
-      const setting = (name, i) => cs[name].split(", ")[i % cs[name].split(", ").length];
-      (layers || []).forEach((layer, i) => {
-        // Only a gradient that fills the box can be counted on.
-        if (!/gradient\(/.test(layer) || !/^auto( auto)?$/.test(setting("backgroundSize", i)) ||
-          setting("backgroundPosition", i) !== "0% 0%" || setting("backgroundRepeat", i) !== "repeat") return;
-        const colours = layer.match(/\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|transparent/g);
-        through *= 1 - Math.min(...(colours || ["transparent"]).map(alphaOf));
-      });
-      return 1 - through;
-    }
-    if (!(el instanceof SVGGeometryElement) || el.localName === "line") return 0;
-    const gradient = cs.fill.match(/^url\("?#([^")]+)"?\)/);
-    let alpha = paintAlpha(cs.fill, cs.fillOpacity);
-    if (gradient) {
-      const stops = [...(document.getElementById(gradient[1])?.querySelectorAll("stop") || [])];
-      alpha *= stops.length ? Math.min(...stops.map((stop) => {
-        const paint = window.getComputedStyle(stop);
-        return parseFloat(paint.stopOpacity) * alphaOf(paint.stopColor);
-      })) : 0;
-    }
-    return alpha;
+  // A stroke under the text is wanted when the letters stand out from it, and it is a highlighter
+  // along the baseline, a ribbon, or pale. Thin ones only underline.
+  function isMarker(geom, box, middle, level, shows, below) {
+    if (box.node && apart(inkColour(box.node), below, Math.min) <= 0.3) return false;
+    if (level && box.base !== null && middle >= box.base) return true;
+    if (geom.bar || 2 * geom.halfStroke < 0.5 * box.em) return false;
+    return shows <= 0.5 || box.base === null || holds(geom, box) ||
+      (level && middle + geom.halfStroke >= box.base - 0.1 * box.em);
   }
 
   // Where a line can be seen crossing a box, else null. The segment is given in the box's own
   // direction. Flow charts draw their connectors first and the boxes on top.
-  function seenAt(label, geom, [x1, y1, x2, y2], box, bottom) {
-    // A label without any text is its box; nothing can be a marker behind it.
-    const thick = !geom.bar && label.words.length > 0 && 2 * geom.halfStroke >= 0.5 * box.em;
+  function seenAt(label, geom, [x1, y1, x2, y2], box, bottom, level) {
     const within = (value, low, high) => Math.max(low + 0.5, Math.min(high - 0.5, value));
     const steps = Math.min(4000, Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 2)));
     for (let i = 0; i <= steps; i++) {
@@ -1217,16 +1388,29 @@ _DOM_QA_JS = r"""
       // Nothing is painted beside the end of a line, in the gaps of a dashed one, or where an
       // <svg> or another element cuts it off.
       if (found < 0) continue;
-      // A thick stroke under the text is a marker, a ribbon or a chart ring.
-      if (thick) {
-        const text = stack.findIndex((el) => label.el.contains(el));
-        const under = text >= 0 ? text < found
-          : Boolean(geom.el.compareDocumentPosition(label.el) & Node.DOCUMENT_POSITION_FOLLOWING);
-        if (under) continue;
+      let alpha = geom.strength;
+      for (const el of stack.slice(0, found)) {
+        alpha *= 1 - paintAt(el, x, y).alpha * fade(el, geom.el);
       }
-      let seen = geom.strength;
-      for (const above of stack.slice(0, found)) seen *= 1 - coverage(above, geom.el);
-      if (seen > 0.2 + 1e-6) return [x, y];
+      if (alpha <= FAINT) continue;
+      const text = stack.findIndex((el) => label.el.contains(el));
+      const under = text >= 0 ? text < found
+        : Boolean(geom.el.compareDocumentPosition(label.el) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const ground = groundOf(stack.slice(found + 1), geom.el, x, y);
+      const shows = alpha * apart(geom.colour, ground);
+      if (under) {
+        if (shows <= FAINT) continue;
+        const below = geom.colour && ground && ground.map((colour) =>
+          over(colour, [...geom.colour.slice(0, 3), alpha]));
+        // A label without any text is its box; nothing can be a marker behind it.
+        if (label.words.length && isMarker(geom, box, lineY, level, shows, below)) continue;
+      } else {
+        // Over the text, a line in the colour of the background cuts through the letters.
+        const letters = box.node && inkColour(box.node);
+        const cut = box.node ? alpha * apart(geom.colour, letters && [letters]) : 0;
+        if (Math.max(shows, cut) <= FAINT) continue;
+      }
+      return [x, y];
     }
     return null;
   }
@@ -1263,28 +1447,20 @@ _DOM_QA_JS = r"""
       const top = Math.min(y1, y2) - pad, under = Math.max(y1, y2) + pad;
       for (const box of boxes) {
         if (right < box.x0 || left > box.x1 || under < box.y0 || top > box.y1) continue;
-        if (geom.bar && !(2 * pad <= 0.15 * box.em)) continue;
+        if (geom.bar && !(2 * pad <= 0.25 * box.em)) continue;
         const own = (x, y) => [box.c * x + box.s * y, box.c * y - box.s * x];
         const segment = [...own(x1, y1), ...own(x2, y2)];
-        // An underline is no crossing: a level line counts only above the baseline.
-        const level = Math.abs(segment[3] - segment[1]) <= 0.18 * Math.abs(segment[2] - segment[0]);
+        // An underline is no crossing: a level line, or a wave, counts only above the baseline.
+        const level = Math.abs(segment[3] - segment[1]) <= 0.18 * Math.abs(segment[2] - segment[0]) ||
+          (!box.s && geom.height <= 0.3 * box.em && geom.width >= 4 * geom.height);
         const bottom = level && box.base !== null
           ? Math.min(box.bottom, box.base - 0.06 * box.em) : box.bottom;
         if (bottom <= box.top || !segmentIntersectsRect(...segment, { ...box, bottom }, pad)) continue;
-        const point = seenAt(label, geom, segment, box, bottom);
+        const point = seenAt(label, geom, segment, box, bottom, level);
         if (point) return { word: box, point };
       }
     }
     return null;
-  }
-
-  // Elements without pointer events cannot be found at a point, so they get them for now.
-  const untouchable = [...document.querySelectorAll("*")]
-    .filter((el) => el.style && window.getComputedStyle(el).pointerEvents === "none")
-    .map((el) => [el, el.getAttribute("style")]);
-  // Through the attribute: a style set as a property can leave an empty attribute behind.
-  for (const [el, style] of untouchable) {
-    el.setAttribute("style", `${style || ""};pointer-events:auto !important`);
   }
 
   const line_label_collisions = [];

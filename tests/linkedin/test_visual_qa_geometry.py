@@ -504,6 +504,14 @@ _OUTLINE = '<{} fill="none" stroke="black"/>'
 _UNTOUCHABLE = '<g pointer-events="none">{}</g>'
 _CLIPPED_TO_TEXT = "background:linear-gradient(red,red);-webkit-background-clip:text"
 _HIGH = '<line x1="0" y1="27" x2="200" y2="27" stroke="black"/>'
+_GOLD = '<line x1="60" y1="{0}" x2="460" y2="{0}" stroke="gold" stroke-width="{1}"/>'
+_WAVE = '<path d="M60 {} q10 -8 20 0' + " t20 0" * 19 + '" fill="none" stroke="black" stroke-width="3"/>'
+_PALE = '<path d="M60 80H460" stroke="#eef1f6"/><path d="M200 0V200" stroke="#eef1f6"/>'
+_WHITE = _TEXT.replace("<text", '<text fill="#fff"')
+_ON_PSEUDO = (
+    '<style>.dark::before{{content:"";position:absolute;inset:0;background:{}}}</style><div class="dark">'
+    '<h2 style="position:absolute;left:80px;top:40px;font-size:60px;margin:0;color:#fff">Measure</h2></div>'
+)
 _BROKEN = _AT.format(20, 20, 1, "state-of-the-art").replace("position", "width:200px;position")
 _TIGHT = _AT.format(20, 20, 1, "M" * 10).replace("position", "letter-spacing:-10px;position")
 _LEANING = '<text x="80" y="100" font-size="60" font-family="serif"><tspan font-style="italic">f</tspan>' \
@@ -543,8 +551,16 @@ _CUT = '<svg width="500" height="60" style="overflow:{}">' + _VERTICAL.format(""
         # Underlines, markers.
         (_LL, _svg(_WORD.format("gypsy") + _line(108)), False),
         (_LL, _svg(_WORD.format("gypsy") + _line(94)), True),
-        (_LL, _svg(_line(85, 36) + _TEXT), False),
-        (_LL, _svg(_TEXT + _line(85, 36)), True),
+        (_LL, _svg(_GOLD.format(85, 36) + _TEXT), False),
+        (_LL, _svg(_TEXT + _GOLD.format(85, 36)), True),
+        (_LL, _svg(_line(85, 36) + _TEXT), True),  # black on black
+        (_LL, _svg(_GOLD.format(80, 80) + _TEXT), False),  # a ribbon
+        (_LL, _svg(_GOLD.format(62, 32) + _TEXT), True),  # over the upper half only
+        (_LL, _svg(_GOLD.format(80, 32).replace("<line", '<line transform="rotate(-20 260 80)"') + _TEXT), True),
+        (_LL, _svg(_RECT.format(94, 14).replace("/>", ' fill="gold"/>') + _TEXT), False),
+        (_LL, _svg(_RECT.format(74, 14).replace("/>", ' fill="gold"/>') + _TEXT), True),
+        (_LL, _svg(_WAVE.format(112) + _WORD.format("gypsy")), False),
+        (_LL, _svg(_WAVE.format(80) + _WORD.format("gypsy")), True),
         # Only what is seen.
         (_LL, _svg(_TEXT + _line(80).replace("/>", ' stroke-opacity=".15"/>')), False),
         (_LL, _svg(_TEXT + _line(80).replace("/>", ' stroke-opacity=".4"/>')), True),
@@ -559,7 +575,21 @@ _CUT = '<svg width="500" height="60" style="overflow:{}">' + _VERTICAL.format(""
         (_LO, _pair(_TEXT, _WORD.format("Measure").replace('x="80"', 'x="86"')), False),
         (_LO, _pair(_TEXT, _WORD.format("Measure").replace('x="80"', 'x="100"')), True),
         (_LO, _pair(_TEXT, '<text x="90" y="110" font-size="60" opacity=".15">42</text>'), False),
-        (_LO, _pair(_TEXT, '<text x="90" y="110" font-size="60" fill="#eee">42</text>'), True),
+        (_LO, _pair(_TEXT, '<text x="90" y="110" font-size="60" fill="#eee">42</text>'), False),
+        (_LO, _pair(_TEXT, '<text x="90" y="110" font-size="60" fill="#999">42</text>'), True),
+        # Colours against what lies below them.
+        (_LL, _svg(_PALE + _TEXT), False),
+        (_LL, _svg(_TEXT + _PALE), True),
+        (_LL, _svg('<rect width="500" height="300" fill="#0d1117"/>' + _PALE + _WHITE), True),
+        (_LL, _svg('<rect width="500" height="300" fill="#0d1117"/>'
+                   + _PALE.replace("#eef1f6", "#1b2430") + _WHITE), False),
+        (_LL, _ON_PSEUDO.format("#0d1117") + _svg(_line(80)), True),
+        (_LL, '<div style="background:linear-gradient(#0d1117,#161b22);height:300px">'
+         + _svg(_PALE.replace("#eef1f6", "#1b2430") + _WHITE) + "</div>", False),
+        (_LL, _svg(f'<g style="mix-blend-mode:difference">{_WHITE}</g>{_line(80)}'), True),
+        # Words on one line of one label.
+        (_LO, '<h1 style="font-size:60px">Deploy <span style="margin-left:-90px">safely</span></h1>', True),
+        (_LO, '<h1 style="font-size:60px">Deploy <span style="margin-left:-4px">safely</span></h1>', False),
         # Capitals made by CSS have capital ink.
         (_LL, _AT.format(20, 20, 1, "ace").replace('">', ';text-transform:uppercase">')
          + _svg(_HIGH), True),
@@ -584,6 +614,21 @@ _CUT = '<svg width="500" height="60" style="overflow:{}">' + _VERTICAL.format(""
 def test_label_and_line_rules(tmp_path: Path, check: str, body: str, hit: bool):
     res = _check(tmp_path, body, "svg { position: absolute; left: 0; top: 0; }")
     assert bool(res["checks"][check]) is hit, res["problems"]
+
+
+@pytest.mark.parametrize(
+    ("css", "crossed"),
+    [
+        ("body { background: #fff; }", True),  # the page takes this colour, below the line
+        ("html { background: #fff; } body { background: #fff; }", False),  # the body hides it
+    ],
+)
+def test_a_line_behind_the_body_is_seen_when_the_page_takes_its_colour(
+    tmp_path: Path, css: str, crossed: bool
+):
+    css += " svg { position: absolute; left: 0; top: 0; z-index: -1; }"
+    res = _check(tmp_path, _svg(_line(62)) + _AT.format(80, 40, 1, "Measure"), css)
+    assert bool(res["checks"]["line_label_collisions"]) is crossed, res["problems"]
 
 
 def test_elements_marked_as_decoration_are_left_out_and_named(tmp_path: Path):
