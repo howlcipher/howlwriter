@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
 from howlwriter.evaluation.ablation import (
     FULL_MINUS_HUMANIZER,
     FULL_MINUS_INDEPENDENT_REVIEW,
@@ -49,7 +53,39 @@ def test_ablation_to_execution_manifest():
     assert flags["voice"] is True
 
 
-def test_baseline_runner_ablation_manifest_and_timings():
+@pytest.mark.parametrize("mode", ["academic", "general"])
+def test_only_stages_that_were_timed_have_a_time(monkeypatch, mode):
+    """The report prints these seconds. They were once fixed shares of the total."""
+    import howlwriter.academic.pipeline
+    import howlwriter.pipeline.howl
+    from howlwriter.evaluation.baselines import BaselineRunner
+    from howlwriter.evaluation.models import BenchmarkCase
+
+    measured = SimpleNamespace(
+        researcher_duration_seconds=1.5, writer_duration_seconds=12.25, humanizer_duration_seconds=None,
+        meaning_reviewer_duration_seconds=0.0, to_dict=dict,
+    )
+    result = SimpleNamespace(final_document=SimpleNamespace(text="Text."), report=measured, references="")
+    monkeypatch.setattr(howlwriter.academic.pipeline, "run_academic_pipeline", lambda *a, **k: result)
+    monkeypatch.setattr(howlwriter.pipeline.howl, "run_howl_pipeline", lambda *a, **k: result)
+    case = BenchmarkCase(id="timed", task="Write about tides.", mode=mode, category=mode)
+
+    output = BaselineRunner().run_howlwriter_full(case)
+
+    assert output.stage_timings == {"research": 1.5, "draft": 12.25, "meaning_review": 0.0}
+
+
+def test_a_text_that_no_pipeline_wrote_has_no_stage_times():
+    from howlwriter.evaluation.baselines import BaselineRunner
+    from howlwriter.evaluation.models import BenchmarkCase
+
+    output = BaselineRunner(lambda system, prompt: "Text.").run_howlwriter_full(
+        BenchmarkCase(id="canned", task="Write about tides."))
+
+    assert output.text == "Text." and output.stage_timings == {}
+
+
+def test_baseline_runner_ablation_manifest():
     from howlwriter.evaluation.baselines import BaselineRunner
     from howlwriter.evaluation.models import BenchmarkCase
 
@@ -65,11 +101,9 @@ def test_baseline_runner_ablation_manifest_and_timings():
     full_output = runner.run_howlwriter_full(case)
     assert full_output.execution_manifest is not None
     assert len(full_output.execution_manifest.bypassed_stages) == 0
-    assert full_output.stage_timings["verification"] > 0 or full_output.stage_timings["draft"] > 0
 
     # Ablation run: no source verification
     abl_output = runner.run_howlwriter_full(case, ablation=FULL_MINUS_SOURCE_VERIFICATION)
     assert abl_output.execution_manifest is not None
     assert "source_integrity" in abl_output.execution_manifest.bypassed_stages
-    assert abl_output.stage_timings.get("verification", 0.0) == 0.0
 
