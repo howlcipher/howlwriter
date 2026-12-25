@@ -384,11 +384,43 @@ mechanism the code does not have.
 humanizer to rewrite anything; if the draft already reads like you, nothing
 changes.
 
-The `voice_diversity_preservation` check compares generated output against
-the corpus's own variation across 18 structural and stylistic dimensions and
-reports `PASS` / `WARNING` / `FAIL`. If outputs converge, the fix belongs in the
-application layer -- never in adding literal phrases to compensate, which would make
-the cloning worse.
+### Are generated pieces too much alike?
+
+The scripts in `dogfood/` that generate a batch of pieces check this. They
+compare how much the pieces vary with how much the author's own writing varies,
+on 18 structural and stylistic dimensions, and report `PASS`, `WARNING`, `FAIL`
+or `NOT_EVALUATED`. If pieces converge, the fix belongs in the application
+layer, never in adding literal phrases to compensate, which would make the
+cloning worse.
+
+- **The yardstick is as long as the pieces.** A text of 200 words repeats fewer
+  words than one of 4,000, and its averages swing more. So each piece is matched
+  with a passage of whole paragraphs that is at most a quarter shorter or
+  longer. A batch holds one passage per piece, each from another training
+  document. 1,000 batches are drawn, always the same ones.
+- **A dimension converges** when the pieces vary less than 0.45 times as much as
+  the passages usually do, and at most 5% of the batches vary as little. The
+  second condition is there for rare habits. If one passage in twenty has a
+  parenthesis, many batches have none, and pieces without one are no fault.
+- **At least eight documents** need a passage of the right length. With fewer,
+  nothing is said about variation.
+- **A line of hashtags is not prose** and is left out. Counted as a sentence, it
+  puts the same fragment into every post.
+- The report also says on how many dimensions batches of real passages converge.
+  A verdict means little unless that number is close to zero.
+
+The profile holds no text, so the passages are read from the source files again.
+The drive or folder that holds them has to be connected; otherwise a script
+stops before it calls a model. The text stays in memory, and a report gets only
+numbers and categories. A document that is missing, has changed since the
+profile was built, or was used only in part is left out and counted.
+
+A stored run can be judged again. This calls no model and keeps the earlier
+evaluation in the file:
+
+```bash
+python dogfood/per_piece_ablation_runner.py --voice jane --output-dir <folder of the run> --evaluate
+```
 
 ### Measured result, 2026-12-25
 
@@ -398,9 +430,15 @@ earlier bands that all pieces shared, and with today's target per piece. The
 test that the script sets is that targets per piece converge on fewer dimensions
 than both other arms. **It did not pass, and all three arms are `FAIL`.**
 
+**These figures come from the earlier yardstick**, whole documents of any
+length. The run has not been judged by passages yet, because the source
+documents were not connected when the yardstick was changed. Until then the
+number of converging dimensions is provisional.
+
 | | No voice | Shared bands | Target per piece |
 | --- | ---: | ---: | ---: |
 | Dimensions that converge, of 18 | 11 | 12 | 11 |
+| The same without the line of hashtags | 9 | 10 | 9 |
 | Average sentence length | 0.20 | 0.17 | 0.24 |
 | Spread of sentence length in a piece | 0.16 | 0.09 | 0.20 |
 | Average paragraph length | 0.13 | 0.10 | 0.11 |
@@ -410,17 +448,18 @@ than both other arms. **It did not pass, and all three arms are `FAIL`.**
 | Pieces with a parenthesis | 0 of 20 | 19 of 20 | 0 of 20 |
 
 A figure such as 0.24 means that the pieces vary a quarter as much as the
-corpus does. Below 0.45 a dimension counts as converged. The dimensions that
-converge with a target per piece are the average and the spread of sentence
-length, of words per paragraph and of sentences per paragraph, paragraphs of one
-sentence, fragments, lexical diversity, parentheses and questions.
+corpus does. The dimensions that converge with a target per piece, also without
+the hashtags, are the average and the spread of sentence length, of words per
+paragraph and of sentences per paragraph, lexical diversity, parentheses and
+questions. Fragments and paragraphs of one sentence converged only because 59 of
+the 60 pieces end with a line of hashtags.
 
 - Targets per piece vary sentence length and the number of paragraphs somewhat
   more than the shared bands, and they end the parenthesis in nearly every
   piece. They do not change how alike the paragraphs are.
-- The measure has a weakness: it compares twenty posts of about 200 words on
-  similar subjects with longer documents of mixed kinds. Part of the gap comes
-  from that. How large that part is has not been measured.
+- The twenty posts are on similar subjects, and the author's documents are of
+  mixed kinds. Part of the gap comes from that, and passages of the same length
+  do not remove it.
 - One run with one provider. Antigravity does not report which model wrote.
 
 ---

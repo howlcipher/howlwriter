@@ -16,12 +16,15 @@ supported.
 
 from __future__ import annotations
 
+import json
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from howlwriter.voice.corpus import diversity
 from howlwriter.voice.corpus.diversity import (
     FAIL,
     NOT_EVALUATED,
@@ -30,10 +33,11 @@ from howlwriter.voice.corpus.diversity import (
     compare,
 )
 from howlwriter.voice.corpus.features import extract_features
+from howlwriter.voice.corpus.passages import TrainingText
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "dogfood"))
 
-from tests.voice.corpus.conftest import synthetic_prose  # noqa: E402
+from tests.voice.corpus.conftest import authored_prose, synthetic_prose  # noqa: E402
 
 
 def _corpus(count: int = 12):
@@ -117,26 +121,141 @@ def test_the_build_records_not_evaluated_because_no_generated_text_exists_yet():
     assert "diversity=diversity_stage.PASS" not in source
 
 
-def test_ablation_artifact_carries_numeric_evidence_without_private_voice_name():
-    from per_piece_ablation_runner import _new_payload
+@pytest.fixture
+def ablation(monkeypatch, tmp_path):
+    """The three-arm benchmark with a made-up corpus and a model that only counts its calls."""
+    import per_piece_ablation_runner as runner
 
-    corpus = _corpus(3)
-    payload = _new_payload(
-        provider="fake",
-        repeats=2,
-        target_words=200,
-        seed_base=17,
-        corpus=corpus,
-        professional=corpus[:2],
+    texts = [TrainingText("professional" if i < 3 else "academic", authored_prose(i, 700)) for i in range(12)]
+    pieces = iter(range(10_000))
+    state = SimpleNamespace(
+        calls=[], quota=1000, texts=texts, runner=runner, prompts=runner.PROMPTS,
+        path=tmp_path / "per_piece_ablation.json",
     )
 
+    def generate(**call):
+        state.calls.append((call["arm"], call["prompt_text"]))
+        if len(state.calls) > state.quota:
+            raise RuntimeError("quota used up")
+        output = authored_prose(5000 + next(pieces), 170) + "\n\n#Harbour #Tides"
+        chosen = {"reproducible": True, "model_generation_deterministic": False}
+        return {"output": output, "structural_realization": chosen if call["arm"] == "per_piece" else None}
+
+    store = SimpleNamespace(exists=lambda: True, directory=tmp_path)
+    monkeypatch.setattr(runner, "PROMPTS", runner.PROMPTS[:8])
+    monkeypatch.setattr(runner, "VoiceStore", lambda name: store)
+    monkeypatch.setattr(runner, "readable_training_texts", lambda store: (texts, {"not found": 2}))
+    monkeypatch.setattr(runner, "_configure_provider", lambda provider: None)
+    monkeypatch.setattr(runner, "_generate", generate)
+
+    def run(*options):
+        state.calls.clear()
+        return runner.main(["--voice", "jane", "--provider", "fake", "--output-dir", str(tmp_path), *options])
+
+    state.run = run
+    state.stored = lambda: json.loads(state.path.read_text(encoding="utf-8"))
+    return state
+
+
+def test_the_ablation_is_judged_by_passages_and_stores_only_numbers_about_them(ablation, monkeypatch):
+    from metrics import analyze_stored_arm
+
+    judged = []
+    monkeypatch.setattr(diversity, "compare", lambda corpus, *args, **options: (
+        judged.append(corpus), compare(corpus, *args, **options))[1])
+
+    assert ablation.run() == 0
+    payload = ablation.stored()
+
+    assert all(passage.reasoning_shape for corpus in judged for passages in corpus for passage in passages)
+    assert len(judged) == 3
+
     assert payload["voice"] == "local_profile"
-    assert len(
-        payload["structural_evidence"]["training_feature_vectors"]
-    ) == 3
-    serialized = str(payload)
-    assert "/home/" not in serialized
-    assert "/run/media/" not in serialized
+    assert payload["corpus_evidence"]["training_documents"] == 12
+    assert payload["corpus_evidence"]["left_out"] == {"not found": 2}
+    for arm in ablation.runner.ARMS:
+        assert payload["analysis"][arm]["diversity"]["corpus_documents"] == 12
+        # Three professional documents are too few to stand in for all twelve.
+        assert "context slice held only 3 usable" in payload["analysis"][arm]["diversity"]["notes"][0]
+        assert len(payload["analysis"][arm]["diversity"]["dimensions"]) == 18
+        # A report can be checked from the artifact, without the private texts.
+        assert analyze_stored_arm(payload, arm) == payload["analysis"][arm]
+    evidence = json.dumps(payload["structural_evidence"])
+    assert not set(re.findall(r"[a-z]{6,}", evidence)) & {
+        word for item in ablation.texts for word in re.findall(r"[a-z]{6,}", item.text)
+    }
+    assert "jane" not in json.dumps(payload) and str(ablation.path.parent) not in json.dumps(payload)
+
+
+def test_a_stored_run_is_judged_again_without_a_model(ablation, capsys):
+    assert ablation.run() == 0
+    before = ablation.stored()
+    ablation.texts[:] = [TrainingText("academic", authored_prose(100 + i, 900)) for i in range(20)]
+
+    assert ablation.run("--evaluate") == 0
+
+    after = ablation.stored()
+    assert ablation.calls == []
+    assert after["generations"] == before["generations"]
+    assert after["corpus_evidence"]["training_documents"] == 20
+    assert [e["analysis"] for e in after["earlier_evaluations"]] == [before["analysis"]]
+    shown = capsys.readouterr().out
+    assert "converged dimensions" in shown and "lexical_diversity" in shown
+
+    assert ablation.run("--evaluate") == 0
+    assert ablation.stored() == after, "judging it again without a change adds nothing"
+
+
+def test_a_complete_run_passes_the_check_of_its_report_and_a_changed_figure_does_not(
+    ablation, monkeypatch, capsys,
+):
+    """A tuple that became a list in the file once made the check fail for a sound run."""
+    import report
+    import verify_report
+
+    monkeypatch.setattr(ablation.runner, "PROMPTS", ablation.prompts)
+    monkeypatch.setattr(report, "RESULTS_DIR", ablation.path.parent)
+    monkeypatch.setattr(verify_report, "RESULTS", ablation.path.parent)
+    assert ablation.run() == 0
+
+    assert verify_report.main() == 0, capsys.readouterr().out
+    report.report_per_piece_ablation()
+    assert "Batches of the corpus's own passages: at most" in capsys.readouterr().out
+
+    changed = ablation.stored()
+    changed["analysis"]["per_piece"]["diversity"]["corpus_documents"] += 1
+    ablation.path.write_text(json.dumps(changed), encoding="utf-8")
+    assert verify_report.main() == 1
+    assert "1 report claim(s) no longer hold" in capsys.readouterr().out
+
+
+def test_a_folder_without_a_stored_run_is_named(ablation):
+    with pytest.raises(SystemExit, match="no stored run in"):
+        ablation.run("--evaluate")
+
+
+def test_a_stored_run_without_passages_says_how_to_judge_it(ablation):
+    from metrics import analyze_stored_arm
+
+    assert ablation.run() == 0
+    old = ablation.stored()
+    old["structural_evidence"] = {"training_feature_vectors": [], "professional_feature_vectors": []}
+
+    with pytest.raises(ValueError, match="--evaluate"):
+        analyze_stored_arm(old, "per_piece")
+
+
+def test_no_model_is_called_when_the_corpus_cannot_be_read(ablation, monkeypatch):
+    """Sixty calls would be spent on pieces that nothing can judge."""
+    import metrics
+
+    monkeypatch.setattr(metrics, "training_texts", lambda store: (ablation.texts[:7], {"not found": 13}))
+    monkeypatch.setattr(ablation.runner, "readable_training_texts", metrics.readable_training_texts)
+
+    with pytest.raises(SystemExit, match=r"7 of 20 training documents .*13 not found.*Connect the drive"):
+        ablation.run()
+
+    assert ablation.calls == [] and not ablation.path.exists()
 
 
 def test_ablation_runner_requires_voice_name_instead_of_committing_personal_default(
@@ -149,31 +268,15 @@ def test_ablation_runner_requires_voice_name_instead_of_committing_personal_defa
         parse_args([])
 
 
-def test_a_resumed_benchmark_tries_failed_calls_again(monkeypatch, tmp_path):
+def test_a_resumed_benchmark_tries_failed_calls_again(ablation):
     """A used-up quota fails every later call. Those are gaps, not results."""
-    import per_piece_ablation_runner as runner
+    total = len(ablation.runner.PROMPTS) * len(ablation.runner.ARMS)
+    ablation.quota = 7
 
-    corpus, calls, quota = _corpus(3), [], 7
+    assert ablation.run() == 1
+    answered, ablation.quota = ablation.calls[:7], 1000
+    assert ablation.run("--resume") == 0
 
-    def generate(**call):
-        calls.append((call["arm"], call["prompt_text"]))
-        if len(calls) > quota:
-            raise RuntimeError("quota used up")
-        return {"output": "A quiet harbour waits for the evening tide.", "structural_realization": None}
-
-    monkeypatch.setattr(runner, "VoiceStore", lambda name: SimpleNamespace(exists=lambda: True, directory=tmp_path))
-    monkeypatch.setattr(runner, "_eligible_corpus", lambda store: (corpus, corpus[:2]))
-    monkeypatch.setattr(runner, "_configure_provider", lambda provider: None)
-    monkeypatch.setattr(runner, "_generate", generate)
-    command = ["--voice", "someone", "--provider", "fake", "--output-dir", str(tmp_path)]
-    total = len(runner.PROMPTS) * len(runner.ARMS)
-
-    assert runner.main(command) == 1
-    answered, quota = calls[:quota], 1000
-    calls.clear()
-    assert runner.main([*command, "--resume"]) == 0
-
-    assert len(calls) == total - len(answered) and not set(calls) & set(answered)
-    calls.clear()
-    assert runner.main([*command, "--resume"]) == 0
-    assert calls == []
+    assert len(ablation.calls) == total - 7 and not set(ablation.calls) & set(answered)
+    assert ablation.run("--resume") == 0
+    assert ablation.calls == []

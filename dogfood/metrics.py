@@ -18,18 +18,26 @@ it describes.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+import json
 import re
 import statistics
 from typing import Any, Iterable
 
 from howlwriter.voice.corpus.features import DocumentFeatures, extract_features
 from howlwriter.voice.corpus.diversity import (
+    MIN_DOCUMENTS,
     classify_closing,
     classify_opening,
     classify_reasoning_moves,
     classify_reasoning_shape,
 )
+from howlwriter.voice.corpus.passages import PassageFeatures, TrainingText, training_texts
+from howlwriter.voice.corpus.store import VoiceStore
+
+#: One entry per training document: its measured passages.
+Corpus = Sequence[DocumentFeatures | Sequence[DocumentFeatures]]
 
 #: Features summarised for every batch. Chosen to cover the axes a converged
 #: batch actually collapses on: length, rhythm, and the sparse habits that turn
@@ -324,11 +332,24 @@ def reasoning_template_convergence(texts: list[str]) -> dict[str, Any]:
     }
 
 
+def readable_training_texts(store: VoiceStore) -> tuple[list[TrainingText], dict[str, int]]:
+    """The private texts a batch is judged by, or a clear stop before any model is called."""
+    texts, left_out = training_texts(store)
+    if len(texts) < MIN_DOCUMENTS:
+        reasons = ", ".join(f"{count} {reason}" for reason, count in left_out.items()) or "none is listed"
+        raise SystemExit(
+            f"{len(texts)} of {len(texts) + sum(left_out.values())} training documents of this voice "
+            f"can be used ({reasons}). The pieces are judged by passages from at least "
+            f"{MIN_DOCUMENTS} of them. Connect the drive or folder that holds them, then start again."
+        )
+    return texts, left_out
+
+
 def diversity_verdict(
-    corpus_features: list[DocumentFeatures],
+    corpus_features: Corpus,
     generated: list[str],
     *,
-    context_features: list[DocumentFeatures] | None = None,
+    context_features: Corpus | None = None,
 ) -> dict[str, Any]:
     """Run the real diversity checker and serialize its verdict.
 
@@ -347,12 +368,15 @@ def diversity_verdict(
         "verdict": result.verdict,
         "converged_dimensions": list(result.converged_dimensions),
         "notes": list(result.notes),
+        "corpus_documents": result.documents,
+        "own_converged_dimensions": result.own_converged,
         "dimensions": [
             {
                 "name": d.name,
-                "corpus_variation": round(d.corpus_variation, 4),
-                "generated_variation": round(d.generated_variation, 4),
-                "ratio": round(d.ratio, 4),
+                "corpus_variation": d.corpus_variation,
+                "generated_variation": d.generated_variation,
+                "ratio": d.ratio,
+                "own_share": d.own_share,
                 "converged": d.converged,
             }
             for d in result.dimensions
@@ -363,8 +387,8 @@ def diversity_verdict(
 def analyze_batch(
     texts: list[str],
     *,
-    corpus_features: list[DocumentFeatures] | None = None,
-    context_features: list[DocumentFeatures] | None = None,
+    corpus_features: Corpus | None = None,
+    context_features: Corpus | None = None,
 ) -> dict[str, Any]:
     """The complete measured picture of one generation batch."""
     usable = [t for t in texts if t and t.strip()]
@@ -384,6 +408,33 @@ def analyze_batch(
             context_features=context_features,
         )
     return payload
+
+
+def generated_texts(records: list[dict[str, Any]]) -> list[str]:
+    return [r["output"] for r in records if r.get("status") == "OK" and r.get("output")]
+
+
+def analyze_stored_arm(payload: dict[str, Any], arm: str) -> dict[str, Any]:
+    """One arm of a stored ablation, from the numbers in its artifact alone."""
+    documents = (payload.get("structural_evidence") or {}).get("documents")
+    if not documents:
+        raise ValueError(
+            "the ablation artifact has no passages of the corpus; evaluate it again with "
+            "`per_piece_ablation_runner.py --evaluate`"
+        )
+    records = payload["generations"][arm]
+    corpus = [[PassageFeatures.from_dict(p) for p in document["passages"]] for document in documents]
+    analysis = analyze_batch(
+        generated_texts(records),
+        corpus_features=corpus,
+        context_features=[
+            passages for document, passages in zip(documents, corpus) if document["context"] == "professional"
+        ],
+    )
+    analysis["variation"] = grouped_variation(records)
+    analysis["failed"] = sum(1 for record in records if record.get("status") == "ERROR")
+    # As it reads once it is stored (tuples become lists), so the two can be compared.
+    return json.loads(json.dumps(analysis))
 
 
 def grouped_variation(records: list[dict[str, Any]]) -> dict[str, Any]:
