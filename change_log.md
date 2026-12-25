@@ -6,6 +6,10 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* `howlwriter benchmark run` compares what the systems really wrote. Before, the texts of `raw_model` and `strong_prompt` were the printed form of a result object, the model judge always answered "tie", and a system that failed or had no model got a prepared text and counted as a success. Results of earlier versions cannot be relied on, and the report now marks them. A failure is listed with its reason and gets no scores. Model calls are counted; tokens are `unknown` unless the provider reports them.
+* `howlwriter benchmark run --ablation` is gone. It switched no stage off, although the results said so.
+* `howlwriter benchmark compare` no longer passes a run in which HowlWriter failed or a figure is missing.
+* A step that has no model is recorded as `CONFIGURATION_FAILURE`, no longer as `OUTPUT_WRITE_FAILURE`.
 * `howlwriter benchmark run` reports the stage times that the pipeline measured. They were fixed shares of the total before.
 * Tests run without a network. A slow service elsewhere no longer fails CI.
 * `dogfood/per_piece_ablation_runner.py --resume` calls the provider again for prompts that failed. A used-up quota no longer leaves gaps in the benchmark.

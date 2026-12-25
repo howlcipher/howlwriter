@@ -331,8 +331,7 @@ Respond strictly in JSON:
                 prompt=prompt,
                 system_instruction="You evaluate semantic entailment and factual grounding rigorously.",
             )
-            raw_text = getattr(res, "output", str(res))
-            match = re.search(r"(\{.*\})", raw_text, re.DOTALL)
+            match = re.search(r"(\{.*\})", res.raw_output, re.DOTALL)
             if match:
                 data = json.loads(match.group(1))
                 verdict_str = str(data.get("verdict", "UNAVAILABLE")).upper()

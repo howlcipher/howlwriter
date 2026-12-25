@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi.testclient import TestClient
+import pytest
+
 from howlwriter.web.app import create_app
 
 
@@ -26,3 +30,17 @@ def test_web_evaluation_runs_endpoint():
     assert res.status_code == 200
     data = res.json()
     assert isinstance(data, list)
+
+
+@pytest.mark.parametrize("stored, says", [
+    ({"prepared_texts": True}, True), ({"prepared_texts": False}, False), ({}, None),
+])
+def test_a_stored_run_says_whether_a_model_wrote_its_texts(tmp_path, monkeypatch, stored, says):
+    folder = tmp_path / "output" / "evaluation"
+    folder.mkdir(parents=True)
+    (folder / "benchmark-results.json").write_text(json.dumps({"run_id": "r", "summary": {}, **stored}))
+    monkeypatch.chdir(tmp_path)
+
+    [run] = TestClient(create_app(), base_url="http://127.0.0.1:8765").get("/api/evaluation/runs").json()
+
+    assert run["prepared_texts"] is says

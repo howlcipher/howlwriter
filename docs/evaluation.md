@@ -23,18 +23,17 @@ The benchmark compares four primary baselines under strict fairness parity:
    - Anti-slop guidelines (banning generic clichés and formulaic transitions)
    - The full reference source corpus and excerpts
    *Note:* The strong-prompt baseline is deliberately not handicapped. HowlWriter must justify its architectural overhead against a genuinely capable single-turn competitor.
-3. **`howlwriter_minimal`**: The generation-only drafting path of HowlWriter, skipping post-draft verification, humanization, style linting, Red Pen critique, and independent review.
-4. **`howlwriter_full`**: The complete end-to-end HowlWriter pipeline, including source retrieval and reachability verification, outline enforcement, humanizer rewriting, style linting, Red Pen critique, heuristic and semantic meaning review, reviewer independence, and reference generation.
+3. **`howlwriter_minimal`**: HowlWriter's first step alone: its writer for a task, its humanizer for a text to edit.
+4. **`howlwriter_full`**: The whole pipeline.
+   - A paper goes through the academic pipeline (`howlwriter paper`) with the sources of the case.
+   - Any other task gets HowlWriter's draft (`howlwriter writer`), which then goes through the editing pipeline (`howlwriter howl`).
+   - A text to edit goes through the editing pipeline. That pipeline takes no instructions, so it does not learn what the task says beyond the text.
 
-### Architectural Ablations
+A system that cannot run, for example because no model is configured or a call fails, has failed. The report lists it with the reason, and it gets no scores. If no system produced a text, the command exits 1.
 
-The framework supports targeted ablations to isolate which layers earn their complexity:
-- `no_source_verification`: Bypasses URL/DOI reachability and claim verification.
-- `no_voice`: Disables personal voice profiling and per-piece structural realization.
-- `no_independent_review`: Runs reviews without provider-independence constraints.
-- `no_red_pen`: Disables Red Pen critique.
-- `no_meaning_preservation`: Bypasses deterministic and semantic meaning review.
-- `no_humanizer`: Skips humanizer and safe rewriter stages.
+`--mock-models` tests the benchmark itself. It puts prepared texts in the place of every system, asks no model, and the report says so at its top.
+
+The benchmark cannot say what a single stage of the pipeline contributes: no stage can be switched off yet. Earlier versions offered `--ablation`, but it switched nothing off. Results that earlier versions wrote cannot be relied on: they contain prepared texts and failed calls that were scored like real ones. The report marks such files.
 
 ---
 
@@ -111,8 +110,9 @@ Subjective dimensions (clarity, coherence, naturalness, conciseness) are judged 
 - **Randomized Position**: Candidate A and Candidate B are assigned randomly (50/50) to prevent position bias.
 - **Blinded Evaluation**: Candidate system identities are stripped. The judge only sees Candidate A and Candidate B.
 - **Position Bias Tracking**: The system monitors position win rates to detect judge bias toward A or B.
-- **Provider Independence**: When models are configured via HowlPlane, the judge uses `WritingRole.FINAL_REVIEWER` with `avoid_provider` set to the candidate's provider. Independence is audited and recorded as `INDEPENDENT`, `SAME_PROVIDER`, or `INDEPENDENCE_NOT_VERIFIABLE`.
-- **Deterministic Judge**: Zero-model rule-based judge available for hermetic, fast CI testing.
+- **Provider Independence**: The judge uses `WritingRole.FINAL_REVIEWER` with `avoid_provider` set to the candidate's provider. Independence is audited and recorded as `INDEPENDENT`, `SAME_PROVIDER`, or `INDEPENDENCE_NOT_VERIFIABLE`.
+- **No Answer Is No Tie**: If the judge's call fails, or its answer names no winner, the comparison is `INCONCLUSIVE`. It counts for neither side.
+- **Deterministic Judge**: `--deterministic-only` judges by fixed rules, without a model. Prepared texts are always judged this way.
 
 ---
 
@@ -135,13 +135,13 @@ Subjective dimensions (clarity, coherence, naturalness, conciseness) are judged 
 
 ## 6. Cost & Latency Transparency
 
-Architecture has a real cost. The system reports:
-- Wall-clock latency (seconds)
-- Token usage (prompt, completion, total)
-- Model call counts
-- Verification calls
-- **Latency Multiplier** ($Latency_{HW} / Latency_{Baseline}$)
-- **Token Multiplier** ($Tokens_{HW} / Tokens_{Baseline}$)
+Architecture has a real cost. The report shows what was measured, as medians over the texts that a system produced:
+- Wall-clock latency (seconds), and the time of each pipeline stage that was timed
+- Model calls
+- Tokens, if the provider reported them for every call. HowlPlane passes no token counts on today, so this is `unknown`.
+- **Latency, Call and Token Multipliers**: `howlwriter_full` divided by `strong_prompt`
+
+A figure that was not measured is `unknown`. Nothing is estimated.
 
 ---
 
@@ -151,11 +151,11 @@ Architecture has a real cost. The system reports:
 # Validate evaluator calibration, sensitivity gaps, and judge bias
 howlwriter benchmark validate
 
-# Run core benchmark suite with deterministic metrics and mock models
-howlwriter benchmark run --suite core --deterministic-only --mock-models
+# Test the benchmark itself with prepared texts. No model is asked.
+howlwriter benchmark run --suite core --mock-models
 
-# Run full evaluation against real providers
-howlwriter benchmark run --suite core --baseline raw_model,strong_prompt,howlwriter_full --repeat 3
+# Compare the systems with your model (uses its quota)
+howlwriter --provider claude benchmark run --suite core --baseline raw_model,strong_prompt,howlwriter_full --repeat 3
 
 # List benchmark cases
 howlwriter benchmark list
@@ -163,7 +163,7 @@ howlwriter benchmark list
 # Render benchmark report
 howlwriter benchmark report
 
-# Compare run against reference baseline to catch regressions
+# Compare a run with an earlier one. Exits 1 if howlwriter_full got worse or a figure is missing.
 howlwriter benchmark compare --current output/evaluation/benchmark-results.json --reference baseline.json
 ```
 

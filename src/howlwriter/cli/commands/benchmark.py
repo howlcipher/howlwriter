@@ -8,7 +8,6 @@ from pathlib import Path
 import sys
 
 from howlwriter.evaluation.fixtures import get_benchmark_suite, load_all_cases
-from howlwriter.evaluation.judges import DeterministicJudge, ModelJudge
 from howlwriter.evaluation.models import BenchmarkSuite
 from howlwriter.evaluation.reports import (
     compare_runs,
@@ -21,7 +20,7 @@ from howlwriter.evaluation.runner import BenchmarkRunner
 def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
     parser = subparsers.add_parser(
         "benchmark",
-        help="Run, inspect, and report empirical benchmarks against baselines and ablations.",
+        help="Run, inspect, and report empirical benchmarks against baselines.",
     )
     benchmark_subparsers = parser.add_subparsers(dest="benchmark_command")
 
@@ -71,15 +70,14 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
         default="raw_model,strong_prompt,howlwriter_full",
         help="Comma-separated baselines: raw_model, strong_prompt, howlwriter_minimal, howlwriter_full.",
     )
-    parser.add_argument(
-        "--ablation",
-        default="",
-        help="Comma-separated ablations: no_source_verification, no_voice, no_independent_review, no_red_pen, no_humanizer.",
-    )
     parser.add_argument("--repeat", type=int, default=1, help="Number of repetitions per case (default: 1).")
     parser.add_argument("--output", default="output/evaluation", help="Directory to save benchmark reports.")
     parser.add_argument("--deterministic-only", action="store_true", help="Run only deterministic metrics without LLM judges.")
-    parser.add_argument("--mock-models", action="store_true", help="Use deterministic mock models for hermetic CI testing.")
+    parser.add_argument(
+        "--mock-models",
+        action="store_true",
+        help="Test the benchmark itself with prepared texts. No model is asked, no system is measured.",
+    )
     parser.add_argument("--json", dest="output_json", action="store_true", help="Output machine-readable JSON to stdout.")
 
 
@@ -87,7 +85,6 @@ def handle_run(args: argparse.Namespace) -> int:
     suite_name = getattr(args, "suite", "core")
     case_id = getattr(args, "case_id", None)
     baselines_arg = getattr(args, "baseline", "raw_model,strong_prompt,howlwriter_full")
-    ablations_arg = getattr(args, "ablation", "")
     repeat = getattr(args, "repeat", 1)
     out_dir = getattr(args, "output", "output/evaluation")
     deterministic_only = getattr(args, "deterministic_only", False)
@@ -95,7 +92,6 @@ def handle_run(args: argparse.Namespace) -> int:
     output_json = getattr(args, "output_json", False)
 
     baselines = [b.strip() for b in baselines_arg.split(",") if b.strip()]
-    ablations = [a.strip() for a in ablations_arg.split(",") if a.strip()]
 
     if case_id:
         all_cases = load_all_cases()
@@ -111,9 +107,7 @@ def handle_run(args: argparse.Namespace) -> int:
     if mock_models:
         mock_gen = lambda sys_id, prompt: f"Mock evaluation response for {sys_id}. Verifiable facts: 90 days, $45,000, 99.9% uptime SLA."
 
-    judge = DeterministicJudge() if deterministic_only else ModelJudge()
     runner = BenchmarkRunner(
-        judge=judge,
         mock_generator=mock_gen,
         deterministic_only=deterministic_only,
     )
@@ -124,7 +118,6 @@ def handle_run(args: argparse.Namespace) -> int:
     run_result = runner.run_suite(
         suite=suite,
         baselines=baselines,
-        ablations=ablations,
         repeat=repeat,
     )
 
@@ -140,6 +133,10 @@ def handle_run(args: argparse.Namespace) -> int:
         print(f"  Summary: {saved_paths['markdown']}")
         print(f"  Full JSON: {saved_paths['json']}")
 
+    failures = run_result.summary["denominators"]
+    if failures["failed_evaluations_count"] == len(run_result.case_results) * len(baselines):
+        print(f"error: no system produced a text: {failures['failures'][0]['reason']}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -200,8 +197,10 @@ def handle_compare(args: argparse.Namespace) -> int:
             print("\nRegressions Detected:")
             for r in comparison["regressions"]:
                 print(f"  - {r['metric']}: {r['previous']} -> {r['current']} (delta: {r['delta']})")
-        else:
-            print("No statistically meaningful regressions detected.")
+        for reason in comparison["not_comparable"]:
+            print(f"Not comparable: {reason}")
+        if comparison["status"] == "PASS":
+            print("No mean of howlwriter_full fell by more than 0.05.")
     return 0 if comparison["status"] == "PASS" else 1
 
 

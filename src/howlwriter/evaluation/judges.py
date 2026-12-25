@@ -182,14 +182,6 @@ class ModelJudge:
             candidate_b=cand_b.text,
         )
 
-        bridge = get_howlplane_bridge()
-        if not bridge.is_available():
-            # Fall back to deterministic judging if model bridge is unconfigured
-            fallback = DeterministicJudge()
-            res = fallback.judge(case, cand_1, cand_2, seed=seed)
-            res.rationale += " (Bridge unavailable; fell back to deterministic judge)"
-            return res
-
         # Attempt reviewer independence: avoid provider of the candidates
         avoid_p = cand_a.provider or cand_b.provider
         independence_status = IndependenceStatus.INDEPENDENCE_NOT_VERIFIABLE.value
@@ -197,12 +189,13 @@ class ModelJudge:
         judge_model = ""
 
         try:
-            exec_res = bridge.execute_writing_role(
+            exec_res = get_howlplane_bridge().execute_writing_role(
                 role=self.role,
                 prompt=prompt,
                 avoid_provider=avoid_p,
             )
-            raw_output = getattr(exec_res, "output", str(exec_res))
+            if not exec_res.success:
+                raise RuntimeError(exec_res.error_message or "the call failed without a message")
             judge_provider = getattr(exec_res, "provider", "") or ""
             judge_model = getattr(exec_res, "model", "") or ""
 
@@ -215,10 +208,11 @@ class ModelJudge:
                 independence_status = IndependenceStatus.INDEPENDENCE_NOT_VERIFIABLE.value
 
             # Parse JSON from model output
-            parsed = self._extract_json(raw_output)
-            winner = parsed.get("winner", "TIE").upper()
+            parsed = self._extract_json(exec_res.raw_output)
+            winner = str(parsed.get("winner")).upper()
             if winner not in ("A", "B", "TIE"):
                 winner = "INCONCLUSIVE"
+                parsed.setdefault("rationale", "The answer of the judge names no winner.")
 
             winning_system = "TIE"
             if winner == "A":

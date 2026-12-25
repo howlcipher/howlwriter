@@ -39,6 +39,8 @@ def list_benchmark_runs() -> list[dict[str, Any]]:
             "total_cases": summary.get("total_cases_evaluated"),
             "systems": summary.get("systems_evaluated"),
             "verdicts": summary.get("verdicts"),
+            # True: no model wrote the texts. None: an earlier version, whose figures are wrong.
+            "prepared_texts": data.get("prepared_texts"),
         }]
     except Exception:
         return []
