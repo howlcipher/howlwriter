@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -94,7 +95,7 @@ def test_a_line_through_drawn_text_is_reported(tmp_path: Path, body: str):
         ),
         _svg('<text y="80" font-size="60"><tspan x="20">Tight gjpqy</tspan>'
              '<tspan x="20" dy="1em">Lines ABCd</tspan></text>'),
-        _svg('<text y="80" font-size="60"><tspan x="20">A</tspan><tspan dx="-4">V</tspan></text>'),
+        _svg('<text y="80" font-size="60"><tspan x="20">A</tspan><tspan dx="-3">V</tspan></text>'),
         _svg('<text x="20" y="40">one <tspan font-weight="bold">two</tspan> three</text>'),
         _svg('<g transform="rotate(30 100 100)"><text y="60"><tspan x="40">turned line</tspan>'
              '<tspan x="40" dy="24">second line</tspan></text></g>'),
@@ -280,8 +281,9 @@ def test_explicit_spans_on_separate_lines_of_turned_text_are_clean(tmp_path: Pat
 @pytest.mark.parametrize(
     "spans",
     [
-        '<tspan x="20">H</tspan><tspan dx="-16">H</tspan>',
-        '<tspan x="20">nn</tspan><tspan dx="-18">nn</tspan>',
+        # Far enough for the ink to meet, past the side bearings of both letters.
+        '<tspan x="20">H</tspan><tspan dx="-48">H</tspan>',
+        '<tspan x="20">nn</tspan><tspan dx="-48">nn</tspan>',
         '<tspan x="20" style="font-kerning:none">A</tspan><tspan dx="-16">V</tspan>',
     ],
     ids=["capitals", "lowercase", "no-kerning"],
@@ -446,7 +448,7 @@ _CHIP = '<div data-qa-label class="at" style="top:70px;left:180px;padding:15px;b
         (_svg(_FILLED.format('fill="white"') + _CONNECTOR + _ON_TOP), True),
         (_svg(_CONNECTOR + _FILLED.format('fill="none" stroke="black"') + _ON_TOP), True),
         (_svg(_CONNECTOR + _FILLED.format('fill="white" fill-opacity="0.5"') + _ON_TOP), True),
-        (_svg(_CONNECTOR + f'<g opacity="0.9">{_FILLED.format("")}{_ON_TOP}</g>'), True),
+        (_svg(_CONNECTOR + f'<g opacity="0.7">{_FILLED.format("")}{_ON_TOP}</g>'), True),
         (_svg(_FADING.format(0) + _CONNECTOR + _FILLED.format('fill="url(#g)"') + _ON_TOP), True),
         # The box ends in the middle of the word, so the line shows behind the rest of it.
         (_svg(_CONNECTOR + '<rect x="250" y="60" width="140" height="80" fill="white"/>' + _ON_TOP), True),
@@ -456,8 +458,8 @@ _CHIP = '<div data-qa-label class="at" style="top:70px;left:180px;padding:15px;b
         (_svg(_CONNECTOR.replace("/>", ' stroke-dasharray="10 14"/>') + _FILLED.format('fill="white"')
               + _ON_TOP), False),
         (_svg(_CONNECTOR.replace("/>", ' stroke-dasharray="10 14"/>') + _ON_TOP), True),
-        # A thick line whose edge reaches into the letters.
-        (_svg(_CONNECTOR.replace('width="6"', 'width="30"') + _ON_TOP.replace('"107"', '"84"')), True),
+        # A line whose edge reaches into the letters.
+        (_svg(_CONNECTOR.replace('width="6"', 'width="9"') + _ON_TOP.replace('"107"', '"116"')), True),
     ],
     ids=[
         "box", "circle", "gradient", "html-box", "own-background", "ends-at-the-edge",
@@ -471,3 +473,160 @@ def test_a_line_crosses_text_only_where_it_is_seen(tmp_path: Path, body: str, cr
     res = _check(tmp_path, body)
     assert bool(res["checks"]["line_label_collisions"]) is crossed, res["problems"]
     assert res["passed"] is not crossed
+
+
+# Label and line rules: each case stands beside a control in the other direction.
+_LL, _LO = "line_label_collisions", "label_overlaps"
+_WORD = '<text x="80" y="100" font-size="60">{}</text>'
+_RULE = '<line x1="60" y1="{y}" x2="460" y2="{y}" stroke="black" stroke-width="{w}"/>'
+
+
+def _line(y: float, width: float = 4) -> str:
+    return _RULE.format(y=y, w=width)
+
+
+def _pair(first: str, second: str) -> str:
+    return _svg(first + second)
+
+
+_TEXT = _WORD.format("Measure")
+_RECT = '<rect x="60" y="{}" width="400" height="{}"/>'
+_OVER = '<rect x="0" y="0" width="500" height="300" fill="white" opacity="{}"/>'
+_VERTICAL = '<line x1="160" y1="0" x2="160" y2="200" stroke="black" stroke-width="4"{}/>'
+_CSS_GRADIENT = (
+    '<svg width="500" height="300" style="position:absolute;left:0;top:0">' + _line(80) + "</svg>"
+    '<div style="position:absolute;left:40px;top:40px;width:400px;height:90px;{}">'
+    '<h2 style="margin:20px 40px;font-size:40px">Measure</h2></div>'
+)
+_AT = '<h2 style="position:absolute;left:{}px;top:{}px;font-size:40px;line-height:{}">{}</h2>'
+_OUTLINE = '<{} fill="none" stroke="black"/>'
+_UNTOUCHABLE = '<g pointer-events="none">{}</g>'
+_CLIPPED_TO_TEXT = "background:linear-gradient(red,red);-webkit-background-clip:text"
+_HIGH = '<line x1="0" y1="27" x2="200" y2="27" stroke="black"/>'
+_BROKEN = _AT.format(20, 20, 1, "state-of-the-art").replace("position", "width:200px;position")
+_TIGHT = _AT.format(20, 20, 1, "M" * 10).replace("position", "letter-spacing:-10px;position")
+_LEANING = '<text x="80" y="100" font-size="60" font-family="serif"><tspan font-style="italic">f</tspan>' \
+    '<tspan {}>(x)</tspan></text>'
+_CUT = '<svg width="500" height="60" style="overflow:{}">' + _VERTICAL.format("") + "</svg>" \
+    + _AT.format(80, 80, 1, "Below the chart")
+
+
+@pytest.mark.parametrize(
+    ("check", "body", "hit"),
+    [
+        # Ink: the font boxes meet, the letters do not.
+        (_LO, _AT.format(20, 20, 1, "nose") + _AT.format(20, 52, 1, "ears"), False),
+        (_LO, _AT.format(20, 20, 1, "nose") + _AT.format(20, 32, 1, "ears"), True),
+        (_LL, _svg(_TEXT + _line(44)), False),
+        (_LL, _svg(_TEXT + _line(70)), True),
+        # A label's own lines.
+        (_LO, '<h1 style="font-size:96px;line-height:40px;width:300px">one more time</h1>', True),
+        (_LO, '<h1 style="font-size:96px;line-height:0.8;width:500px">BIG TYPE HERE</h1>', False),
+        # Turned labels are turned boxes.
+        (_LO, _svg("".join(f'<text transform="rotate(-45 {x} 200)" x="{x}" y="200" text-anchor="end">'
+                           "September</text>" for x in (200, 235))), False),
+        (_LO, _svg("".join(f'<text transform="rotate(-45 {x} 200)" x="{x}" y="200" text-anchor="end">'
+                           "September</text>" for x in (200, 215))), True),
+        (_LL, _AT.format(100, 100, 1, "Tilted").replace('">', ';transform:rotate(45deg)">')
+         + _svg('<line x1="90" y1="160" x2="130" y2="200" stroke="black" stroke-width="2"/>'), False),
+        (_LL, _AT.format(100, 100, 1, "Tilted").replace('">', ';transform:rotate(45deg)">')
+         + _svg('<line x1="90" y1="160" x2="210" y2="80" stroke="black" stroke-width="2"/>'), True),
+        # Borders of shapes and thin filled rects are lines.
+        (_LL, _svg(_OUTLINE.format('rect x="60" y="40" width="150" height="90"') + _TEXT), True),
+        (_LL, _svg(_OUTLINE.format('rect x="60" y="40" width="400" height="90"') + _TEXT), False),
+        (_LL, _svg(_OUTLINE.format('circle cx="140" cy="80" r="70"') + _TEXT), True),
+        (_LL, _svg(_OUTLINE.format('polygon points="200,30 300,80 200,130 60,80"') + _TEXT), True),
+        (_LL, _svg(_OUTLINE.format('ellipse cx="200" cy="80" rx="190" ry="70"') + _TEXT), False),
+        (_LL, _svg(_TEXT + _RECT.format(78, 8)), True),
+        (_LL, _svg(_RECT.format(70, 24) + _TEXT), False),
+        # Underlines, markers.
+        (_LL, _svg(_WORD.format("gypsy") + _line(108)), False),
+        (_LL, _svg(_WORD.format("gypsy") + _line(94)), True),
+        (_LL, _svg(_line(85, 36) + _TEXT), False),
+        (_LL, _svg(_TEXT + _line(85, 36)), True),
+        # Only what is seen.
+        (_LL, _svg(_TEXT + _line(80).replace("/>", ' stroke-opacity=".15"/>')), False),
+        (_LL, _svg(_TEXT + _line(80).replace("/>", ' stroke-opacity=".4"/>')), True),
+        (_LL, _svg(_VERTICAL.format("") + _OVER.format(".85") + _TEXT), False),
+        (_LL, _svg(_VERTICAL.format("") + _OVER.format(".5") + _TEXT), True),
+        (_LL, _svg(_VERTICAL.format("") + _UNTOUCHABLE.format(_OVER.format("1")) + _TEXT), False),
+        (_LL, _svg(_VERTICAL.format("") + _UNTOUCHABLE.format(_OVER.format(".5")) + _TEXT), True),
+        (_LL, _CSS_GRADIENT.format("background:linear-gradient(white,white)"), False),
+        (_LL, _CSS_GRADIENT.format("background:linear-gradient(red,red) left/10px 100% no-repeat"), True),
+        (_LL, _CSS_GRADIENT.format(_CLIPPED_TO_TEXT), True),
+        # Halos, shadows and faint decoration.
+        (_LO, _pair(_TEXT, _WORD.format("Measure").replace('x="80"', 'x="86"')), False),
+        (_LO, _pair(_TEXT, _WORD.format("Measure").replace('x="80"', 'x="100"')), True),
+        (_LO, _pair(_TEXT, '<text x="90" y="110" font-size="60" opacity=".15">42</text>'), False),
+        (_LO, _pair(_TEXT, '<text x="90" y="110" font-size="60" fill="#eee">42</text>'), True),
+        # Capitals made by CSS have capital ink.
+        (_LL, _AT.format(20, 20, 1, "ace").replace('">', ';text-transform:uppercase">')
+         + _svg(_HIGH), True),
+        (_LL, _AT.format(20, 20, 1, "ace") + _svg(_HIGH), False),
+        # A word is as wide as it is drawn: broken over two lines, or with tight letter spacing.
+        (_LL, _BROKEN + _svg(_VERTICAL.format("").replace("160", "260")), False),
+        (_LL, _BROKEN + _svg(_VERTICAL.format("").replace("160", "60")), True),
+        (_LL, _TIGHT + _svg(_VERTICAL.format("").replace("160", "320")), False),
+        (_LL, _TIGHT + _svg(_VERTICAL.format("").replace("160", "200")), True),
+        # A letter that leans over the next word, in one <text> and in one heading.
+        (_LO, _svg(_LEANING.format("")), False),
+        (_LO, _svg(_LEANING.format('dx="-40"')), True),
+        (_LO, '<h1 style="font:90px serif"><i>f</i><sup>2</sup></h1>', False),
+        # A group fades a line and the box over it alike.
+        (_LL, _svg(f'<g opacity=".5">{_VERTICAL.format("")}{_OVER.format(1)}{_TEXT}</g>'), False),
+        (_LL, _svg(f'<g opacity=".5">{_OVER.format(1)}{_VERTICAL.format("")}{_TEXT}</g>'), True),
+        # A line that is cut off before it reaches the label.
+        (_LL, _CUT.format("hidden"), False),
+        (_LL, _CUT.format("visible"), True),
+    ],
+)
+def test_label_and_line_rules(tmp_path: Path, check: str, body: str, hit: bool):
+    res = _check(tmp_path, body, "svg { position: absolute; left: 0; top: 0; }")
+    assert bool(res["checks"][check]) is hit, res["problems"]
+
+
+def test_elements_marked_as_decoration_are_left_out_and_named(tmp_path: Path):
+    body = _svg(_TEXT + _line(80) + _WORD.format("Again"))
+    assert _check(tmp_path, body)["passed"] is False
+    marked = body.replace("<line", "<line data-qa-decoration").replace(
+        '<text x="80" y="100" font-size="60">Again</text>',
+        '<g data-qa-decoration><text x="80" y="100" font-size="60">Again</text></g>')
+    res = _check(tmp_path, marked)
+    assert res["passed"] is True, res["problems"]
+    [note] = res["notes"]
+    assert "data-qa-decoration" in note and "line" in note and 'g "Again"' in note
+
+
+def test_a_masked_line_is_noted_and_not_compared(tmp_path: Path):
+    res = _check(tmp_path, _svg(f'<g style="clip-path:inset(0)">{_line(80)}</g>' + _TEXT))
+    assert res["passed"] is True, res["problems"]
+    assert "lines under clip-path" in res["notes"][0]
+
+
+def test_messages_say_where(tmp_path: Path):
+    res = _check(tmp_path, _svg(_TEXT + _line(80) + _WORD.format("Again")))
+    overlap, crossed = res["problems"][0], res["problems"][1]
+    assert re.match(r'label_overlap: text "Measure" at \d+,\d+ overlaps text "Again" at \d+,\d+ ', overlap)
+    assert re.match(r'line_label_collision: text "Measure" at \d+,\d+ intersects line at \d+,\d+$', crossed)
+
+
+def test_the_card_is_left_as_drawn_after_looking_under_pointer_events(tmp_path: Path):
+    require_chromium()
+    path = tmp_path / "card.svg"
+    path.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="500" height="300">'
+        f'<g style="pointer-events:none">{_VERTICAL.format("")}{_TEXT}</g></svg>', encoding="utf-8")
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            page = browser.new_page(java_script_enabled=False)
+            page.goto(path.as_uri())
+            before = page.content()
+            checks = page.evaluate(
+                visual_qa._DOM_QA_JS, {"width": 500, "height": 300, "tolerance": 1.0})
+            assert checks["line_label_collisions"]
+            assert page.content() == before
+        finally:
+            browser.close()

@@ -425,14 +425,28 @@ howlwriter linkedin release-package --package-dir ./campaign --verify-only
 
 Optional Playwright DOM-QA checks, offline, viewport overflow, cut-off text (hidden or ellipsized
 by an element's overflow, past the viewport, or too long for an input or textarea), label overlaps,
-SVG line-label collisions, and SVG pill-box overlaps against polyline/path segments. Labels are
-headings, `data-qa-label` elements and SVG text, `tspan` and `textPath`. They are compared by their
-drawn lines of text; a `data-qa-label` element also by its box, and a turned label by its bounding
-box only. The words of one `<text>` and its spans are compared with each other, in a turned `<text>`
-as they lie before the turn. They may meet sideways by 2px more than the font's kerning and negative
-letter spacing pull them together, or sit on lines about 0.9em or more apart. Other labels are not
-compared with their own ancestors. A line that passes behind a filled, opaque shape under the label,
-or behind the label's own background, does not cross it, and neither does one that ends at its edge.
+SVG line-label collisions, and SVG pill-box overlaps against polyline/path segments.
+
+Labels are headings, `data-qa-label` elements and SVG text, `tspan` and `textPath`. Each word is
+measured by its ink, not by the box of its font, and a turned word stays a turned box. Two labels
+collide when the ink of their letters overlaps by more than 0.06em both ways. The lines of one label
+may overlap by 0.12em. Words that follow each other in one label or `<text>` may meet, because of
+kerning, letter spacing or a letter that leans over. Vertical and curved text keeps the box of its font, and a `data-qa-label`
+element counts with its whole box as well. The same text drawn twice within 0.15em is a halo or
+shadow. Text that is 20% strong or less is decoration.
+
+Lines are the visible strokes of `line`, `path`, `polyline`, `polygon`, `rect`, `circle` and
+`ellipse`, and filled rects that are thin (0.15em or less) and at least five times as long. A line
+close to level with the text is an underline unless it reaches above the baseline. A stroke of half
+an em or more that is painted under the text is a marker or a ring. A line counts only where it
+is not cut off and more than 20% of it shows through what is painted over it. Lines under a mask or clip path are not
+compared, and a note says so.
+
+Put `data-qa-decoration` on an element to leave it and everything inside it out of the label, line
+and pill checks, for example a strike-through drawn on purpose. A note lists every such element.
+Not judged: arrow heads made with `marker`, arrows drawn as filled polygons, lines made of HTML
+boxes or borders, and letters squeezed by `textLength`.
+
 A rendered `iframe`, `frame`, `object`, `embed`, `canvas`, `video` or shadow root fails as
 `unchecked_content`, because nothing measured what it shows. A note names up to three elements with
 `::before` or `::after` text (two or more letters or digits, not counting CSS counters), and up to
