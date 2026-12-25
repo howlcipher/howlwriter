@@ -448,8 +448,9 @@ What shows by about a fifth or less (21%) is faint. Such text is decoration unle
 over the letters of another label, and such a line is ignored unless it cuts through letters. That
 is the opacity times the difference between the colour and the colour below it, taken from the
 largest step in red, green or blue. Where the colours cannot be told, as on a picture, a `<use>` or
-a `::before` box, or under a blend mode or colour filter, only the opacity counts. The same holds
-for a card on which no label at all would show.
+a `::before` box, under a blend mode or colour filter, or on a page that is dark only through
+`color-scheme`, only the opacity counts. The same holds for a card on which no label at all would
+show.
 
 Put `data-qa-decoration` on an element to leave it and everything inside it out of the label, line
 and pill checks, for example a strike-through drawn on purpose or a dot grid made of dashed lines. A

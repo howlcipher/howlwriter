@@ -1004,8 +1004,7 @@ _DOM_QA_JS = r"""
       found.box = boxPaint(el);
     } else if (el instanceof SVGGeometryElement) {
       const cs = window.getComputedStyle(el);
-      found = { fill: shapePaint(cs.fill, cs.fillOpacity), stroke: shapePaint(cs.stroke, cs.strokeOpacity),
-        width: 2 * strokeHalfWidth(el, el.getScreenCTM()) };
+      found = { fill: shapePaint(cs.fill, cs.fillOpacity), stroke: shapePaint(cs.stroke, cs.strokeOpacity) };
     } else {
       found.box = ["image", "use"].includes(el.localName) ? UNKNOWN : NOTHING;
     }
@@ -1013,18 +1012,14 @@ _DOM_QA_JS = r"""
     return found;
   }
 
-  // What an element that was hit at a point paints there. For text of this height, lines and
-  // bands lower than the letters are left out: they cross it and are not its background.
-  function paintAt(el, x, y, height = 0) {
-    const { box, fill, stroke, width } = paintsOf(el);
-    if (box && !box.layers) return box;
-    const b = height && el.getBoundingClientRect();
-    const narrow = height && Math.min(b.width, b.height) <= 0.25 * height;
-    if (box) return narrow ? NOTHING : box;
+  // What an element that was hit at a point paints there.
+  function paintAt(el, x, y) {
+    const { box, fill, stroke } = paintsOf(el);
+    if (box) return box;
     const point = new DOMPoint(x, y).matrixTransform(el.getScreenCTM().inverse());
     const there = [];
-    if (stroke !== NOTHING && width > 0.6 * height && el.isPointInStroke(point)) there.push(stroke);
-    if (fill !== NOTHING && !narrow && el.isPointInFill(point)) there.push(fill);
+    if (stroke !== NOTHING && el.isPointInStroke(point)) there.push(stroke);
+    if (fill !== NOTHING && el.isPointInFill(point)) there.push(fill);
     if (there.length < 2) return there[0] || NOTHING;
     return {
       alpha: 1 - (1 - stroke.alpha) * (1 - fill.alpha),
@@ -1060,12 +1055,12 @@ _DOM_QA_JS = r"""
   let misread = false;
 
   // The colours that can lie below `other` where these elements were hit; null if unknown.
-  function groundOf(below, other, x, y, height = 0) {
+  function groundOf(below, other, x, y) {
     if (misread) return null;
     const layers = [];
     let open = true;
     for (const el of below) {
-      const { alpha, layers: own } = paintAt(el, x, y, height);
+      const { alpha, layers: own } = paintAt(el, x, y);
       if (own && !own.length) continue;
       if (!own || recoloured(el, other)) return null;
       const shown = fade(el, other);
@@ -1121,17 +1116,23 @@ _DOM_QA_JS = r"""
   const standsOut = (el, grounds) => !grounds || inksOf(el).some(({ colour }) => !colour ||
     grounds.every((ground) => Math.abs(brightness(colour) - brightness(ground)) > 0.24));
 
-  // Faint text is decoration. It is looked at in several places, because a shape may lie below
-  // only a part of it.
+  // Faint text is decoration. It is looked at along its letters, and from the top of a capital to
+  // the baseline, because a shape or a line may lie below only a part of it.
+  const SPOTS = [0.5, 0.18, 0.78].flatMap((v) => [0.2, 0.5, 0.8].map((u) => [u, v]));
   function isFaint(node, rects) {
     if (textStrength(node) <= FAINT) return true;
-    return [rects[0], rects[rects.length - 1]].every((r) => [0.2, 0.5, 0.8].every((part) => {
-      const x = r.left + part * (r.right - r.left), y = (r.top + r.bottom) / 2;
-      const stack = document.elementsFromPoint(x, y);
-      const place = stack.indexOf(node);
-      const height = Math.min(r.width, r.height);
-      return place >= 0 && textShows(node, groundOf(stack.slice(place), node, x, y, height)) <= FAINT;
-    }));
+    let found = false;
+    for (const r of [rects[0], rects[rects.length - 1]]) {
+      for (const [u, v] of SPOTS) {
+        const x = r.left + u * (r.right - r.left), y = r.top + v * (r.bottom - r.top);
+        const stack = document.elementsFromPoint(x, y);
+        const place = stack.indexOf(node);
+        if (place < 0) continue;
+        if (textShows(node, groundOf(stack.slice(place), node, x, y)) > FAINT) return false;
+        found = true;
+      }
+    }
+    return found;
   }
 
   const marked = (el) => Boolean(el.closest("[data-qa-decoration]"));
@@ -1441,7 +1442,8 @@ _DOM_QA_JS = r"""
       const shows = alpha * apart(geom.colour, ground);
       if (under) {
         if (shows <= FAINT) continue;
-        const below = geom.colour && ground && ground.map((colour) =>
+        // An unknown colour below the line may be anything from black to white.
+        const below = geom.colour && (ground || [[0, 0, 0], [1, 1, 1]]).map((colour) =>
           over(colour, [...geom.colour.slice(0, 3), alpha]));
         // A label without any text is its box; nothing can be a marker behind it.
         if (label.words.some((word) => !word.faint) &&
