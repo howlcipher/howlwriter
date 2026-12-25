@@ -7,12 +7,6 @@ Executes the full benchmark suite across all four primary baselines:
 3. HowlWriter minimal (drafting stage only)
 4. Full HowlWriter pipeline (complete multi-stage architecture)
 
-And key architectural ablations:
-- no_source_verification
-- no_voice
-- no_independent_review
-- no_red_pen
-
 Measures:
 - Requirement coverage
 - Factuality & claim grounding
@@ -21,7 +15,7 @@ Measures:
 - Meaning preservation
 - Multidimensional voice fidelity (no fake single %)
 - Structural diversity (detects template convergence)
-- Latency and token multipliers
+- Latency, model calls, and tokens where the provider reports them
 - Failure classifications
 
 Saves reproducible results to output/evaluation/ and prints summary report.
@@ -71,7 +65,6 @@ def main() -> int:
     print("=" * 80)
 
     baselines = ["raw_model", "strong_prompt", "howlwriter_minimal", "howlwriter_full"]
-    ablations = ["no_source_verification", "no_voice", "no_independent_review", "no_red_pen"]
 
     judge = DeterministicJudge() if deterministic_only else ModelJudge()
     runner = BenchmarkRunner(
@@ -83,7 +76,6 @@ def main() -> int:
     run_result = runner.run_suite(
         suite=suite,
         baselines=baselines,
-        ablations=ablations,
         repeat=repeat,
     )
     duration = time.perf_counter() - t0

@@ -28,7 +28,6 @@ class BaselineType(str, enum.Enum):
     STRONG_PROMPT = "strong_prompt"
     HOWLWRITER_MINIMAL = "howlwriter_minimal"
     HOWLWRITER_FULL = "howlwriter_full"
-    ABLATION = "ablation"
 
 
 class IndependenceStatus(str, enum.Enum):
@@ -57,33 +56,6 @@ class EntailmentVerdict(str, enum.Enum):
     CONTRADICTED = "CONTRADICTED"
     INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
     UNAVAILABLE = "UNAVAILABLE"
-
-
-class CostProvenance(str, enum.Enum):
-    """Provenance category for cost and token telemetry."""
-
-    MEASURED = "MEASURED"
-    ESTIMATED = "ESTIMATED"
-    PROVIDER_REPORTED = "PROVIDER_REPORTED"
-    UNAVAILABLE = "UNAVAILABLE"
-
-
-@dataclass
-class ExecutionManifest(DataClassSerializationMixin):
-    """Record proving which pipeline stages ran and which were genuinely bypassed."""
-
-    system_id: str = ""
-    writer: bool = True
-    outline_enforcement: bool = True
-    source_integrity: bool = True
-    source_authority: bool = True
-    voice: bool = True
-    red_pen: bool = True
-    meaning_review: bool = True
-    independent_review: bool = True
-    humanizer: bool = True
-    provenance: bool = True
-    bypassed_stages: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -172,19 +144,15 @@ class CandidateOutput(DataClassSerializationMixin):
     system_id: str  # Real system (e.g. "raw_model", "howlwriter_full")
     text: str = ""
     latency_seconds: float = 0.0
-    token_usage: dict[str, int] = field(default_factory=dict)  # prompt, completion, total
-    model_calls: int = 0
-    retrieval_calls: int = 0
-    verification_calls: int = 0
-    estimated_cost: float = 0.0
+    token_usage: dict[str, int] = field(default_factory=dict)  # as the provider reported it, or empty
+    model_calls: int | None = None  # None: not known
     provider: str | None = None
     model: str | None = None
     success: bool = True
     failure_classification: str | None = None
+    failure_reason: str | None = None
     extra_artifacts: dict[str, Any] = field(default_factory=dict)
-    execution_manifest: ExecutionManifest | None = None
     stage_timings: dict[str, float] = field(default_factory=dict)
-    cost_provenance: str = CostProvenance.ESTIMATED.value
 
 
 @dataclass
@@ -246,8 +214,9 @@ class BenchmarkRun(DataClassSerializationMixin):
     git_commit: str | None = None
     howlwriter_version: str = "0.1.0"
     baselines: list[str] = field(default_factory=list)
-    ablations: list[str] = field(default_factory=list)
     repeat: int = 1
     deterministic_only: bool = False
+    #: Whether --mock-models wrote the texts. None: an older file, which does not say so.
+    prepared_texts: bool | None = None
     case_results: list[CaseEvaluationResult] = field(default_factory=list)
     summary: dict[str, Any] = field(default_factory=dict)

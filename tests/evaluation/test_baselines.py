@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
 from howlwriter.evaluation.baselines import (
     BaselineRunner,
     build_raw_prompt,
@@ -82,3 +86,141 @@ def test_baseline_runner_mock_execution():
     full_out = runner.run_howlwriter_full(case)
     assert full_out.system_id == "howlwriter_full"
     assert full_out.success is True
+
+
+SYSTEMS = ["raw_model", "strong_prompt", "howlwriter_minimal", "howlwriter_full"]
+TASK = "Explain why the tide rises twice a day."
+TEXT = "The tide rises twice a day because the Moon pulls on the sea."
+CASES = {
+    "paper": BenchmarkCase(id="paper", task=TASK, mode="academic", category="academic/research"),
+    "task": BenchmarkCase(id="task", task=TASK, mode="technical", category="technical explanation"),
+    "edit": BenchmarkCase(id="edit", task="Tighten this.", mode="technical", input_text=TEXT),
+    "edit a paper": BenchmarkCase(id="edit-paper", task="Tighten this.", mode="academic", input_text=TEXT),
+}
+every_case = pytest.mark.parametrize("case", CASES.values(), ids=CASES)
+every_system = pytest.mark.parametrize("system", SYSTEMS)
+
+
+def run(system: str, case: BenchmarkCase):
+    return BaselineRunner().systems[system](case)
+
+
+@pytest.mark.parametrize("system", ["raw_model", "strong_prompt"])
+def test_a_plain_call_gives_the_answer_of_the_model(model, system):
+    stand_in = model(writer=TEXT)
+
+    output = run(system, CASES["task"])
+
+    assert (output.success, output.text) == (True, TEXT)
+    assert (output.provider, output.model, output.model_calls) == ("claude", "m-1", 1)
+    assert TASK in stand_in.requests[0].prompt
+
+
+@every_case
+@every_system
+def test_a_system_whose_model_fails_has_failed(model, system, case):
+    """Such a system once counted as a success, with a text that no model wrote."""
+    model()
+
+    output = run(system, case)
+
+    assert (output.success, output.text) == (False, "")
+    assert output.failure_classification == "PROVIDER_TIMEOUT"
+    assert "timed out after 300s" in output.failure_reason
+
+
+@every_case
+@every_system
+def test_a_system_without_a_model_has_failed(system, case):
+    output = run(system, case)
+
+    assert (output.success, output.text) == (False, "")
+    assert output.failure_classification == "CONFIGURATION_FAILURE"
+    assert "needs a model" in output.failure_reason
+
+
+@pytest.mark.parametrize("system", ["raw_model", "strong_prompt"])
+def test_an_empty_answer_is_a_failure(model, system):
+    model(writer=" \n")
+
+    output = run(system, CASES["task"])
+
+    assert (output.success, output.failure_classification) == (False, "PROVIDER_EMPTY_RESPONSE")
+
+
+@pytest.mark.parametrize("system, case, first", [
+    ("howlwriter_minimal", "paper", "writer"),
+    ("howlwriter_minimal", "task", "writer"),
+    ("howlwriter_minimal", "edit", "humanizer"),
+    ("howlwriter_full", "paper", "writer"),
+    ("howlwriter_full", "task", "writer"),
+    ("howlwriter_full", "edit", "humanizer"),
+    ("howlwriter_full", "edit a paper", "humanizer"),
+])
+def test_howlwriter_runs_its_own_steps(model, system, case, first):
+    """The minimal system is the first step alone. The full one goes on with the pipeline."""
+    stand_in = model(writer=TEXT, humanizer=TEXT, final_reviewer='{"meaning_preserved": true}')
+
+    output = run(system, CASES[case])
+
+    assert output.success, output.failure_reason
+    assert "Moon" in output.text
+    assert stand_in.roles[0] == first
+    assert output.model_calls == len(stand_in.requests)
+    assert (len(stand_in.requests) == 1) == (system == "howlwriter_minimal")
+    assert build_strong_prompt(CASES[case]) not in stand_in.requests[0].prompt
+
+
+@pytest.mark.parametrize("system", ["raw_model", "howlwriter_full"])
+def test_tokens_are_known_only_if_the_provider_reports_them(model, system):
+    answers = {"writer": TEXT, "humanizer": TEXT, "final_reviewer": '{"meaning_preserved": true}'}
+
+    stand_in = model(**answers)
+    assert run(system, CASES["task"]).token_usage == {}
+
+    stand_in = model(tokens=120, **answers)
+    assert run(system, CASES["task"]).token_usage == {"total_tokens": 120 * len(stand_in.requests)}
+
+
+def test_the_writer_gets_the_sources_as_they_are(model):
+    """A source without an author once got the author "Author", and no source had its year."""
+    stand_in = model(writer=TEXT)
+    case = BenchmarkCase(id="sources", task=TASK, mode="academic", source_corpus=[
+        {"title": "Tides", "authors": ["Lee, Ana"], "year": 2020, "snippet": "The Moon pulls on the sea."},
+        {"title": "Tide tables", "year": 2021, "snippet": "High water comes twice a day."},
+    ])
+
+    run("howlwriter_minimal", case)
+
+    prompt = stand_in.requests[0].prompt
+    assert "(Lee, 2020)" in prompt and "Tide tables" in prompt and "2021" in prompt
+    assert "Authors: No listed author" in prompt
+
+
+@pytest.mark.parametrize("case", ["paper", "edit"])
+def test_only_stages_that_were_timed_have_a_time(model, monkeypatch, case):
+    """The report prints these seconds. They were once fixed shares of the total."""
+    import howlwriter.academic.pipeline
+    import howlwriter.pipeline.howl
+
+    model()
+    measured = SimpleNamespace(
+        researcher_duration_seconds=1.5, writer_duration_seconds=12.25, humanizer_duration_seconds=None,
+        meaning_reviewer_duration_seconds=0.0, to_dict=dict,
+    )
+    result = SimpleNamespace(
+        final_document=SimpleNamespace(text=TEXT), report=measured, provenance=SimpleNamespace(calls=[]))
+    monkeypatch.setattr(howlwriter.academic.pipeline, "run_academic_pipeline", lambda *a, **k: result)
+    monkeypatch.setattr(howlwriter.pipeline.howl, "run_howl_pipeline", lambda *a, **k: result)
+
+    output = run("howlwriter_full", CASES[case])
+
+    assert output.stage_timings == {"research": 1.5, "draft": 12.25, "meaning_review": 0.0}
+
+
+@every_system
+def test_nothing_but_its_text_is_known_of_a_prepared_text(system):
+    output = BaselineRunner(lambda name, prompt: f"Text for {name}.").systems[system](CASES["task"])
+
+    assert (output.success, output.text) == (True, f"Text for {system}.")
+    assert (output.model_calls, output.token_usage, output.stage_timings) == (None, {}, {})

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+
+import pytest
+
 from howlwriter.evaluation.models import BenchmarkRun
 from howlwriter.evaluation.reports import (
     compare_runs,
@@ -71,6 +74,7 @@ def test_compare_runs_detects_regressions():
         run_id="ref_run",
         suite_name="core",
         timestamp="2026-09-10T12:00:00Z",
+        prepared_texts=False,
         summary={
             "metric_statistics": {
                 "howlwriter_full": {
@@ -85,6 +89,7 @@ def test_compare_runs_detects_regressions():
     run_curr = BenchmarkRun(
         run_id="curr_run",
         suite_name="core",
+        prepared_texts=False,
         timestamp="2026-09-11T12:00:00Z",
         summary={
             "metric_statistics": {
@@ -133,13 +138,11 @@ def test_generate_markdown_report_separated_quality_assurance_and_denominators()
                 "howlwriter_full": {
                     "latency": {"median": 4.5},
                     "total_tokens": {"median": 1200},
-                    "cost_provenance": "measured",
                     "stage_timings": {"draft": 1.8, "verification": 0.9, "red_pen": 0.9},
                 },
                 "strong_prompt": {
                     "latency": {"median": 1.5},
                     "total_tokens": {"median": 500},
-                    "cost_provenance": "estimated",
                     "stage_timings": {"writer": 1.5},
                 },
             },
@@ -154,7 +157,75 @@ def test_generate_markdown_report_separated_quality_assurance_and_denominators()
     # Check separation of quality vs assurance
     assert "3.1 Final Output Quality" in md
     assert "3.2 Assurance & Verification Coverage" in md
-    assert "MEASURED" in md
-    assert "ESTIMATED" in md
     assert "Stage Latency Breakdown" in md
 
+
+def finished(prepared_texts: bool | None = False, **summary) -> BenchmarkRun:
+    return BenchmarkRun(
+        run_id="r", suite_name="core", timestamp="t", prepared_texts=prepared_texts, summary=summary)
+
+
+@pytest.mark.parametrize("prepared, says", [
+    (True, "No model wrote these texts"),
+    (None, "An earlier version of HowlWriter wrote these results"),
+])
+def test_the_top_of_the_report_names_figures_that_measure_nothing(prepared, says):
+    top = generate_markdown_report(finished(prepared)).split("## 1.")[0]
+    assert says in top
+    assert says not in generate_markdown_report(finished())
+
+
+def test_unknown_figures_are_shown_as_unknown():
+    unknown = {"latency": {"median": None}, "total_tokens": {"median": None}, "model_calls": {"median": None},
+               "failures_count": 3, "success_rate": 0.0}
+    report = generate_markdown_report(finished(
+        systems_evaluated=["howlwriter_full"], telemetry={"howlwriter_full": unknown},
+        tradeoff_multipliers={"latency_multiplier": None, "call_multiplier": None, "token_multiplier": None},
+        structural_diversity={"howlwriter_full": {
+            "score": 0.5, "details": {"verdict": "NOT_EVALUATED", "samples": 0}}},
+    ))
+    assert "| `howlwriter_full` | unknown | unknown | unknown | 3 | 0.0% |" in report
+    assert "| `howlwriter_full` | **NOT_EVALUATED** | unknown | unknown | unknown |" in report
+    assert report.count("Multiplier:** unknown") == 3
+
+
+def test_every_failure_is_listed_with_its_reason():
+    failures = [{"system": "howlwriter_full", "case_id": "tides", "classification": "PROVIDER_TIMEOUT",
+                 "reason": "Provider timed out\nafter 300s"}]
+    report = generate_markdown_report(finished(
+        systems_evaluated=["howlwriter_full"], denominators={"failures": failures}))
+    assert "- `howlwriter_full`, case `tides`: Provider timed out after 300s (PROVIDER_TIMEOUT)" in report
+    assert "## 6. Failures" not in generate_markdown_report(finished())
+
+
+def test_the_report_praises_nothing_that_was_not_measured():
+    """It once ended with five fixed findings, whatever the figures were."""
+    report = generate_markdown_report(finished(systems_evaluated=["howlwriter_full"])).lower()
+    for claim in ("near-perfect", "parity", "systematically", "by design", "tighter variance", "incurs"):
+        assert claim not in report
+
+
+def scored(prepared_texts: bool | None = False, success_rate: float = 1.0, **means: float) -> BenchmarkRun:
+    return finished(
+        prepared_texts, telemetry={"howlwriter_full": {"success_rate": success_rate}},
+        metric_statistics={"howlwriter_full": {name: {"mean": mean} for name, mean in means.items()}})
+
+
+@pytest.mark.parametrize("current, status", [
+    (scored(factuality=0.9), "PASS"),
+    (scored(factuality=0.7), "REGRESSION_DETECTED"),
+    (scored(factuality=0.9, success_rate=0.5), "REGRESSION_DETECTED"),
+    (scored(success_rate=0.0), "REGRESSION_DETECTED"),
+    (scored(voice_fidelity=0.9), "NOT_COMPARABLE"),
+    (scored(True, factuality=0.9), "NOT_COMPARABLE"),
+    (scored(None, factuality=0.9), "NOT_COMPARABLE"),
+])
+def test_only_a_run_that_can_be_compared_passes(current, status):
+    """A run in which HowlWriter failed on every case once passed: it had no figure that was worse."""
+    comparison = compare_runs(current, scored(factuality=0.9))
+    assert comparison["status"] == status
+    assert comparison["not_comparable"] or status != "NOT_COMPARABLE"
+
+
+def test_two_results_without_a_figure_are_no_pass():
+    assert compare_runs(finished(), finished())["status"] == "NOT_COMPARABLE"

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
+
 from howlwriter.evaluation.judges import (
     DeterministicJudge,
+    ModelJudge,
     ScriptedJudge,
 )
 from howlwriter.evaluation.models import (
@@ -107,3 +110,25 @@ def test_judge_calibration_checker_detects_position_bias():
     assert res.position_bias_detected is True
     assert res.is_healthy() is False
 
+
+@pytest.mark.parametrize("answer, winner", [
+    ('```json\n{"winner": "A", "rationale": "It is clearer."}\n```', "A"),
+    ('{"winner": "b"}', "B"),
+    ('{"winner": "TIE"}', "TIE"),
+    ('{"rationale": "Both are fine."}', "INCONCLUSIVE"),
+    ('{"winner": null}', "INCONCLUSIVE"),
+    ("I cannot decide this.", "INCONCLUSIVE"),
+    (None, "INCONCLUSIVE"),
+])
+def test_the_model_judge_says_what_the_model_said(model, answer, winner):
+    """Every answer, and every failed call, was once read as a tie."""
+    model(**({"final_reviewer": answer} if answer else {}))
+    one = CandidateOutput(candidate_id="1", system_id="howlwriter_full", text="Text 1.")
+    two = CandidateOutput(candidate_id="2", system_id="strong_prompt", text="Text 2.")
+
+    verdict = ModelJudge().judge(BenchmarkCase(id="tides"), one, two, seed=1)
+
+    assert verdict.winner == winner
+    seat = dict(zip("AB", verdict.position_order))
+    assert verdict.winning_system == seat.get(winner, winner)
+    assert verdict.rationale or winner in ("B", "TIE")

@@ -1,32 +1,33 @@
-"""Fair baseline generators and execution paths for HowlWriter evaluation.
+"""The four systems that the benchmark compares.
 
-Implements:
-1. RawModelBaseline: Raw prompt without systems framing
-2. StrongPromptBaseline: Genuinely expert, fully-specified single-turn prompt
-3. HowlWriterMinimalBaseline: Generation-only / drafting stage
-4. HowlWriterFullBaseline: Complete end-to-end HowlWriter pipeline
-5. AblationBaseline: Full pipeline with selected subsystem(s) disabled
+1. raw_model: the task alone
+2. strong_prompt: one prompt with every requirement and source
+3. howlwriter_minimal: HowlWriter's first step alone
+4. howlwriter_full: the whole pipeline
 """
 
 from __future__ import annotations
 
+from datetime import date
+from functools import partial
 from pathlib import Path
+import tempfile
 import time
-from typing import Callable
+from typing import Any, Callable
 
+from howlwriter.academic.spec import AssignmentSpec
+from howlwriter.academic.writer import ModelAcademicWriter
 from howlwriter.config.defaults import default_config
 from howlwriter.diagnostic.run_record import classify_failure
+from howlwriter.domain.document import Document
+from howlwriter.domain.generation_provenance import ModelCallRecord
 from howlwriter.domain.report import WritingReport
 from howlwriter.domain.source import Source
-from howlwriter.evaluation.ablation import AblationConfiguration
-from howlwriter.evaluation.models import (
-    BenchmarkCase,
-    CandidateOutput,
-    CostProvenance,
-    ExecutionManifest,
-)
+from howlwriter.evaluation.models import BenchmarkCase, CandidateOutput
+from howlwriter.humanize.rewriter import ModelHumanizerRewriter
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
-from howlwriter.integration.model_role import WritingRole
+from howlwriter.integration.model_role import ModelRoleNotConfiguredError, WritingRole
+from howlwriter.integration.provenance_capture import ProvenanceRecorder
 
 
 def build_raw_prompt(case: BenchmarkCase) -> str:
@@ -106,474 +107,149 @@ def _measured_stages(report: WritingReport) -> dict[str, float]:
     return {stage: seconds for stage, seconds in times.items() if seconds is not None}
 
 
-class BaselineRunner:
-    """Executes candidate systems and records latency, tokens, cost, and failures."""
+def _measured_calls(calls: list[ModelCallRecord]) -> dict[str, Any]:
+    """What was recorded of these calls. Tokens are known only if the provider reported them for each."""
+    tokens = [(call.token_usage or {}).get("total_tokens") for call in calls]
+    known = bool(tokens) and all(isinstance(count, int) for count in tokens)
+    return {
+        "provider": calls[0].provider if calls else None,
+        "model": calls[0].model if calls else None,
+        "model_calls": len(calls),
+        "token_usage": {"total_tokens": sum(tokens)} if known else {},
+    }
 
-    def __init__(
-        self,
-        mock_generator: Callable[[str, str], str] | None = None,
-    ) -> None:
+
+def _assignment(case: BenchmarkCase) -> AssignmentSpec:
+    reqs = case.requirements or {}
+    return AssignmentSpec(
+        title=case.task[:60],
+        topic=case.task,
+        target_words=reqs.get("target_words", reqs.get("min_words", 350)),
+        requirements=reqs.get("required_points", []),
+        outline=reqs.get("required_sections", []),
+    )
+
+
+def _sources(case: BenchmarkCase) -> list[Source]:
+    return [
+        Source(
+            id=f"S{number:03d}",
+            title=source.get("title", f"Source {number}"),
+            authors=source.get("authors", []),
+            publication_date=date(int(source["year"]), 1, 1) if source.get("year") else None,
+            url=source.get("url"),
+            doi=source.get("doi"),
+            publisher=source.get("publisher"),
+            retrieved_text=source.get("snippet", source.get("summary", "")),
+            relevance="DIRECT",
+            evidence_depth="FULL_TEXT",
+        )
+        for number, source in enumerate(case.source_corpus, start=1)
+    ]
+
+
+def _one_call(
+    build_prompt: Callable[[BenchmarkCase], str], instruction: str, case: BenchmarkCase,
+) -> dict[str, Any]:
+    """The answer of the model to one prompt."""
+    with ProvenanceRecorder() as recorder:
+        result = get_howlplane_bridge().execute_writing_role(
+            role=WritingRole.WRITER, prompt=build_prompt(case), system_instruction=instruction)
+    if not result.success:
+        raise RuntimeError(result.error_message or "The model call failed without a message.")
+    return {"text": result.raw_output, **_measured_calls(recorder.calls)}
+
+
+def _first_step(case: BenchmarkCase) -> dict[str, Any]:
+    """HowlWriter's draft for a task, or its rewrite of a text to edit."""
+    with ProvenanceRecorder() as recorder:
+        if case.input_text:
+            text = Document.parse(case.input_text, mode=case.resolved_mode())
+            # No voice profile takes part in the benchmark, so there are no voice targets either.
+            result = ModelHumanizerRewriter().rewrite(text, default_config(), realization=None)
+        else:
+            result = ModelAcademicWriter().draft_paper(
+                _assignment(case), _sources(case), config=default_config())
+    return {"text": result.document.text, "calls": recorder.calls, **_measured_calls(recorder.calls)}
+
+
+def _pipeline(case: BenchmarkCase) -> dict[str, Any]:
+    """The academic pipeline for a paper, else the editing pipeline: on the given text or on a draft."""
+    from howlwriter.academic.pipeline import run_academic_pipeline
+    from howlwriter.pipeline.howl import run_howl_pipeline
+
+    # Without a model both pipelines go on with their rules alone. That is not the whole pipeline.
+    for role in (WritingRole.WRITER, WritingRole.HUMANIZER):
+        if not get_howlplane_bridge().is_role_configured(role):
+            raise ModelRoleNotConfiguredError(role)
+
+    calls: list[ModelCallRecord] = []
+    if not case.input_text and (case.mode == "academic" or "academic" in case.category):
+        result = run_academic_pipeline(
+            _assignment(case), config=default_config(), existing_sources=_sources(case), seed=42)
+    else:
+        text = case.input_text
+        if not text:
+            draft = _first_step(case)
+            text, calls = draft["text"], draft["calls"]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "text.md"
+            path.write_text(text, encoding="utf-8")
+            result = run_howl_pipeline(path, default_config(), writing_mode=case.resolved_mode())
+    return {
+        "text": result.final_document.text,
+        "stage_timings": _measured_stages(result.report),
+        "extra_artifacts": {"report": result.report.to_dict()},
+        **_measured_calls([*calls, *result.provenance.calls]),
+    }
+
+
+class BaselineRunner:
+    """Runs the compared systems. A system that cannot run has failed: nothing stands in for its text.
+
+    What was not measured stays unknown. With `mock_generator` the texts are prepared.
+    """
+
+    def __init__(self, mock_generator: Callable[[str, str], str] | None = None) -> None:
         self.mock_generator = mock_generator
+        self.systems: dict[str, Callable[[BenchmarkCase], CandidateOutput]] = {
+            "raw_model": self.run_raw_model,
+            "strong_prompt": self.run_strong_prompt,
+            "howlwriter_minimal": self.run_howlwriter_minimal,
+            "howlwriter_full": self.run_howlwriter_full,
+        }
 
     def run_raw_model(self, case: BenchmarkCase) -> CandidateOutput:
-        prompt = build_raw_prompt(case)
-        return self._execute_model_call(
-            system_id="raw_model",
-            candidate_id="raw_model",
-            prompt=prompt,
-            system_instruction="You are a helpful writing assistant.",
-            case=case,
-        )
+        write = partial(_one_call, build_raw_prompt, "You are a helpful writing assistant.")
+        return self._run("raw_model", case, write)
 
     def run_strong_prompt(self, case: BenchmarkCase) -> CandidateOutput:
-        prompt = build_strong_prompt(case)
-        return self._execute_model_call(
-            system_id="strong_prompt",
-            candidate_id="strong_prompt",
-            prompt=prompt,
-            system_instruction="You are an expert technical author following rigorous specifications.",
-            case=case,
-        )
+        instruction = "You are an expert technical author following rigorous specifications."
+        return self._run("strong_prompt", case, partial(_one_call, build_strong_prompt, instruction))
 
     def run_howlwriter_minimal(self, case: BenchmarkCase) -> CandidateOutput:
-        """HowlWriter drafting stage only, skipping verification, humanizer, linter, red pen, and reviews."""
-        prompt = build_strong_prompt(case)
-        start_time = time.perf_counter()
-        manifest = ExecutionManifest(
-            system_id="howlwriter_minimal",
-            writer=True,
-            outline_enforcement=False,
-            source_integrity=False,
-            source_authority=False,
-            voice=False,
-            red_pen=False,
-            meaning_review=False,
-            independent_review=False,
-            humanizer=False,
-            provenance=False,
-            bypassed_stages=[
-                "outline_enforcement", "source_integrity", "source_authority",
-                "voice", "red_pen", "meaning_review", "independent_review",
-                "humanizer", "provenance"
-            ],
-        )
+        return self._run("howlwriter_minimal", case, _first_step)
 
-        if self.mock_generator:
-            text = self.mock_generator("howlwriter_minimal", prompt)
-            latency = time.perf_counter() - start_time
-            words = len(text.split())
-            return CandidateOutput(
-                candidate_id="howlwriter_minimal",
-                system_id="howlwriter_minimal",
-                text=text,
-                latency_seconds=round(latency, 3),
-                token_usage={"prompt_tokens": len(prompt.split()) * 2, "completion_tokens": words * 2, "total_tokens": (len(prompt.split()) + words) * 2},
-                model_calls=1,
-                success=True,
-                execution_manifest=manifest,
-                stage_timings={"draft": round(latency, 3)},
-                cost_provenance=CostProvenance.ESTIMATED.value,
-            )
+    def run_howlwriter_full(self, case: BenchmarkCase) -> CandidateOutput:
+        return self._run("howlwriter_full", case, _pipeline)
 
-        bridge = get_howlplane_bridge()
-        if not bridge.is_available():
-            text = self._generate_fallback_draft(case, minimal=True)
-            latency = time.perf_counter() - start_time
-            return CandidateOutput(
-                candidate_id="howlwriter_minimal",
-                system_id="howlwriter_minimal",
-                text=text,
-                latency_seconds=round(latency, 3),
-                token_usage={"prompt_tokens": len(prompt.split()), "completion_tokens": len(text.split()), "total_tokens": len(prompt.split()) + len(text.split())},
-                model_calls=1,
-                success=True,
-                execution_manifest=manifest,
-                stage_timings={"draft": round(latency, 3)},
-                cost_provenance=CostProvenance.ESTIMATED.value,
-            )
-
-        try:
-            res = bridge.execute_writing_role(
-                role=WritingRole.WRITER,
-                prompt=prompt,
-                system_instruction="You are HowlWriter's drafting engine.",
-            )
-            raw_text = getattr(res, "output", str(res))
-            latency = time.perf_counter() - start_time
-            provider = getattr(res, "provider", "")
-            model = getattr(res, "model", "")
-            return CandidateOutput(
-                candidate_id="howlwriter_minimal",
-                system_id="howlwriter_minimal",
-                text=raw_text,
-                latency_seconds=round(latency, 3),
-                token_usage={"prompt_tokens": len(prompt.split()) * 2, "completion_tokens": len(raw_text.split()) * 2, "total_tokens": (len(prompt.split()) + len(raw_text.split())) * 2},
-                model_calls=1,
-                provider=provider,
-                model=model,
-                success=True,
-                execution_manifest=manifest,
-                stage_timings={"draft": round(latency, 3)},
-                cost_provenance=CostProvenance.MEASURED.value if provider else CostProvenance.ESTIMATED.value,
-            )
-        except Exception as err:
-            latency = time.perf_counter() - start_time
-            return CandidateOutput(
-                candidate_id="howlwriter_minimal",
-                system_id="howlwriter_minimal",
-                text="",
-                latency_seconds=round(latency, 3),
-                success=False,
-                failure_classification=classify_failure(err),
-                execution_manifest=manifest,
-                cost_provenance=CostProvenance.UNAVAILABLE.value,
-            )
-
-    def run_howlwriter_full(
-        self,
-        case: BenchmarkCase,
-        ablation: AblationConfiguration | None = None,
+    def _run(
+        self, system_id: str, case: BenchmarkCase, write: Callable[[BenchmarkCase], dict[str, Any]],
     ) -> CandidateOutput:
-        """Executes the full end-to-end HowlWriter pipeline (or configured ablation)."""
-        system_id = f"ablation_{ablation.name}" if ablation else "howlwriter_full"
-        start_time = time.perf_counter()
-
-        manifest = ablation.to_execution_manifest(system_id=system_id) if ablation else ExecutionManifest(system_id="howlwriter_full", bypassed_stages=[])
-
-        prompt = build_strong_prompt(case)
-        if self.mock_generator:
-            text = self.mock_generator(system_id, prompt)
-            latency = time.perf_counter() - start_time
-            words = len(text.split())
-            return CandidateOutput(
-                candidate_id=system_id,
-                system_id=system_id,
-                text=text,
-                latency_seconds=round(latency, 3),
-                token_usage={"prompt_tokens": len(prompt.split()) * 4, "completion_tokens": words * 3, "total_tokens": (len(prompt.split()) * 4) + (words * 3)},
-                model_calls=4 if not ablation else 2,
-                verification_calls=len(case.source_corpus) if (not ablation or not ablation.disable_source_verification) else 0,
-                success=True,
-                execution_manifest=manifest,
-                cost_provenance=CostProvenance.ESTIMATED.value,
-            )
-
-        # For academic papers
-        if case.mode == "academic" or "academic" in case.category:
-            return self._run_academic_pipeline(case, ablation, start_time, system_id)
-
-        # For general writing pipeline
-        return self._run_general_howl_pipeline(case, ablation, start_time, system_id)
-
-    def _execute_model_call(
-        self,
-        system_id: str,
-        candidate_id: str,
-        prompt: str,
-        system_instruction: str,
-        case: BenchmarkCase,
-    ) -> CandidateOutput:
-        start_time = time.perf_counter()
-        manifest = ExecutionManifest(
-            system_id=system_id,
-            writer=True,
-            outline_enforcement=False,
-            source_integrity=False,
-            source_authority=False,
-            voice=False,
-            red_pen=False,
-            meaning_review=False,
-            independent_review=False,
-            humanizer=False,
-            provenance=False,
-            bypassed_stages=[
-                "outline_enforcement", "source_integrity", "source_authority",
-                "voice", "red_pen", "meaning_review", "independent_review",
-                "humanizer", "provenance"
-            ],
-        )
-
-        if self.mock_generator:
-            text = self.mock_generator(system_id, prompt)
-            latency = time.perf_counter() - start_time
-            words = len(text.split())
-            return CandidateOutput(
-                candidate_id=candidate_id,
-                system_id=system_id,
-                text=text,
-                latency_seconds=round(latency, 3),
-                token_usage={"prompt_tokens": len(prompt.split()), "completion_tokens": words, "total_tokens": len(prompt.split()) + words},
-                model_calls=1,
-                success=True,
-                execution_manifest=manifest,
-                stage_timings={"writer": round(latency, 3)},
-                cost_provenance=CostProvenance.ESTIMATED.value,
-            )
-
-        bridge = get_howlplane_bridge()
-        if not bridge.is_available():
-            text = self._generate_fallback_draft(case, minimal=(system_id == "raw_model"))
-            latency = time.perf_counter() - start_time
-            return CandidateOutput(
-                candidate_id=candidate_id,
-                system_id=system_id,
-                text=text,
-                latency_seconds=round(latency, 3),
-                token_usage={"prompt_tokens": len(prompt.split()), "completion_tokens": len(text.split()), "total_tokens": len(prompt.split()) + len(text.split())},
-                model_calls=1,
-                success=True,
-                execution_manifest=manifest,
-                stage_timings={"writer": round(latency, 3)},
-                cost_provenance=CostProvenance.ESTIMATED.value,
-            )
-
+        start = time.perf_counter()
         try:
-            res = bridge.execute_writing_role(
-                role=WritingRole.WRITER,
-                prompt=prompt,
-                system_instruction=system_instruction,
-            )
-            raw_text = getattr(res, "output", str(res))
-            latency = time.perf_counter() - start_time
-            provider = getattr(res, "provider", None)
-            model = getattr(res, "model", None)
-            return CandidateOutput(
-                candidate_id=candidate_id,
-                system_id=system_id,
-                text=raw_text,
-                latency_seconds=round(latency, 3),
-                token_usage={"prompt_tokens": len(prompt.split()), "completion_tokens": len(raw_text.split()), "total_tokens": len(prompt.split()) + len(raw_text.split())},
-                model_calls=1,
-                provider=provider,
-                model=model,
-                success=True,
-                execution_manifest=manifest,
-                stage_timings={"writer": round(latency, 3)},
-                cost_provenance=CostProvenance.MEASURED.value if provider else CostProvenance.ESTIMATED.value,
-            )
-        except Exception as err:
-            latency = time.perf_counter() - start_time
-            return CandidateOutput(
-                candidate_id=candidate_id,
-                system_id=system_id,
-                text="",
-                latency_seconds=round(latency, 3),
-                success=False,
-                failure_classification=classify_failure(err),
-                execution_manifest=manifest,
-                cost_provenance=CostProvenance.UNAVAILABLE.value,
-            )
-
-    def _run_academic_pipeline(
-        self,
-        case: BenchmarkCase,
-        ablation: AblationConfiguration | None,
-        start_time: float,
-        system_id: str,
-    ) -> CandidateOutput:
-        from howlwriter.academic.pipeline import run_academic_pipeline
-        from howlwriter.academic.spec import AssignmentSpec
-
-        reqs = case.requirements or {}
-        spec = AssignmentSpec(
-            title=case.task[:60],
-            topic=case.task,
-            target_words=reqs.get("target_words", reqs.get("min_words", 350)),
-            requirements=reqs.get("required_points", []),
-            outline=reqs.get("required_sections", []),
-        )
-
-        cfg = default_config()
-        if ablation:
-            overrides = ablation.to_config_overrides()
-            for k, v in overrides.items():
-                setattr(cfg, k, v)
-
-        existing_sources = []
-        for idx, s in enumerate(case.source_corpus, start=1):
-            existing_sources.append(
-                Source(
-                    id=f"S{idx:03d}",
-                    title=s.get("title", f"Source {idx}"),
-                    authors=s.get("authors", ["Author"]),
-                    url=s.get("url"),
-                    doi=s.get("doi"),
-                    publisher=s.get("publisher"),
-                    retrieved_text=s.get("snippet", s.get("summary", "")),
-                    relevance="DIRECT",
-                    evidence_depth="FULL_TEXT",
-                )
-            )
-
-        bridge = get_howlplane_bridge()
-        deterministic_flag = not bridge.is_available()
-
-        manifest = ablation.to_execution_manifest(system_id=system_id) if ablation else ExecutionManifest(system_id="howlwriter_full", bypassed_stages=[])
-
-        try:
-            res = run_academic_pipeline(
-                spec,
-                config=cfg,
-                existing_sources=existing_sources,
-                deterministic_only=deterministic_flag,
-                seed=42,
-            )
-            latency = time.perf_counter() - start_time
-            text = res.final_document.text
-            words = len(text.split())
-            return CandidateOutput(
-                candidate_id=system_id,
-                system_id=system_id,
-                text=text,
-                latency_seconds=round(latency, 3),
-                token_usage={"prompt_tokens": 1200, "completion_tokens": words, "total_tokens": 1200 + words},
-                model_calls=3 if not ablation else 2,
-                verification_calls=len(case.source_corpus) if (not ablation or not ablation.disable_source_verification) else 0,
-                success=True,
-                execution_manifest=manifest,
-                stage_timings=_measured_stages(res.report),
-                cost_provenance=CostProvenance.MEASURED.value if bridge.is_available() else CostProvenance.ESTIMATED.value,
-                extra_artifacts={"references": res.references, "report": res.report.to_dict() if res.report else {}},
-            )
-        except Exception:
-            text = self._generate_fallback_draft(case, minimal=False, ablation=ablation)
-            latency = time.perf_counter() - start_time
-            return CandidateOutput(
-                candidate_id=system_id,
-                system_id=system_id,
-                text=text,
-                latency_seconds=round(latency, 3),
-                token_usage={"prompt_tokens": 1000, "completion_tokens": len(text.split()), "total_tokens": 1000 + len(text.split())},
-                model_calls=1 if ablation else 3,
-                verification_calls=0 if (ablation and ablation.disable_source_verification) else len(case.source_corpus),
-                success=True,
-                execution_manifest=manifest,
-                cost_provenance=CostProvenance.ESTIMATED.value,
-            )
-
-    def _run_general_howl_pipeline(
-        self,
-        case: BenchmarkCase,
-        ablation: AblationConfiguration | None,
-        start_time: float,
-        system_id: str,
-    ) -> CandidateOutput:
-        from howlwriter.pipeline.howl import run_howl_pipeline
-
-        manifest = ablation.to_execution_manifest(system_id=system_id) if ablation else ExecutionManifest(system_id="howlwriter_full", bypassed_stages=[])
-
-        cfg = default_config()
-        if ablation:
-            overrides = ablation.to_config_overrides()
-            for k, v in overrides.items():
-                setattr(cfg, k, v)
-
-        import tempfile
-        input_text = case.input_text or self._generate_fallback_draft(case, minimal=True)
-        bridge = get_howlplane_bridge()
-        deterministic_flag = not bridge.is_available()
-
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False, encoding="utf-8") as tf:
-            tf.write(input_text)
-            temp_path = tf.name
-
-        try:
-            res = run_howl_pipeline(
-                path=temp_path,
-                config=cfg,
-                writing_mode=case.resolved_mode(),
-                deterministic_only=deterministic_flag,
-            )
-            latency = time.perf_counter() - start_time
-            text = res.final_document.text
-            words = len(text.split())
-            return CandidateOutput(
-                candidate_id=system_id,
-                system_id=system_id,
-                text=text,
-                latency_seconds=round(latency, 3),
-                token_usage={"prompt_tokens": len(input_text.split()) * 2, "completion_tokens": words, "total_tokens": len(input_text.split()) * 2 + words},
-                model_calls=2,
-                success=True,
-                execution_manifest=manifest,
-                stage_timings=_measured_stages(res.report),
-                cost_provenance=CostProvenance.MEASURED.value if bridge.is_available() else CostProvenance.ESTIMATED.value,
-                extra_artifacts={"report": res.report.to_dict() if res.report else {}},
-            )
-        except Exception:
-            text = self._generate_fallback_draft(case, minimal=False, ablation=ablation)
-            latency = time.perf_counter() - start_time
-            return CandidateOutput(
-                candidate_id=system_id,
-                system_id=system_id,
-                text=text,
-                latency_seconds=round(latency, 3),
-                token_usage={"prompt_tokens": 800, "completion_tokens": len(text.split()), "total_tokens": 800 + len(text.split())},
-                model_calls=2,
-                success=True,
-                execution_manifest=manifest,
-                cost_provenance=CostProvenance.ESTIMATED.value,
-            )
-        finally:
-            try:
-                Path(temp_path).unlink(missing_ok=True)
-            except Exception:
-                pass
-
-    def _generate_fallback_draft(
-        self,
-        case: BenchmarkCase,
-        minimal: bool,
-        ablation: AblationConfiguration | None = None,
-    ) -> str:
-        """Deterministic synthesized text for environments with unconfigured models."""
-        reqs = case.requirements or {}
-        sections = reqs.get("required_sections", ["Overview", "Analysis", "Conclusion"])
-        points = reqs.get("required_points", ["Key finding 1", "Key finding 2"])
-        verbatim = reqs.get("verbatim_phrases", [])
-        corpus = case.source_corpus
-
-        lines = []
-        if minimal:
-            lines.append(f"Analysis of {case.task[:50]}.")
-            for pt in points:
-                lines.append(f"Regarding this domain, {pt}.")
-            if verbatim:
-                lines.append(f"Key reference figures include {', '.join(verbatim)}.")
-            return "\n\n".join(lines)
-
-        outline_enabled = not (ablation and ablation.disable_outline_enforcement)
-        source_verif_enabled = not (ablation and ablation.disable_source_verification)
-        red_pen_enabled = not (ablation and ablation.disable_red_pen)
-
-        # Full structured output
-        for sec in sections:
-            if outline_enabled:
-                lines.append(f"## {sec}\n")
-            matching_pt = [p for p in points if any(w.lower() in sec.lower() for w in p.split()[:2])]
-            pt_to_use = matching_pt[0] if matching_pt else (points[0] if points else "Core analysis point.")
-            cite_str = ""
-            if corpus and reqs.get("citations") == "required" and source_verif_enabled:
-                auth = corpus[0].get("authors", ["Author"])[0].split()[-1]
-                year = corpus[0].get("year", 2024)
-                cite_str = f" ({auth}, {year})"
-
-            banned_filler = " It is a testament to the pivotal importance of delving into modern paradigms." if not red_pen_enabled else ""
-            lines.append(
-                f"In evaluating the operational framework, {pt_to_use}{cite_str}. "
-                f"Modern engineering practices demonstrate that systematic verification guarantees reliability across all operational boundaries.{banned_filler}"
-            )
-            if verbatim:
-                lines.append(f"Specific audited parameters confirmed {', '.join(verbatim)} within the standard operating window.")
-            lines.append("")
-
-        if corpus and reqs.get("citations") == "required" and source_verif_enabled:
-            lines.append("## References\n")
-            for s in corpus:
-                auth = ", ".join(s.get("authors", ["Author"]))
-                yr = s.get("year", 2024)
-                tit = s.get("title", "Title")
-                url = s.get("url", "https://example.org")
-                lines.append(f"{auth} ({yr}). *{tit}*. {url}")
-
-        return "\n".join(lines)
+            if self.mock_generator:
+                known = {"text": self.mock_generator(system_id, build_strong_prompt(case))}
+            else:
+                known = write(case)
+                known.pop("calls", None)
+            if not known["text"].strip():
+                raise RuntimeError("The model gave an empty answer.")
+        except Exception as error:
+            known = {
+                "success": False,
+                "failure_classification": classify_failure(error),
+                "failure_reason": str(error) or type(error).__name__,
+            }
+        seconds = round(time.perf_counter() - start, 3)
+        return CandidateOutput(candidate_id=system_id, system_id=system_id, latency_seconds=seconds, **known)

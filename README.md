@@ -353,11 +353,11 @@ howlwriter benchmark validate
 # List all 36 evaluation cases across 11 categories
 howlwriter benchmark list
 
-# Run the core evaluation suite (deterministic, zero-cost CI mode)
-howlwriter benchmark run --suite core --deterministic-only --mock-models
+# Test the benchmark itself with prepared texts (no model, no cost, says nothing about a system)
+howlwriter benchmark run --suite core --mock-models
 
-# Run full evaluation against real providers
-howlwriter benchmark run --suite core --baseline raw_model,strong_prompt,howlwriter_full --repeat 3
+# Compare the systems with your model (uses its quota)
+howlwriter --provider claude benchmark run --suite core --baseline raw_model,strong_prompt,howlwriter_full --repeat 3
 
 # View Markdown summary of the last benchmark run
 howlwriter benchmark report

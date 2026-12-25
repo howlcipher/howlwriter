@@ -10,7 +10,6 @@ from howlwriter.diagnostic.run_record import (
     get_git_revision,
     get_howlwriter_version,
 )
-from howlwriter.evaluation.ablation import get_ablation
 from howlwriter.evaluation.baselines import BaselineRunner
 from howlwriter.evaluation.judges import (
     BenchmarkJudge,
@@ -23,12 +22,10 @@ from howlwriter.evaluation.metrics import (
     get_evaluator,
 )
 from howlwriter.evaluation.models import (
-    BenchmarkCase,
     BenchmarkRun,
     BenchmarkSuite,
     CandidateOutput,
     CaseEvaluationResult,
-    CostProvenance,
     MetricScore,
     PairwiseComparison,
 )
@@ -47,22 +44,24 @@ class BenchmarkRunner:
         mock_generator: Callable[[str, str], str] | None = None,
         deterministic_only: bool = False,
     ) -> None:
-        self.deterministic_only = deterministic_only
-        if deterministic_only:
-            self.judge = DeterministicJudge()
-        else:
-            self.judge = judge if judge is not None else ModelJudge()
+        # A model that judges prepared texts would cost quota and say nothing.
+        self.deterministic_only = deterministic_only or (mock_generator is not None and judge is None)
+        self.judge = DeterministicJudge() if self.deterministic_only else judge or ModelJudge()
         self.baseline_runner = BaselineRunner(mock_generator=mock_generator)
 
     def run_suite(
         self,
         suite: BenchmarkSuite,
         baselines: Sequence[str] = ("raw_model", "strong_prompt", "howlwriter_full"),
-        ablations: Sequence[str] = (),
         repeat: int = 1,
         seed: int = 42,
     ) -> BenchmarkRun:
         """Executes the benchmark suite across all requested systems and repetitions."""
+        systems = self.baseline_runner.systems
+        unknown = [name for name in baselines if name not in systems]
+        if unknown:
+            raise ValueError(f"Unknown baseline: {', '.join(unknown)}. Choose from: {', '.join(systems)}.")
+
         run_id = generate_run_id().replace("hw-", "bench-")
         timestamp = datetime.now(timezone.utc).isoformat()
         git_commit = get_git_revision()
@@ -70,31 +69,23 @@ class BenchmarkRunner:
 
         case_results: list[CaseEvaluationResult] = []
         outputs_by_system: dict[str, list[CandidateOutput]] = {b: [] for b in baselines}
-        for a in ablations:
-            outputs_by_system[f"ablation_{a}"] = []
-
-        all_systems = list(baselines) + [f"ablation_{a}" for a in ablations]
+        metric_failures: list[dict[str, Any]] = []
 
         for rep in range(repeat):
             for case in suite.cases:
                 cand_outputs: dict[str, CandidateOutput] = {}
                 metric_scores: dict[str, dict[str, MetricScore]] = {}
 
-                # 1. Execute each baseline / ablation
+                # 1. Execute each system
                 for baseline_id in baselines:
-                    cand = self._execute_candidate(case, baseline_id)
+                    cand = systems[baseline_id](case)
                     cand_outputs[baseline_id] = cand
                     outputs_by_system[baseline_id].append(cand)
 
-                for ablation_name in ablations:
-                    sys_id = f"ablation_{ablation_name}"
-                    ab_cfg = get_ablation(ablation_name)
-                    cand = self.baseline_runner.run_howlwriter_full(case, ablation=ab_cfg)
-                    cand_outputs[sys_id] = cand
-                    outputs_by_system[sys_id].append(cand)
-
-                # 2. Evaluate deterministic metrics for all candidates
+                # 2. Evaluate deterministic metrics for the texts that exist
                 for sys_id, cand in cand_outputs.items():
+                    if not cand.success:
+                        continue
                     metric_scores[sys_id] = {}
                     metrics_to_run = case.metrics if case.metrics else list(EVALUATORS.keys())
                     for metric_name in metrics_to_run:
@@ -106,12 +97,12 @@ class BenchmarkRunner:
                                 score = evaluator.evaluate(case, cand)
                                 metric_scores[sys_id][metric_name] = score
                             except Exception as err:
-                                metric_scores[sys_id][metric_name] = MetricScore(
-                                    metric_name=metric_name,
-                                    score=0.0,
-                                    details={"error": str(err)},
-                                    deterministic=True,
-                                )
+                                metric_failures.append({
+                                    "system": sys_id,
+                                    "case_id": case.id,
+                                    "classification": "METRIC_FAILURE",
+                                    "reason": f"The metric {metric_name} could not be computed: {err}",
+                                })
 
                 # 3. Blinded Pairwise Judging (Full HW vs Strong Prompt, Full HW vs Raw Model)
                 pairwise_comps: list[PairwiseComparison] = []
@@ -145,9 +136,10 @@ class BenchmarkRunner:
         # 5. Statistical Aggregation & Summary
         summary = self._build_summary(
             case_results=case_results,
-            systems=all_systems,
+            systems=list(baselines),
             diversity_scores=structural_diversity_scores,
             outputs_by_system=outputs_by_system,
+            metric_failures=metric_failures,
             suite=suite,
         )
 
@@ -158,28 +150,12 @@ class BenchmarkRunner:
             git_commit=git_commit,
             howlwriter_version=hw_version,
             baselines=list(baselines),
-            ablations=list(ablations),
             repeat=repeat,
             deterministic_only=self.deterministic_only,
+            prepared_texts=self.baseline_runner.mock_generator is not None,
             case_results=case_results,
             summary=summary,
         )
-
-    def _execute_candidate(self, case: BenchmarkCase, baseline_id: str) -> CandidateOutput:
-        norm = baseline_id.strip().lower()
-        if norm == "raw_model":
-            return self.baseline_runner.run_raw_model(case)
-        if norm == "strong_prompt":
-            return self.baseline_runner.run_strong_prompt(case)
-        if norm == "howlwriter_minimal":
-            return self.baseline_runner.run_howlwriter_minimal(case)
-        if norm == "howlwriter_full":
-            return self.baseline_runner.run_howlwriter_full(case)
-        # Check if it is a named ablation
-        ab_cfg = get_ablation(norm)
-        if ab_cfg:
-            return self.baseline_runner.run_howlwriter_full(case, ablation=ab_cfg)
-        return self.baseline_runner.run_strong_prompt(case)
 
     def _build_summary(
         self,
@@ -187,6 +163,7 @@ class BenchmarkRunner:
         systems: list[str],
         diversity_scores: dict[str, MetricScore],
         outputs_by_system: dict[str, list[CandidateOutput]],
+        metric_failures: list[dict[str, Any]],
         suite: BenchmarkSuite | None = None,
     ) -> dict[str, Any]:
         """Aggregates win/loss/tie outcomes, statistics, cost/latency tradeoffs."""
@@ -262,38 +239,31 @@ class BenchmarkRunner:
                 ties=counts["ties"],
             )
 
-        # Track failures & provenance across all outputs
-        failures_list: list[dict[str, Any]] = []
-        for s, outputs in outputs_by_system.items():
-            for o in outputs:
-                if not o.success:
-                    failures_list.append({
-                        "system": s,
-                        "candidate_id": o.candidate_id,
-                        "classification": o.failure_classification,
-                    })
-
+        failures_list = [
+            {
+                "system": system,
+                "case_id": res.case_id,
+                "classification": output.failure_classification,
+                "reason": output.failure_reason,
+            }
+            for system in systems
+            for res in case_results
+            if not (output := res.candidate_outputs[system]).success
+        ]
         denominators = {
             "suite_total_cases": suite_total_cases,
             "evaluated_cases": total_cases,
             "failed_evaluations_count": len(failures_list),
-            "failures": failures_list,
+            "failures": failures_list + metric_failures,
         }
 
         # Latency & Cost Multipliers
         telemetry_by_sys: dict[str, dict[str, Any]] = {}
         for s, outputs in outputs_by_system.items():
             latencies = [o.latency_seconds for o in outputs if o.success]
-            tokens = [o.token_usage.get("total_tokens", 0) for o in outputs if o.success]
+            calls = [o.model_calls for o in outputs if o.success]
+            tokens = [o.token_usage.get("total_tokens") for o in outputs if o.success]
             failures = sum(1 for o in outputs if not o.success)
-
-            provenance_vals = {o.cost_provenance for o in outputs if o.cost_provenance}
-            if CostProvenance.MEASURED.value in provenance_vals:
-                prov = CostProvenance.MEASURED.value
-            elif CostProvenance.ESTIMATED.value in provenance_vals:
-                prov = CostProvenance.ESTIMATED.value
-            else:
-                prov = CostProvenance.UNAVAILABLE.value
 
             # Stage timings breakdown
             stage_acc: dict[str, list[float]] = {}
@@ -309,22 +279,26 @@ class BenchmarkRunner:
 
             telemetry_by_sys[s] = {
                 "latency": compute_descriptive_stats(latencies),
-                "total_tokens": compute_descriptive_stats(tokens),
+                # The median of the few known figures would not describe the system.
+                "model_calls": compute_descriptive_stats([] if None in calls else calls),
+                "total_tokens": compute_descriptive_stats([] if None in tokens else tokens),
                 "failures_count": failures,
                 "success_rate": round(len(latencies) / len(outputs), 4) if outputs else 0.0,
-                "cost_provenance": prov,
                 "stage_timings": stage_timings_avg,
             }
 
         # Calculate multipliers relative to strong_prompt
-        sp_latency = telemetry_by_sys.get("strong_prompt", {}).get("latency", {}).get("median") or 1.0
-        sp_tokens = telemetry_by_sys.get("strong_prompt", {}).get("total_tokens", {}).get("median") or 1.0
-        hw_latency = telemetry_by_sys.get("howlwriter_full", {}).get("latency", {}).get("median") or 1.0
-        hw_tokens = telemetry_by_sys.get("howlwriter_full", {}).get("total_tokens", {}).get("median") or 1.0
+        def multiplier(figure: str) -> float | None:
+            full, strong = (
+                telemetry_by_sys.get(system, {}).get(figure, {}).get("median")
+                for system in ("howlwriter_full", "strong_prompt")
+            )
+            return round(full / strong, 2) if full and strong else None
 
         multipliers = {
-            "latency_multiplier": round(hw_latency / sp_latency, 2) if sp_latency > 0 else 1.0,
-            "token_multiplier": round(hw_tokens / sp_tokens, 2) if sp_tokens > 0 else 1.0,
+            "latency_multiplier": multiplier("latency"),
+            "call_multiplier": multiplier("model_calls"),
+            "token_multiplier": multiplier("total_tokens"),
         }
 
         # Structural diversity comparisons
