@@ -6,6 +6,7 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* Harden LinkedIn queue and ledger file persistence: atomic replacements use unique temporary names and both replacements and exclusive creations keep mode `0600` regardless of umask, refuse symlinked targets, read control, post and ledger files non-blockingly without following symlinks up to 2 MiB while rejecting special files and non-standard JSON constants (`NaN`, `Infinity`), and enforce stricter path, year-directory and daily-limit checks.
 * The writer gets rules for a new text of its kind. It had only the rules for editing one, such as to follow a source that did not exist, and its texts said little. Now it is asked to name what it means and is sure of, and to use the form that helps the reader, such as a title, a table or a complete example. What it must not invent about the author stays forbidden, and an outline that already holds most of the text is handled as before. The effect has not been measured yet; `docs/evaluation.md` says why the brief had to change.
 * A paper without an outline no longer gets the heading "Comprehensive analysis", and its writer puts remarks about missing sources into the report, not into the paper.
 * `howlwriter howl --outline post.yaml --mode linkedin` uses that kind of text in every step. The writer was told both kinds, and the later steps followed the one in the outline.
