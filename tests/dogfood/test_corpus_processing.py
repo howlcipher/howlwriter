@@ -114,6 +114,7 @@ resulting_text: |
 changes_made:
   - "tightened phrasing"
 rationale: "Preserved all metrics."
+verdict: PASS  # the same stand-in answers for the reviewer
 ```""",
     )
 

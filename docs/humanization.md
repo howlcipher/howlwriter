@@ -216,6 +216,28 @@ commit `971ead5` calibration that treats benign style edits (e.g., dropping
 'Furthermore') differently from substantive semantic drift (e.g., changing
 'may reduce' to 'reduces').
 
+The report lists what either reviewer found, so an author who reads `NEEDS_REVIEW`
+knows where to look:
+
+```text
+Meaning Preservation:
+  Deterministic:       FLAGGED
+  Semantic Review:     PASS_WITH_WARNINGS
+    - "45,000" appeared 1x in the original vs 0x in the revision.
+    - The code block that begins with "def read(path):" was changed or removed.
+```
+
+A review counts only if its verdict can be read. An answer without a clear verdict is
+reported as `FAIL` with this reason, never as `PASS`.
+
+## Code, lists and hashtags
+
+Every command that writes a text gives back what it did not mean to change. Code blocks
+(fenced with ``` or `~~~`, or indented), the indentation of lists, two spaces that break a
+line, and hashtags stay as they are. The replacement of banned words (`apply_safe_rewrites`)
+leaves code, links, file names and hashtags alone too. A word that stays there is still
+reported, so the author can decide.
+
 ## Red Pen coordination
 
 The Humanizer transforms prose; the Red Pen critiques remaining problems.

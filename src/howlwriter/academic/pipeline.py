@@ -108,6 +108,7 @@ from howlwriter.review.meaning import (
     MeaningPreservationReviewer,
     RealModelMeaningReviewer,
     SemanticMeaningResult,
+    findings_to_check,
 )
 from howlwriter.voice.selection import provenance_record, require_loaded
 
@@ -1059,6 +1060,7 @@ def _run_academic_pipeline(
         reply_grounding_findings=len(reply_grounding.findings) if reply_grounding else None,
         meaning_preservation=meaning_det.status,
         semantic_meaning_status=semantic_res.verdict if semantic_res else None,
+        meaning_findings=findings_to_check(meaning_det, semantic_res),
         consistency_review_status=consistency_res.verdict if consistency_res else None,
         consistency_findings_count=(
             len(consistency_res.findings) if consistency_res else None

@@ -105,6 +105,35 @@ def writer_envelope(result: Any) -> dict[str, Any]:
     return salvage(raw) or {"body_markdown": unfenced(raw)}
 
 
+_VERDICTS = {
+    "PASS": "PASS", "PASS_WITH_WARNINGS": "PASS_WITH_WARNINGS", "FAIL": "FAIL",
+    "FLAGGED": "PASS_WITH_WARNINGS", "WARNING": "PASS_WITH_WARNINGS",
+}
+#: A line that holds nothing but the verdict. The example in the prompt goes on after it.
+_VERDICT_LINE = re.compile(
+    r"^[ \t\"'*`]*verdict[ \t\"'*`]*:[ \t\"'*`]*([a-z_]+)[ \t\"'*`,]*$", re.IGNORECASE | re.MULTILINE
+)
+_DESCRIPTION_LINE = re.compile(r"^[ \t\"'-]*description[\"']?[ \t]*:[ \t]*(\S.*)$", re.MULTILINE)
+
+
+def review_envelope(result: Any, findings: str) -> dict[str, Any] | None:
+    """A reviewer's verdict with its list of `findings`, or None if the reply has no clear verdict.
+
+    A colon or a quotation mark in a sentence is enough to make the YAML invalid. The verdict and the
+    descriptions are read line by line then. A reply without a verdict must not pass for a pass.
+    """
+    structured = getattr(result, "structured_output", None)
+    if isinstance(structured, dict) and "verdict" in structured:
+        verdict = _VERDICTS.get(str(structured["verdict"]).strip().upper())
+        return {**structured, "verdict": verdict} if verdict else None
+    raw = (getattr(result, "raw_output", None) or "").replace("\r\n", "\n")
+    found = {_VERDICTS.get(word.upper()) for word in _VERDICT_LINE.findall(raw)}
+    if len(found) != 1 or None in found:
+        return None
+    descriptions = [text.strip().strip("\"'") for text in _DESCRIPTION_LINE.findall(raw)]
+    return {"verdict": found.pop(), findings: [{"description": text} for text in descriptions]}
+
+
 _REFINEMENT_FIELDS = {"resulting_text", "changes_made", "rationale", "warnings"}
 _REFINEMENT_KEY = re.compile(
     r'^["\']?(?:resulting_text|changes_made)["\']?[ \t]*:', re.MULTILINE

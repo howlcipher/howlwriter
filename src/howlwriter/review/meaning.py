@@ -20,14 +20,18 @@ from typing import Any, Literal, Protocol
 
 from howlwriter.domain.document import Document
 from howlwriter.domain.generation_provenance import ReviewerFallbackRecord
+from howlwriter.domain.markdown import code_blocks
 from howlwriter.domain.serialization import DataClassSerializationMixin
+from howlwriter.integration.envelope import review_envelope
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import NotConfiguredRole, WritingRole
 
 Status = Literal["PASS", "FLAGGED"]
 SemanticVerdict = Literal["PASS", "PASS_WITH_WARNINGS", "FAIL"]
 
-_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+# "45,000" is one number and the same as "45000".
+_NUMBER = re.compile(r"(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?")
+_DIGITS = re.compile(r"\d+(?:\.\d+)?")
 _ATTRIBUTION_MARKERS = (
     "according to", "study by", "reports that", "found that"
 )
@@ -89,6 +93,7 @@ _SENTENCE_COUNT_MIN_DELTA = 2
 class MeaningDiff(DataClassSerializationMixin):
     kind: str
     description: str
+    severity: str = ""  # only a model reviewer grades its findings
 
 
 @dataclass
@@ -143,6 +148,11 @@ def _negation_scopes(text: str) -> Counter:
     return scopes
 
 
+def _first_line(code: str) -> str:
+    line = code.split("\n", 1)[0].strip()
+    return line if len(line) <= 60 else line[:57] + "..."
+
+
 def _count_words(text: str, words: tuple[str, ...]) -> Counter:
     tokens = [t.lower() for t in _WORD.findall(text)]
     token_counts = Counter(tokens)
@@ -164,6 +174,7 @@ class MeaningPreservationReviewer:
         substantive.extend(self._hedge_diffs(original.text, revised.text))
         substantive.extend(self._causal_diffs(original.text, revised.text))
         substantive.extend(self._polarity_diffs(original.text, revised.text))
+        substantive.extend(self._code_diffs(original.text, revised.text))
 
         style: list[MeaningDiff] = []
         style.extend(self._filler_and_transition_diffs(original.text, revised.text))
@@ -178,17 +189,21 @@ class MeaningPreservationReviewer:
     def _number_diffs(
         original_text: str, revised_text: str
     ) -> list[MeaningDiff]:
-        original_counts = Counter(_NUMBER.findall(original_text))
-        revised_counts = Counter(_NUMBER.findall(revised_text))
+        if Counter(_DIGITS.findall(original_text)) == Counter(_DIGITS.findall(revised_text)):
+            return []  # also if "80,443" are two ports, which a revision writes as "80 and 443"
+        original_numbers, revised_numbers = _NUMBER.findall(original_text), _NUMBER.findall(revised_text)
+        original_counts = Counter(number.replace(",", "") for number in original_numbers)
+        revised_counts = Counter(number.replace(",", "") for number in revised_numbers)
         removed = original_counts - revised_counts
         added = revised_counts - original_counts
+        written = {number.replace(",", ""): number for number in [*revised_numbers, *original_numbers]}
 
         diffs = []
         for number in removed:
             diffs.append(
                 MeaningDiff(
                     "number_removed",
-                    f'"{number}" appeared {original_counts[number]}x in the '
+                    f'"{written[number]}" appeared {original_counts[number]}x in the '
                     f"original vs {revised_counts[number]}x in the revision.",
                 )
             )
@@ -196,11 +211,22 @@ class MeaningPreservationReviewer:
             diffs.append(
                 MeaningDiff(
                     "number_added",
-                    f'"{number}" appears {revised_counts[number]}x in the '
+                    f'"{written[number]}" appears {revised_counts[number]}x in the '
                     f"revision vs {original_counts[number]}x in the original.",
                 )
             )
         return diffs
+
+    @staticmethod
+    def _code_diffs(original_text: str, revised_text: str) -> list[MeaningDiff]:
+        """Code that is not the same any more: a lost indentation can already break it."""
+        before, after = Counter(code_blocks(original_text)), Counter(code_blocks(revised_text))
+        missing, new = list((before - after).elements()), list((after - before).elements())
+        what = 'The code block that begins with "{}" {}.'
+        return [
+            *(MeaningDiff("code_changed", what.format(_first_line(c), "was changed or removed")) for c in missing),
+            *(MeaningDiff("code_added", what.format(_first_line(c), "is new")) for c in new[len(missing):]),
+        ]
 
     @staticmethod
     def _unit_and_scope_diffs(
@@ -420,6 +446,19 @@ class SemanticMeaningResult(DataClassSerializationMixin):
     fallback_record: ReviewerFallbackRecord | None = None
 
 
+def findings_to_check(
+    deterministic: MeaningPreservationResult, semantic: SemanticMeaningResult | None
+) -> list[str]:
+    """What the author should look at. Notes on style alone are left out."""
+    found = list(deterministic.diffs)
+    if semantic is not None:
+        found += [
+            diff for diff in semantic.differences
+            if diff.severity != "info" and diff.kind.upper() != "BENIGN_STYLE_CHANGE"
+        ]
+    return list(dict.fromkeys(diff.description for diff in found if diff.description))
+
+
 class ModelMeaningReviewer(Protocol):
     """Protocol for semantic meaning review."""
 
@@ -615,8 +654,10 @@ rationale: "<summary explanation of verdict>"
                     independence_status="SAME_PROVIDER",
                 )
 
-        if not result.success:
-            err = result.error_message or "Reviewer execution failed"
+        structured = review_envelope(result, "differences") if result.success else None
+        if structured is None:
+            err = "its answer has no clear verdict" if result.success else (
+                result.error_message or "Reviewer execution failed")
             return SemanticMeaningResult(
                 verdict="FAIL",
                 differences=[
@@ -634,20 +675,6 @@ rationale: "<summary explanation of verdict>"
                 fallback_record=fallback_rec,
             )
 
-        structured = result.structured_output or {}
-        raw_verdict = str(structured.get("verdict") or "").upper().strip()
-        if raw_verdict not in ("PASS", "PASS_WITH_WARNINGS", "FAIL"):
-            if raw_verdict in ("FLAGGED", "WARNING"):
-                verdict: SemanticVerdict = "PASS_WITH_WARNINGS"
-            else:
-                verdict = (
-                    "PASS"
-                    if not structured.get("differences")
-                    else "PASS_WITH_WARNINGS"
-                )
-        else:
-            verdict = raw_verdict  # type: ignore
-
         differences: list[MeaningDiff] = []
         raw_diffs = structured.get("differences", [])
         if isinstance(raw_diffs, list):
@@ -655,14 +682,15 @@ rationale: "<summary explanation of verdict>"
                 if isinstance(item, dict):
                     kind = str(item.get("kind") or "semantic_shift")
                     desc = str(item.get("description") or item.get("claim") or "")
-                    differences.append(MeaningDiff(kind=kind, description=desc))
+                    severity = str(item.get("severity") or "").strip().lower()
+                    differences.append(MeaningDiff(kind=kind, description=desc, severity=severity))
                 elif isinstance(item, str):
                     differences.append(MeaningDiff(kind="semantic_shift", description=item))
 
         rationale = str(structured.get("rationale") or "")
 
         return SemanticMeaningResult(
-            verdict=verdict,
+            verdict=structured["verdict"],
             differences=differences,
             rationale=rationale,
             provider=result.provider,
