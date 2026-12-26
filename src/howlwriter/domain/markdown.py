@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 import re
+import textwrap
 
 import yaml
 
@@ -18,6 +19,15 @@ _SHORT_FORM_REFERENCES = re.compile(
 _SHORT_FORM_TITLE = re.compile(r"^(?:#[ \t]+[^\n]+|[^\n]+\n[ \t]*=+[ \t]*)(?:\n|$)")
 _KEY_LINE = re.compile(r"[^\s#-][^:]*:(?:\s|$)")
 _FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)", re.MULTILINE)
+_INDENTED_LINE = re.compile(r" {0,3}\t| {4}")
+_LIST_ITEM = re.compile(r"[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")
+_VERBATIM_INLINE = re.compile(
+    r"(?<!`)(`+)(?!`)(?:[^\n]|\n(?![ \t]*\n))*?(?<!`)\1(?!`)"  # inline code
+    r"|(?<=\]\()[^()\s]*(?:\([^()\s]*\)[^()\s]*)*"  # target of a link or picture
+    r"|\b(?:[a-z][a-z0-9+.-]{0,30}://|www\.)[^\s<>]+"  # address
+    r"|<[a-z/!][^<>]*>",  # tag
+    re.IGNORECASE,
+)
 
 
 def iter_fenced_blocks(text: str) -> Iterator[tuple[int, int]]:
@@ -27,7 +37,7 @@ def iter_fenced_blocks(text: str) -> Iterator[tuple[int, int]]:
     for match in _FENCE_LINE.finditer(text):
         marker, tail = match.groups()
         if opening:
-            if marker[0] == opening[0] and len(marker) >= len(opening) and not tail.strip(" \t"):
+            if marker[0] == opening[0] and len(marker) >= len(opening) and not tail.strip():
                 yield start, match.end()
                 opening = ""
         elif marker[0] == "~" or "`" not in tail:
@@ -36,6 +46,68 @@ def iter_fenced_blocks(text: str) -> Iterator[tuple[int, int]]:
 
     if opening:
         yield start, len(text)
+
+
+def iter_code_blocks(text: str) -> Iterator[tuple[int, int]]:
+    """Yield source spans of all code blocks, fenced or indented, in newline-normalized text.
+
+    A block that is indented by four columns after an empty line is code, unless it belongs to a
+    list. The line break after the last line is not part of a span.
+    """
+    prose_start = 0
+    for start, end in [*iter_fenced_blocks(text), (len(text), len(text))]:
+        yield from _indented_blocks(text, prose_start, start)
+        if start < end:
+            yield start, end - text.endswith("\n", start, end)
+        prose_start = end
+
+
+def _indented_blocks(text: str, position: int, stop: int) -> Iterator[tuple[int, int]]:
+    span: tuple[int, int] | None = None
+    after_empty_line, in_list = True, False
+    while position < stop:
+        end = text.find("\n", position, stop)
+        end = stop if end < 0 else end
+        line = text[position:end]
+        if line.strip():
+            if _INDENTED_LINE.match(line) and (span or (after_empty_line and not in_list)):
+                span = (span[0] if span else position), end
+            else:
+                if span:
+                    yield span
+                    span = None
+                if _LIST_ITEM.match(line):
+                    in_list = True
+                elif after_empty_line and not line[0].isspace():
+                    in_list = False
+        after_empty_line = not line.strip()
+        position = end + 1
+    if span:
+        yield span
+
+
+def code_blocks(text: str) -> list[str]:
+    """The code in a text, without its fences, its common indentation and trailing whitespace."""
+    blocks = []
+    for start, end in iter_code_blocks(text):
+        lines = [line.rstrip() for line in text[start:end].split("\n")]
+        if fence := _FENCE_LINE.match(lines[0]):
+            closed = len(lines) > 1 and not lines[-1].strip().strip(fence[1][0])
+            lines = lines[1:-1 if closed else None]
+        if code := textwrap.dedent("\n".join(lines)).strip("\n"):
+            blocks.append(code)
+    return blocks
+
+
+def iter_verbatim(text: str) -> Iterator[tuple[int, int]]:
+    """Yield source spans that a replacement of words must not change: code, addresses and links."""
+    offset = 0
+    for start, end in [*iter_code_blocks(text), (len(text), len(text))]:
+        for match in _VERBATIM_INLINE.finditer(text, offset, start):
+            yield match.span()
+        if start < end:
+            yield start, end
+        offset = end
 
 
 def _mask_fences(text: str) -> str:

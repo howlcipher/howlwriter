@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import pytest
-from howlplane.control_plane.role_binding import RoleBinding, RoleBindingRegistry, RoleExecutionResult
+from howlplane.control_plane.role_binding import (
+    RoleBinding,
+    RoleBindingRegistry,
+    RoleExecutionResult,
+    extract_structured_output,
+)
 
 from howlwriter.integration.howlplane_bridge import HowlPlaneWritingBridge, set_howlplane_bridge
 from howlwriter.integration.model_role import WritingRole
@@ -23,6 +28,7 @@ class Model:
         return RoleExecutionResult(
             domain=request.domain, role=request.role, provider="claude", model="m-1",
             success=text is not None, raw_output=text or "",
+            structured_output=extract_structured_output(text or ""),
             error_message=None if text is not None else "Provider timed out after 300s",
             metadata={"token_usage": {"total_tokens": self.tokens}} if self.tokens else {},
         )

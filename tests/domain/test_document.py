@@ -1,5 +1,8 @@
-from howlwriter.domain.document import Document
+import pytest
+
+from howlwriter.domain.document import Document, Paragraph
 from howlwriter.domain.modes import WritingMode
+from tests.fakes.layout import LAYOUT
 
 
 def test_parse_splits_paragraphs_on_blank_lines():
@@ -61,3 +64,30 @@ def test_dotted_initialisms_and_abbreviations_do_not_end_sentences():
         "The rule took effect in Sept. 2021.",
         "It still applies.",
     ]
+
+
+@pytest.mark.parametrize("text", [
+    LAYOUT,
+    "    x = 1\n\n    y = 2\n\nText.",
+    "One.\n\n\n\nTwo.\n \t\nThree.",
+    "- a\n\n  - b\n\n\t- c",
+    "One.  \nTwo.\n\n## References\n\n    [1] A source",
+    "One.\r\n\r\n    code",
+    "",
+])
+def test_a_text_comes_back_as_it_was(text):
+    assert Document.parse(text).text == text
+
+
+def test_only_empty_lines_around_the_text_are_dropped():
+    assert Document.parse("\n \n  One.\n\n    Two. \n\n").text == "  One.\n\n    Two."
+
+
+def test_the_body_keeps_its_indentation_too():
+    text = "## References\n\nA source.\n\n## Code\n\n    x = 1\n\n    y = 2"
+    assert Document.parse(text).body_text == "## Code\n\n    x = 1\n\n    y = 2"
+
+
+def test_paragraphs_put_together_by_hand_are_separated_by_an_empty_line():
+    document = Document(title="", paragraphs=[Paragraph(0, "One."), Paragraph(1, "Two.")])
+    assert document.text == "One.\n\nTwo."

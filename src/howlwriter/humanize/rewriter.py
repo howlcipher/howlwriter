@@ -11,6 +11,7 @@ with a deliberate role contract and structured output.
 from __future__ import annotations
 
 import json
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
@@ -18,6 +19,7 @@ from typing import Any, Protocol
 
 from howlwriter.config.schema import HowlWriterConfig
 from howlwriter.domain.document import Document
+from howlwriter.domain.markdown import iter_verbatim
 from howlwriter.domain.modes import WritingMode
 from howlwriter.domain.report import ChangeRecord
 from howlwriter.domain.serialization import DataClassSerializationMixin
@@ -54,6 +56,8 @@ class SafeRewriteResult(DataClassSerializationMixin):
 
 
 class SafeRewriter:
+    """Replaces banned words in prose. Code, links, file names and hashtags stay as they are."""
+
     def rewrite(
         self, document: Document, config: HowlWriterConfig
     ) -> SafeRewriteResult:
@@ -66,14 +70,23 @@ class SafeRewriter:
             return SafeRewriteResult(document=document, changes=[])
 
         pattern = re.compile(
-            r"\b(" + "|".join(re.escape(w) for w in replacements) + r")\b",
+            r"(?<![/\\@#])(?<!\w\.)(?<!--)"
+            r"\b(" + "|".join(re.escape(w) for w in replacements) + r")\b"
+            r"(?![/\\@=]|\.\w)",
             re.IGNORECASE,
         )
         changes: list[ChangeRecord] = []
+        verbatim = list(iter_verbatim(document.text))
+        starts = [start for start, _ in verbatim]
 
         def _substitute(match: re.Match) -> str:
             original = match.group(0)
+            nearest = bisect_right(starts, match.start()) - 1
+            if nearest >= 0 and match.start() < verbatim[nearest][1]:
+                return original
             replacement = replacements[original.lower()]
+            if original[0].isupper():
+                replacement = replacement[0].upper() + replacement[1:]
             changes.append(
                 ChangeRecord(
                     description=f'replaced "{original}" with "{replacement}"'
