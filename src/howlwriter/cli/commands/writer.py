@@ -1,4 +1,8 @@
-"""`howlwriter writer <prompt>` -- draft prose from an idea, notes, or assignment topic."""
+"""`howlwriter writer <prompt>` -- draft prose from an idea, notes, or assignment topic.
+
+An academic text, or one with sources, is drafted under the academic contract. Any other
+text is drafted like an outline that consists of its topic, with the rules of its kind.
+"""
 
 from __future__ import annotations
 
@@ -12,12 +16,16 @@ from howlwriter.academic.spec import AssignmentSpec
 from howlwriter.academic.writer import ModelAcademicWriter
 from howlwriter.config.loader import ConfigLoader
 from howlwriter.domain.io import atomic_write_text
+from howlwriter.domain.modes import WritingMode, parse_mode
+from howlwriter.domain.outline import Outline
 from howlwriter.domain.source import Source
+from howlwriter.humanize.rewriter import _mode_specific_instructions
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import (
     NotConfiguredRole,
     WritingRole,
 )
+from howlwriter.outline.writer import OutlineWriter
 
 
 def add_subparser(
@@ -36,9 +44,18 @@ def add_subparser(
     )
     parser.add_argument("prompt", help="The idea, notes, or topic to write from.")
     parser.add_argument(
+        "--mode",
+        choices=[mode.value for mode in WritingMode if mode is not WritingMode.CUSTOM],
+        default=None,
+        help=(
+            "Kind of text to write. Without it the writer goes by the prompt alone, or writes an "
+            "academic text if --sources is given."
+        ),
+    )
+    parser.add_argument(
         "--sources",
         default=None,
-        help="Optional path to sources.json to ground the draft.",
+        help="Optional path to sources.json to ground an academic draft.",
     )
     parser.add_argument(
         "--target-words",
@@ -64,12 +81,17 @@ def add_subparser(
 
 
 def run(args: argparse.Namespace) -> int:
+    mode = parse_mode(args.mode)
+    if args.sources and mode not in (WritingMode.CUSTOM, WritingMode.ACADEMIC):
+        raise ValueError(
+            f"--sources grounds an academic draft and cannot be used with --mode {args.mode}. "
+            "Leave out --mode, or use --mode academic.")
+
     bridge = get_howlplane_bridge()
     if not bridge.is_role_configured(WritingRole.WRITER):
         NotConfiguredRole(WritingRole.WRITER).run(args.prompt)
         return 0
 
-    config = ConfigLoader().load()
     sources: list[Source] = []
     if args.sources:
         try:
@@ -77,22 +99,24 @@ def run(args: argparse.Namespace) -> int:
         except Exception as exc:
             print(f"warning: could not load sources '{args.sources}': {exc}", file=sys.stderr)
 
-    spec = AssignmentSpec(
-        title=args.prompt[:60],
-        topic=args.prompt,
-        target_words=args.target_words,
-    )
-
-    writer = ModelAcademicWriter()
-    res = writer.draft_paper(spec, sources, config=config)
+    if args.sources or mode is WritingMode.ACADEMIC:
+        spec = AssignmentSpec(topic=args.prompt, target_words=args.target_words)
+        document = ModelAcademicWriter().draft_paper(spec, sources, config=ConfigLoader().load()).document
+        gaps = []
+    else:
+        outline = Outline(topic=args.prompt, mode=args.mode or "", target_words=args.target_words)
+        draft = OutlineWriter().draft(outline, mode_rules=_mode_specific_instructions(mode))
+        document, gaps = draft.document, draft.gaps
 
     if args.out:
-        atomic_write_text(args.out, res.document.text)
+        atomic_write_text(args.out, document.text)
         print(f"Wrote {args.out}")
     else:
-        print(res.document.text)
+        print(document.text)
 
-    problems = _unsupported_specifics(res.document, sources, args.prompt)
+    for gap in gaps:
+        print(f"note: only you can fill this gap: {gap}", file=sys.stderr)
+    problems = _unsupported_specifics(document, sources, args.prompt)
     for problem in problems:
         print(f"warning: {problem}", file=sys.stderr)
     return 3 if problems and args.fail_if_blocked else 0

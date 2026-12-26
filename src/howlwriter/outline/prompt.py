@@ -158,10 +158,11 @@ def render_outline_prompt(
             lines.append(f'  [{node.id}] "{node.text}"')
         lines.append("")
 
-    lines.append("OUTLINE:")
-    for node in outline.nodes:
-        lines.extend(_render_node(node))
-    lines.append("")
+    if outline.nodes:
+        lines.append("OUTLINE:")
+        for node in outline.nodes:
+            lines.extend(_render_node(node))
+        lines.append("")
 
     if outline.enforce_order and len(outline.required_points()) > 1:
         lines.append(

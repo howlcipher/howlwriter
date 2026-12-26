@@ -19,6 +19,7 @@ from typing import Any, Sequence
 
 from howlwriter.academic.redundancy import detect_redundancy
 from howlwriter.domain.document import Document
+from howlwriter.domain.markdown import count_body_words
 from howlwriter.domain.source import Source, SourceAuthority
 from howlwriter.evaluation.entailment import (
     DeterministicEntailmentEvaluator,
@@ -66,8 +67,8 @@ class RequirementSatisfactionEvaluator:
         checks_passed = 0
         total_checks = 0
 
-        # Word count compliance
-        words = len(text.split())
+        # Word count compliance, counted like in the pipeline: without references and table lines
+        words = count_body_words(text)
         min_words = reqs.get("min_words")
         max_words = reqs.get("max_words")
         target_words = reqs.get("target_words")

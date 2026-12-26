@@ -6,6 +6,12 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* `howlwriter writer` writes the kind of text that it is asked for. Every draft followed the contract for an academic research paper before, a LinkedIn post or an email too. The new option `--mode` names the kind. Without it the writer goes by the prompt alone, and only `--mode academic` or `--sources` give an academic text. What only the author can know is named on stderr instead of being invented.
+* A long topic is no longer cut inside a word to make a title. The writer is asked for a title that fits.
+* `howlwriter benchmark run` gives every system the same task. HowlWriter was not told the phrases to keep and the banned words, aimed near the shortest length allowed, wrote every new text by the rules of a research paper, and added works from an online search to a paper, which the judge did not know. The two plain systems are now asked for the text alone, because a remark such as "Here is your post:" counted against them. The judge now sees the text to edit and the sources, and reads HowlWriter's text first in every second comparison. `raw_model` learns the authors and years of its sources.
+* First valid result of the benchmark: one careful prompt beat HowlWriter in all 11 tasks of the core suite, and HowlWriter beat the bare task in 8 of 11. `docs/evaluation.md` has the figures and the reasons.
+* `howlwriter benchmark run` no longer counts table lines and references as words when it checks the length of a text.
+* `howlwriter howl --outline` reports how long the writer took.
 * `howlwriter benchmark run` compares what the systems really wrote. Before, the texts of `raw_model` and `strong_prompt` were the printed form of a result object, the model judge always answered "tie", and a system that failed or had no model got a prepared text and counted as a success. Results of earlier versions cannot be relied on, and the report now marks them. A failure is listed with its reason and gets no scores. Model calls are counted; tokens are `unknown` unless the provider reports them.
 * `howlwriter benchmark run --ablation` is gone. It switched no stage off, although the results said so.
 * `howlwriter benchmark compare` no longer passes a run in which HowlWriter failed or a figure is missing.

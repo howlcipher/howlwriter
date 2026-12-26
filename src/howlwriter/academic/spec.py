@@ -12,6 +12,19 @@ import yaml
 from howlwriter.domain.serialization import DataClassSerializationMixin
 
 
+#: The longest title that is taken from the topic as it is.
+_TOPIC_TITLE_CHARS = 60
+
+
+def title_from_topic(topic: str) -> str:
+    """The first line of the topic. A long one ends after a whole word, with "..."."""
+    line = topic.strip().split("\n")[0]
+    if len(line) <= _TOPIC_TITLE_CHARS:
+        return line
+    words = line[:_TOPIC_TITLE_CHARS + 1].rsplit(" ", 1)[0][:_TOPIC_TITLE_CHARS]
+    return words.rstrip(" ,;:-(") + "..."
+
+
 @dataclass
 class SourceRequirements(DataClassSerializationMixin):
     minimum_sources: int = 4
@@ -160,11 +173,16 @@ class AssignmentSpec(DataClassSerializationMixin):
         if self.sections and isinstance(self.sections[0], dict):
             self.sections = [SectionSpec.from_dict(s) for s in self.sections]
         if not self.title and self.topic:
-            # Use first line or up to 60 chars of topic as default title
-            clean_topic = self.topic.strip().split("\n")[0]
-            self.title = clean_topic[:60] + ("..." if len(clean_topic) > 60 else "")
+            self.title = title_from_topic(self.topic)
         elif not self.topic and self.title:
             self.topic = self.title
+
+    @property
+    def written_title(self) -> str:
+        """The title to print above the text, or "" if there is only the start of a long topic."""
+        first_line = self.topic.strip().split("\n")[0]
+        shortened = self.title != first_line and self.title == title_from_topic(self.topic)
+        return "" if shortened else self.title
 
 
 def validate_assignment_spec(spec: AssignmentSpec) -> list[str]:

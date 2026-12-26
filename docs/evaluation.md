@@ -10,6 +10,39 @@ This is an empirical evaluation framework, not a marketing benchmark. The system
 
 ---
 
+## Result of the first valid run (2026-12-25)
+
+**No, not on these tasks. One careful prompt wrote the better text in all 11 of them.**
+
+| HowlWriter against | HowlWriter better | The other better | Sign test |
+| :--- | :---: | :---: | :--- |
+| one careful prompt (`strong_prompt`) | 0 | 11 | p = 0.001, the careful prompt wins |
+| the bare task (`raw_model`) | 8 | 3 | p = 0.23, not enough to tell |
+
+What can be counted without a judge:
+
+| | HowlWriter | Careful prompt | Bare task |
+| :--- | :---: | :---: | :---: |
+| Length inside the allowed range | 11 of 11 | 10 of 11 | 1 of 11 |
+| Figures that are neither in the task nor in its material | 19 | 62 | 165 |
+| Model calls for a text (median) | 3 | 1 | 1 |
+| Time for a text (median) | 48 s | 10 s | 19 s |
+
+**Why it lost.**
+- Its texts were less specific, in all 11 tasks. The writer is told at length what it must not add, and hardly what a good text of its kind needs.
+- Its editing step takes no instructions. Both texts to edit lost, and one of them came back word for word.
+- It used fewer tables and headings where a reader wants to compare or look something up.
+
+**What the judge could not see.** Beyond the material of the task it cannot check facts, and it rewards detail, right or wrong. The careful prompt's LinkedIn post told of an experience that nobody had supplied ("my most useful day last quarter"). HowlWriter forbids that, and its texts left the author a third as many figures to check.
+
+**What the run does not say.** It had one judge, one text for each task and made-up tasks in English. HowlWriter had no voice profile and did not search for sources, so the run says nothing about texts in an author's own voice or about researched papers.
+
+**What follows.** The steps after the draft kept 94 to 100% of the words of each new text. So the difference comes from the first step, and measuring the later steps one by one would show little. The brief for the writer has to improve, and editing has to take an instruction.
+
+**How it ran.** Claude Opus 5.6 wrote every text (Claude Code 2.1.358, without tools and personal instructions). Gemini 4 Neon High judged (Antigravity 1.6.4) and also did HowlWriter's own meaning review. There were 77 calls, and none failed. HowlWriter was at `09c2785` with HowlPlane `4ba3e71`. It was Candidate A in every second comparison, and A and B won equally often. The report gives a factuality of 0 to every system. That figure cannot be used: the metric is made for single statements and fails on whole texts.
+
+---
+
 ## 1. Baselines & Fairness Rules
 
 The benchmark compares four primary baselines under strict fairness parity:
@@ -25,9 +58,11 @@ The benchmark compares four primary baselines under strict fairness parity:
    *Note:* The strong-prompt baseline is deliberately not handicapped. HowlWriter must justify its architectural overhead against a genuinely capable single-turn competitor.
 3. **`howlwriter_minimal`**: HowlWriter's first step alone: its writer for a task, its humanizer for a text to edit.
 4. **`howlwriter_full`**: The whole pipeline.
-   - A paper goes through the academic pipeline (`howlwriter paper`) with the sources of the case.
-   - Any other task gets HowlWriter's draft (`howlwriter writer`), which then goes through the editing pipeline (`howlwriter howl`).
-   - A text to edit goes through the editing pipeline. That pipeline takes no instructions, so it does not learn what the task says beyond the text.
+   - A paper goes through the academic pipeline (`howlwriter paper`) with the sources of the case. It does not search for more, because no other system can.
+   - Any other new text is written from an outline of the task, with the rules for its kind of text, and then edited (`howlwriter howl --outline`).
+   - A text to edit goes through the editing pipeline (`howlwriter howl`). That pipeline takes no instructions, so it does not learn what the task says beyond the text.
+
+For a new text, HowlWriter is told every requirement that the strong prompt states: the shortest and longest length, sections, points, phrases to keep and banned words. `raw_model` and `strong_prompt` are asked for the finished text alone. The judge compares texts, and HowlWriter already drops what a model says around its text.
 
 A system that cannot run, for example because no model is configured or a call fails, has failed. The report lists it with the reason, and it gets no scores. If no system produced a text, the command exits 1.
 
@@ -108,8 +143,8 @@ Measures the depth and integrity of pipeline verification stages:
 
 Subjective dimensions (clarity, coherence, naturalness, conciseness) are judged via pairwise blinded comparisons:
 - **Randomized Position**: Candidate A and Candidate B are assigned randomly (50/50) to prevent position bias.
-- **Blinded Evaluation**: Candidate system identities are stripped. The judge only sees Candidate A and Candidate B.
-- **Position Bias Tracking**: The system monitors position win rates to detect judge bias toward A or B.
+- **Blinded Evaluation**: Candidate system identities are stripped. The judge sees the task with its text to edit and its sources, the requirements, Candidate A and Candidate B.
+- **Position Bias Tracking**: HowlWriter is Candidate A in every second comparison. The system monitors position win rates to detect judge bias toward A or B.
 - **Provider Independence**: The judge uses `WritingRole.FINAL_REVIEWER` with `avoid_provider` set to the candidate's provider. Independence is audited and recorded as `INDEPENDENT`, `SAME_PROVIDER`, or `INDEPENDENCE_NOT_VERIFIABLE`.
 - **No Answer Is No Tie**: If the judge's call fails, or its answer names no winner, the comparison is `INCONCLUSIVE`. It counts for neither side.
 - **Deterministic Judge**: `--deterministic-only` judges by fixed rules, without a model. Prepared texts are always judged this way.

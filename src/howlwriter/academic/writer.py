@@ -141,7 +141,7 @@ class ModelAcademicWriter:
             )
             outline_rule = "Address every section in the required outline. Use clear markdown headings for major outline sections."
             body_hint = "<complete academic paper markdown body with headings and APA in-text citations>"
-            title_line = f"# {spec.title}\n\n  "
+            title_line = f"# {spec.written_title or '<a short title that fits the paper>'}\n\n  "
         else:
             mission = genre_profile.mission
             outline_rule = ("Cover every point in the required outline, in order, as continuous prose "
@@ -164,7 +164,7 @@ class ModelAcademicWriter:
 
 {ACADEMIC_PRIORITY_ORDERING_GUIDANCE}
 {genre_block}{realization_block}
-ASSIGNMENT TITLE: {spec.title}
+ASSIGNMENT TITLE: {spec.written_title or 'none given'}
 TOPIC: {spec.topic}
 TARGET WORD COUNT (BODY): aim for approximately {aim_words} words
   (Allowed range: {min_words} to {max_words} words)

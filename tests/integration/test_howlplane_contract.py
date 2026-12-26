@@ -4,8 +4,11 @@ Ensures HowlWriter integrates directly with the real pinned howlplane.control_pl
 package without relying on synthetic test fakes (tests/fakes/control_plane.py).
 """
 
+import os
+
 import pytest
 
+from howlwriter.integration import provider_choice
 from howlwriter.integration.howlplane_bridge import (
     HowlPlaneWritingBridge,
     RoleBindingProtocol,
@@ -154,3 +157,24 @@ def test_unconfigured_role_fails_closed_with_real_howlplane():
             prompt="Review this document.",
         )
     assert exc_info.value.role == WritingRole.FINAL_REVIEWER
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize("name", ["claude", "agy", "codex"])
+@pytest.mark.parametrize("role", list(WritingRole))
+def test_a_prompt_reaches_the_tool_as_howlwriter_wrote_it(name, role, tmp_path, monkeypatch):
+    """HowlWriter owns the wording of its prompts, and its records say what was sent.
+
+    HowlPlane since 2026-11-07 adds a sentence for code reviewers to each of them for Claude,
+    so a version that does that must not be pinned.
+    """
+    tool, seen = tmp_path / name, tmp_path / "arguments"
+    tool.write_text(f"#!/bin/sh\nprintf '%s\\0' \"$@\" > '{seen}'\necho Text.\n")
+    tool.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+
+    HowlPlaneWritingBridge().execute_writing_role(
+        role=role, prompt="Write it.", system_instruction="Be brief.",
+        custom_backend=provider_choice.make_backend(provider_choice.normalize(name)))
+
+    assert "Be brief.\n\nWrite it." in seen.read_text().split("\0")
