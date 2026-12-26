@@ -15,7 +15,7 @@ import tempfile
 import time
 from typing import Any, Callable
 
-from howlwriter.academic.spec import AssignmentSpec
+from howlwriter.academic.spec import AssignmentSpec, SourceRequirements
 from howlwriter.academic.writer import ModelAcademicWriter
 from howlwriter.config.defaults import default_config
 from howlwriter.diagnostic.run_record import classify_failure
@@ -156,6 +156,9 @@ def _assignment(case: BenchmarkCase) -> AssignmentSpec:
         word_tolerance_percent=100 * (high - low) / (high + low),
         requirements=[*reqs.get("required_points", []), *_wording_rules(case)],
         outline=reqs.get("required_sections", []),
+        # The sources of the task are enough. Works that HowlWriter finds online would be
+        # unknown to the other systems, and to the judge they would look invented.
+        source_requirements=SourceRequirements(minimum_sources=len(case.source_corpus)),
     )
 
 

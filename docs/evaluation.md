@@ -25,7 +25,7 @@ The benchmark compares four primary baselines under strict fairness parity:
    *Note:* The strong-prompt baseline is deliberately not handicapped. HowlWriter must justify its architectural overhead against a genuinely capable single-turn competitor.
 3. **`howlwriter_minimal`**: HowlWriter's first step alone: its writer for a task, its humanizer for a text to edit.
 4. **`howlwriter_full`**: The whole pipeline.
-   - A paper goes through the academic pipeline (`howlwriter paper`) with the sources of the case.
+   - A paper goes through the academic pipeline (`howlwriter paper`) with the sources of the case. It does not search for more, because no other system can.
    - Any other new text is written from an outline of the task, with the rules for its kind of text, and then edited (`howlwriter howl --outline`).
    - A text to edit goes through the editing pipeline (`howlwriter howl`). That pipeline takes no instructions, so it does not learn what the task says beyond the text.
 

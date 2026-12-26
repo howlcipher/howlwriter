@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import pytest
 
+from howlwriter.academic import research
 from howlwriter.domain.modes import WritingMode
 from howlwriter.evaluation.baselines import (
     TEXT_ONLY,
@@ -151,6 +153,21 @@ def test_howlwriter_gets_every_requirement_that_the_strong_prompt_gets(model, ca
                      *(source["title"] for source in case.source_corpus)]:
             assert text in prompt, (system, text)
         assert str(needs["max_words"]) in prompt, system
+
+
+@pytest.mark.parametrize("case", [case for case in NEW_TEXTS if case.source_corpus], ids=lambda case: case.id)
+def test_howlwriter_knows_no_other_sources_than_the_rest(model, monkeypatch, case):
+    """Its pipeline once added works from an online search, which looked invented to the judge."""
+    searched = []
+    for name in ("fetch_crossref_sources", "fetch_arxiv_sources"):
+        monkeypatch.setattr(research, name, lambda *args, **kwargs: searched.append(args) or [])
+    stand_in = model(writer=TEXT, humanizer=TEXT, final_reviewer='{"meaning_preserved": true}')
+
+    assert run("howlwriter_full", case).success
+
+    assert searched == []
+    given = [source["title"] for source in case.source_corpus]
+    assert re.findall(r"^\[S\d+\] Title: (.+)$", stand_in.requests[0].prompt, re.M) == given
 
 
 @every_new_text
