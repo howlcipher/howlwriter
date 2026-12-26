@@ -8,6 +8,10 @@ keys a file leaves out. Unknown keys and invalid values are rejected.
 
 from __future__ import annotations
 
+import collections.abc
+import errno
+import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,6 +23,7 @@ from howlwriter.linkedin.models import TIME_PATTERN, is_valid_timezone
 
 CONFIG_SCHEMA = "howlwriter.linkedin_publisher_config/v1"
 CONFIG_FILENAME = "publisher.yaml"
+MAX_CONFIG_BYTES = 64 * 1024
 
 DEFAULTS: dict[str, Any] = {
     "timezone": "America/Detroit",
@@ -172,16 +177,117 @@ def parse_config(data: Any) -> PublisherConfig:
     )
 
 
-def load_config(path: Path) -> PublisherConfig:
+class _UniqueKeySafeLoader(yaml.SafeLoader):
+    """Safe YAML loader that rejects duplicate mapping keys."""
+
+    def __init__(self, stream: Any) -> None:
+        super().__init__(stream)
+        self._checked_mapping_ids: set[int] = set()
+
+    def construct_document(self, node: yaml.Node) -> Any:
+        self._checked_mapping_ids.clear()
+        try:
+            return super().construct_document(node)
+        finally:
+            self._checked_mapping_ids.clear()
+
+    def _check_unique_keys(self, node: yaml.Node, deep: bool) -> None:
+        if not isinstance(node, yaml.MappingNode):
+            return
+        node_id = id(node)
+        if node_id in self._checked_mapping_ids:
+            return
+        self._checked_mapping_ids.add(node_id)
+        seen: set[Any] = set()
+        merge_seen = False
+        for key_node, value_node in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                if merge_seen:
+                    raise yaml.constructor.ConstructorError(
+                        "while constructing a mapping",
+                        node.start_mark,
+                        "found duplicate key '<<'",
+                        key_node.start_mark,
+                    )
+                merge_seen = True
+                merged = value_node.value if isinstance(value_node, yaml.SequenceNode) else [value_node]
+                for item in merged:
+                    self._check_unique_keys(item, deep)
+                continue
+            if key_node.tag == "tag:yaml.org,2002:value":
+                key_node.tag = "tag:yaml.org,2002:str"  # as SafeConstructor.flatten_mapping does
+            key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, collections.abc.Hashable):
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    "found unhashable key",
+                    key_node.start_mark,
+                )
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"found duplicate key {key!r}",
+                    key_node.start_mark,
+                )
+            seen.add(key)
+
+    def construct_mapping(self, node: yaml.Node, deep: bool = False) -> dict[Any, Any]:
+        self._check_unique_keys(node, deep)
+        return super().construct_mapping(node, deep=deep)
+
+
+def _read_config_text(path: Path) -> str:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        text = path.read_text(encoding="utf-8")
+        fd = os.open(path, flags)
     except FileNotFoundError:
         raise ConfigError(
             [f"{path} does not exist; run 'howlwriter linkedin init' in the publishing repository"]
         )
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise ConfigError([f"{path} must not be a symbolic link"])
+        if error.errno == errno.EISDIR:
+            raise ConfigError([f"{path} must be a regular file"])
+        raise ConfigError([f"{path} cannot be read: {error.strerror or error}"])
     try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as error:
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ConfigError([f"{path} must be a regular file"])
+            chunks: list[bytes] = []
+            remaining = MAX_CONFIG_BYTES + 1
+            while remaining > 0:
+                chunk = os.read(fd, remaining)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+        except OSError as error:
+            raise ConfigError([f"{path} cannot be read: {error.strerror or error}"])
+    finally:
+        os.close(fd)
+    raw = b"".join(chunks)
+    if len(raw) > MAX_CONFIG_BYTES:
+        raise ConfigError([f"{path} is larger than {MAX_CONFIG_BYTES} bytes"])
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ConfigError([f"{path} is not valid UTF-8: {error}"])
+
+
+def load_config(path: Path) -> PublisherConfig:
+    text = _read_config_text(path)
+    try:
+        loader = _UniqueKeySafeLoader(text)
+        try:
+            data = loader.get_single_data()
+        finally:
+            loader.dispose()
+    except RecursionError:
+        raise ConfigError([f"{path.name} is nested too deeply"])
+    except (yaml.YAMLError, ValueError, LookupError, AttributeError) as error:
         raise ConfigError([f"{path.name} is not valid YAML: {error}"])
     return parse_config(data)
 

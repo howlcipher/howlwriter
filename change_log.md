@@ -6,6 +6,7 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* `howlwriter linkedin` refuses `publisher.yaml` when a mapping key appears more than once, or when the file is a symlink, not a regular file, larger than 64 KiB, deeply nested, invalid YAML, or not valid UTF-8. Symlinked `publisher.yaml` files worked before, and an unreadable `publisher.yaml` now reports `invalid_config` instead of `io_error` in `--json` output.
 * The web interface claims only what was checked. After a style check alone it called the meaning verified and the voice matched, and it named the model that wrote a text as its independent reviewer. Now it says who compared the two texts, or that nobody did, and only for the text that was compared.
 * In the web interface, `[HUMANIZE]` and `[HOWL IT]` show what the checks and the models found before you accept the new text. `[HOWL IT]` replaced the draft without showing it, and neither showed the remarks of the models.
 * The web interface has a field for what you want changed, such as "shorten to 90 words". `/api/humanize` and `/api/howl` take it as `instruction`.
