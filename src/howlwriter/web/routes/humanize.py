@@ -22,6 +22,7 @@ from howlwriter.linting.rules import AI_STYLE_BANNED_WORD
 from howlwriter.review.meaning import (
     MeaningPreservationReviewer,
     RealModelMeaningReviewer,
+    findings_to_check,
 )
 from howlwriter.web.models import (
     ChangeRecordDto,
@@ -40,6 +41,8 @@ def run_humanize(req: HumanizeRequest) -> HumanizeResponse:
     start_time = time.time()
     active_run_id = generate_run_id()
     from howlwriter.domain.modes import parse_mode
+
+    instruction = (req.instruction or "").strip() or None
 
     config = ConfigLoader().load(project_config_path=req.config_path, mode=parse_mode(req.mode))
 
@@ -68,6 +71,8 @@ def run_humanize(req: HumanizeRequest) -> HumanizeResponse:
     if not req.deterministic_only:
         bridge.require_decision(WritingRole.HUMANIZER)
     can_use_model = not req.deterministic_only and bridge.is_role_configured(WritingRole.HUMANIZER)
+    if instruction and not can_use_model:
+        raise HTTPException(status_code=400, detail="an instruction needs a model")
 
     changes_dtos: list[ChangeRecordDto] = []
     humanizer_provider: str | None = None
@@ -101,6 +106,7 @@ def run_humanize(req: HumanizeRequest) -> HumanizeResponse:
             cwd=cwd,
             run_id=active_run_id,
             realization=realization,
+            instruction=instruction,
         )
         transformed_doc = res.document
         humanizer_provider = res.provider
@@ -142,6 +148,7 @@ def run_humanize(req: HumanizeRequest) -> HumanizeResponse:
             humanizer_provider=humanizer_provider,
             cwd=cwd,
             run_id=active_run_id,
+            instruction=instruction,
         )
         meaning_reviewer_provider = semantic_res.provider
         reviewer_independence = semantic_res.independence_status
@@ -237,6 +244,8 @@ def run_humanize(req: HumanizeRequest) -> HumanizeResponse:
         ai_style_warnings_count=ai_style_count,
         meaning_preservation_status=meaning_res.status,
         semantic_meaning_status=semantic_res.verdict if semantic_res else None,
+        meaning_findings=findings_to_check(meaning_res, semantic_res),
+        meaning_reviewer_provider=meaning_reviewer_provider,
         mode=str(document.mode.value) if document.mode else None,
         change_count=len(changes_dtos),
         run_id=active_run_id,

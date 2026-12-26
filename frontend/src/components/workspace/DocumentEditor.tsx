@@ -10,6 +10,8 @@ interface DocumentEditorProps {
   mode: WritingMode;
   setMode: (mode: WritingMode) => void;
   isDirty: boolean;
+  /** A step is working on the text. What the author typed meanwhile would be lost with its result. */
+  isBusy: boolean;
   activeFilePath?: string | null;
 }
 
@@ -21,6 +23,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
   mode,
   setMode,
   isDirty,
+  isBusy,
   activeFilePath,
 }) => {
   const [useMonospace, setUseMonospace] = React.useState(false);
@@ -80,6 +83,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
         style={{ fontFamily: useMonospace ? 'var(--font-mono)' : 'var(--font-sans)', fontSize: useMonospace ? '0.9rem' : '1.02rem' }}
         value={content}
         onChange={(e) => setContent(e.target.value)}
+        readOnly={isBusy}
         placeholder="Type or paste your markdown / draft prose here to begin writing, linting, or humanizing..."
         spellCheck="false"
       />

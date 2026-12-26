@@ -69,6 +69,24 @@ def test_what_a_model_says_is_shown(files, model, capsys, monkeypatch, command, 
     assert not any(remark in (files / "out.md").read_text(encoding="utf-8") for remark in remarks)
 
 
+@pytest.mark.parametrize("command, independence", [
+    ("howl TEXT", "NO_REVIEWER"),
+    ("humanize TEXT", "NOT_REVIEWED"),
+    ("paper SPEC --sources SOURCES", "NO_REVIEWER"),
+])
+def test_a_failed_review_names_no_reviewer(files, model, capsys, monkeypatch, command, independence):
+    """After a timeout the report still named the model as the reviewer."""
+    model(writer=WRITTEN, humanizer=EDITED)
+    monkeypatch.chdir(files)
+
+    main([*command.split(), "--out", "out.md"])
+
+    report = capsys.readouterr().out
+    assert "The review of the meaning by claude failed: Provider timed out after 300s" in report
+    assert "Meaning Reviewer:" not in report
+    assert f"Reviewer Independence: {independence}" in report
+
+
 @pytest.mark.parametrize("mode", ["documentation", "academic"])
 def test_a_fact_without_further_details_is_shown(model, capsys, mode):
     model(writer=f"```yaml\nbody_markdown: |\n  {TEXT}\nadded_claims:\n  - {FACT}\n```")

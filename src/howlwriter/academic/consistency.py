@@ -214,13 +214,12 @@ rationale: "<summary explanation of verdict>"
                 findings=[
                     ConsistencyFinding(
                         kind="reviewer_failure",
-                        description=f"Consistency reviewer failed: {err}",
+                        description=f"The review of the consistency by {result.provider} failed: {err}",
                         severity="blocker",
                     )
                 ],
                 rationale=f"Reviewer execution failed: {err}",
-                provider=result.provider,
-                model=result.model,
+                # No provider: the reports name it as the reviewer, and nobody reviewed the text.
                 duration_seconds=result.duration_seconds,
                 sequence_check_performed=staged_content_detected,
                 metadata=result.metadata,

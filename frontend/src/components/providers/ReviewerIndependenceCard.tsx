@@ -31,7 +31,7 @@ export const ReviewerIndependenceCard: React.FC<ReviewerIndependenceCardProps> =
             <ShieldAlert size={18} color={isSame ? 'var(--color-red)' : 'var(--color-amber)'} />
           )}
           <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: '0.9rem', color: isIndependent ? 'var(--color-cyan)' : isSame ? 'var(--color-red)' : 'var(--color-amber)' }}>
-            REVIEWER INDEPENDENCE GUARANTEE: {status}
+            REVIEWER INDEPENDENCE: {status}
           </span>
         </div>
       </div>
@@ -41,7 +41,7 @@ export const ReviewerIndependenceCard: React.FC<ReviewerIndependenceCardProps> =
       </div>
 
       <div style={{ background: 'var(--bg-sunken)', padding: '0.5rem 0.75rem', fontSize: '0.75rem', color: 'var(--text-dim)', border: '1px solid var(--border-subtle)' }}>
-        <strong>Architectural Guardrail:</strong> HowlWriter enforces that the Humanizer and Final Reviewer roles are executed by distinct AI providers to avoid self-verification rubber-stamping and guarantee honest falsification of semantic drift.
+        HowlWriter asks another provider to review than the one that wrote the text, because a model rarely finds its own mistakes. If only one provider is available, it reviews its own text, and the result says so.
       </div>
     </div>
   );

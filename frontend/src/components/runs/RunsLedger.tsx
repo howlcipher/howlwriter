@@ -1,5 +1,6 @@
 import React from 'react';
 import { Activity, RefreshCw, Eye } from 'lucide-react';
+import { isIndependent } from '../../api/edits';
 import { RunRecord } from '../../types';
 import { RunDetailModal } from './RunDetailModal';
 import { api } from '../../api/client';
@@ -88,7 +89,7 @@ export const RunsLedger: React.FC = () => {
                         {r.meaning_reviewer_provider || 'deterministic'}
                       </td>
                       <td>
-                        <span className={`chip ${r.reviewer_independence === 'INDEPENDENT' ? 'chip-pass' : 'chip-neutral'}`} style={{ fontSize: '0.65rem' }}>
+                        <span className={`chip ${isIndependent(r.reviewer_independence) ? 'chip-pass' : 'chip-neutral'}`} style={{ fontSize: '0.65rem' }}>
                           {r.reviewer_independence || 'N/A'}
                         </span>
                       </td>

@@ -6,6 +6,12 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* The web interface claims only what was checked. After a style check alone it called the meaning verified and the voice matched, and it named the model that wrote a text as its independent reviewer. Now it says who compared the two texts, or that nobody did, and only for the text that was compared.
+* In the web interface, `[HUMANIZE]` and `[HOWL IT]` show what the checks and the models found before you accept the new text. `[HOWL IT]` replaced the draft without showing it, and neither showed the remarks of the models.
+* The web interface has a field for what you want changed, such as "shorten to 90 words". `/api/humanize` and `/api/howl` take it as `instruction`.
+* `[HOWL IT]` works for a text in which Red Pen finds something, such as a figure without a source. It ended with an error 500. The button `[RED PEN]` now also finds such claims, as `howlwriter red-pen` does.
+* A review that failed, for example after a timeout, names no reviewer. The reports of `howl`, `humanize` and `paper` listed the model as "Meaning Reviewer" and called it independent, although nobody had compared the texts.
+* A step that fails in the web interface gives its reason, such as a text that is too long or a model that did not answer. It only said "Request failed with status 500".
 * The factuality metric of the benchmark measures whole texts. It gave 0 to every text, because it counted each figure that the material does not contain as a contradiction. Now it compares the figures and the citations of a text with the material of its task, and the report also counts the figures that a person has to check.
 * `howlwriter benchmark validate` tests each metric itself. It called factuality calibrated without running it, and two other metrics without any test.
 * A benchmark metric that has nothing to measure has no figure. Values such as 0.5 for the voice of a text without a reference went into the means before.

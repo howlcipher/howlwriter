@@ -646,11 +646,12 @@ howlwriter ui
 This starts a FastAPI backend and serves the React frontend at
 `http://127.0.0.1:8765`. The UI provides:
 
-- A writing workspace with lint, Red Pen, Humanizer, and full Howl pipeline
+- A writing workspace with lint, Red Pen, Humanizer, and full Howl pipeline,
+  and a field for what you want changed, such as "shorten to 90 words"
 - Writing-mode selection (LinkedIn, academic, technical, ...)
-- Humanizer diff with change reasons, lint before/after, meaning review, and
-  reviewer independence
-- Intentional zero-change display when the input is already natural
+- One review window for the Humanizer and the Howl pipeline: both texts, the
+  reasons for the changes, what the checks and the models found, and who
+  compared the texts. Your draft changes only when you accept
 - Academic assignment builder with source/claim/evidence inspector
 - Source relevance display (DIRECT / SUPPORTING / TANGENTIAL / IRRELEVANT)
 - Evidence-origin display (FULL_TEXT / ABSTRACT / METADATA_ONLY / OTHER)
