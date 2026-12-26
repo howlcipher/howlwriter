@@ -42,6 +42,15 @@ def test_deterministic_judge_rubric():
     assert comp.independence_status == IndependenceStatus.INDEPENDENT.value
 
 
+def test_the_deterministic_judge_can_do_without_requirements():
+    plain, stock = (CandidateOutput(candidate_id=name, system_id=name, text=text) for name, text in {
+        "plain": "The tide rises twice a day.",
+        "stock": "Let us delve into the rich tapestry of a seamless, cutting-edge, robust paradigm.",
+    }.items())
+
+    assert DeterministicJudge().judge(BenchmarkCase(id="free"), plain, stock, seed=1).winning_system == "plain"
+
+
 def test_candidate_blinding_and_position_randomization():
     case = BenchmarkCase(id="j_case_2")
     cand_1 = CandidateOutput(candidate_id="c1", system_id="sys_1", text="Text 1.")

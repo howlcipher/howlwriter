@@ -46,11 +46,20 @@ def _metric_table(title: str, metrics: list[str], systems: list[str], stats: dic
         figure = stats.get(system, {}).get(metric, {})
         return _shown(figure.get("mean"), "{:.3f}") + (f" (n={figure['n']})" if figure.get("n") else "")
 
+    lines = [
+        *_table_head(title, systems),
+        *(f"| **{name}** | " + " | ".join(cell(s, name) for s in systems) + " |" for name in metrics),
+        "",
+    ]
+    if any(stats.get(system, {}).get(name, {}).get("mean") is None for name in metrics for system in systems):
+        lines.append("*unknown: nothing could be measured. `benchmark-results.json` names the reason for each text.*\n")
+    return lines
+
+
+def _table_head(title: str, systems: list[str]) -> list[str]:
     return [
         f"| {title} | " + " | ".join(f"`{system}`" for system in systems) + " |",
         "| :--- | " + " | ".join(":---:" for _ in systems) + " |",
-        *(f"| **{name}** | " + " | ".join(cell(s, name) for s in systems) + " |" for name in metrics),
-        "",
     ]
 
 
@@ -123,6 +132,15 @@ def generate_markdown_report(run: BenchmarkRun) -> str:
         lines.append("### 3.1 Final Output Quality (Mean Scores [0.0 - 1.0])\n")
         lines.append("*Measures intrinsic quality of produced prose: factual accuracy, voice fidelity, meaning preservation, and requirement compliance.*\n")
         lines += _metric_table("Quality Metric", quality_metrics, systems, stats)
+
+    if to_check := summary.get("figures_to_check"):
+        lines += [
+            "*Factuality covers only what the material of a task states. These figures are in neither the task nor "
+            "its material, so nobody has checked them:*\n",
+            *_table_head("Figures in all texts", systems),
+            "| **to be checked by a person** | " + " | ".join(_shown(to_check.get(s)) for s in systems) + " |",
+            "",
+        ]
 
     if assurance_metrics:
         lines.append("### 3.2 Assurance & Verification Coverage (Mean Scores [0.0 - 1.0])\n")
@@ -232,8 +250,19 @@ def compare_runs(
         success = run.summary.get("telemetry", {}).get("howlwriter_full", {}).get("success_rate")
         return means if success is None else {**means, "success_rate": success}
 
+    def versions(run: BenchmarkRun) -> dict[str, str]:
+        return {
+            name: score.get("metric_version", "v1")
+            for result in run.to_dict()["case_results"]
+            for scores in result.get("metric_scores", {}).values() for name, score in scores.items()
+        }
+
     current, reference = figures(current_run), figures(reference_run)
     not_comparable = []
+    before, now = versions(reference_run), versions(current_run)
+    if remade := sorted(name for name in before.keys() & now.keys() if before[name] != now[name]):
+        not_comparable.append(f"HowlWriter measures {', '.join(remade)} in another way since the reference run.")
+        current, reference = ({k: v for k, v in run.items() if k not in remade} for run in (current, reference))
     if current_run.prepared_texts is None or reference_run.prepared_texts is None:
         not_comparable.append("An earlier version of HowlWriter wrote one of the files, with wrong figures.")
     elif current_run.prepared_texts != reference_run.prepared_texts:

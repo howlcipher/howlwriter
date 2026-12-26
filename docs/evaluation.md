@@ -24,7 +24,8 @@ What can be counted without a judge:
 | | HowlWriter | Careful prompt | Bare task |
 | :--- | :---: | :---: | :---: |
 | Length inside the allowed range | 11 of 11 | 10 of 11 | 1 of 11 |
-| Figures that are neither in the task nor in its material | 19 | 62 | 165 |
+| Figures that are neither in the task nor in its material | 15 | 53 | 123 |
+| Figures of the material that a text gives wrongly | 0 | 0 | 0 |
 | Model calls for a text (median) | 3 | 1 | 1 |
 | Time for a text (median) | 48 s | 10 s | 19 s |
 
@@ -33,13 +34,13 @@ What can be counted without a judge:
 - Its editing step took no instructions. Both texts to edit lost, and one of them came back word for word. (Since then `--instruction` says what to change.)
 - It used fewer tables and headings where a reader wants to compare or look something up.
 
-**What the judge could not see.** Beyond the material of the task it cannot check facts, and it rewards detail, right or wrong. The careful prompt's LinkedIn post told of an experience that nobody had supplied ("my most useful day last quarter"). HowlWriter forbids that, and its texts left the author a third as many figures to check.
+**What the judge could not see.** Beyond the material of the task it cannot check facts, and it rewards detail, right or wrong. The careful prompt's LinkedIn post told of an experience that nobody had supplied ("my most useful day last quarter"). HowlWriter forbids that, and its texts left the author less than a third as many figures to check.
 
 **What the run does not say.** It had one judge, one text for each task and made-up tasks in English. HowlWriter had no voice profile and did not search for sources, so the run says nothing about texts in an author's own voice or about researched papers.
 
 **What follows.** The steps after the draft kept 94 to 100% of the words of each new text. So the difference comes from the first step, and measuring the later steps one by one would show little. The brief for the writer has to improve.
 
-**How it ran.** Claude Opus 5.6 wrote every text (Claude Code 2.1.358, without tools and personal instructions). Gemini 4 Neon High judged (Antigravity 1.6.4) and also did HowlWriter's own meaning review. There were 77 calls, and none failed. HowlWriter was at `09c2785` with HowlPlane `4ba3e71`. It was Candidate A in every second comparison, and A and B won equally often. The report gives a factuality of 0 to every system. That figure cannot be used: the metric is made for single statements and fails on whole texts.
+**How it ran.** Claude Opus 5.6 wrote every text (Claude Code 2.1.358, without tools and personal instructions). Gemini 4 Neon High judged (Antigravity 1.6.4) and also did HowlWriter's own meaning review. There were 77 calls, and none failed. HowlWriter was at `09c2785` with HowlPlane `4ba3e71`. It was Candidate A in every second comparison, and A and B won equally often. The report of the run gives a factuality of 0 to every system. That figure was wrong: the metric counted each figure that the material does not contain as an error. A new one has replaced it, and the table above has its figures.
 
 **What has changed since.** None of it has been measured yet.
 - The writer of a new text gets rules for its kind of text: what its readers need, which form helps them, and that it should name the mechanism, the version, and the condition it means. The report lists every fact that it adds, for the author to check.
@@ -100,7 +101,8 @@ The evaluation suite includes 35+ benchmark tasks across 11 diverse categories:
 
 To ensure future architectural decisions are based on trustworthy metrics rather than broken evaluators, every evaluation family is calibrated against positive and negative control pairs:
 
-- **Factuality Controls**: Positive controls with valid paraphrases, synonyms, and grounded numbers must score $\ge 0.70$. Negative controls with fabricated statistics or inverted polarities must score $\le 0.40$.
+- **The metric itself is tested**: `howlwriter benchmark validate` lets every metric score texts that are good and texts that are bad, in the same way as in a run. A metric is `CALIBRATED` only if it passes all of them, and never without such controls. Factuality was once called calibrated although it gave 0 to every whole text, because the check tested another part of the code.
+- **Factuality Controls**: A whole text with a table, brackets and other forms of the same figures must score 1.0. The same text with one wrong count, one wrong amount or one unknown source must score less, and a text with only wrong figures 0.
 - **Voice Fidelity Controls**: Measured against genuine human author reference corpora. Distinguishes authentic personal style from generic bland LLM prose with a sensitivity gap $\ge 0.25$. If reference features are absent, the evaluator records `NO_DEMONSTRATED_VOICE_EFFECT` rather than defaulting to $1.000$.
 - **Citation Integrity Controls**: Requires resolvable URLs and DOIs that match genuine source corpus metadata.
 - **Judge Symmetry & Position-Bias Controls**: Audits pairwise judges using position-swapped candidate pairs and identical inputs (which must declare `TIE`).
@@ -115,10 +117,16 @@ Metrics are strictly partitioned into **Final Output Quality** and **Assurance &
 
 Measures the intrinsic writing quality, accuracy, voice, and requirement adherence of produced prose:
 
-1. **Factuality & Semantic Entailment (`factuality/v2-semantic`)**:
-   - Evaluates claims via `DeterministicEntailmentEvaluator` with semantic entailment rules (handling synonyms, modal hedges, polarity, and clause splitting).
-   - Preserves strict deterministic verification for dates, numbers, currency, and percentages.
-2. **Voice Fidelity (`voice-fidelity/v2-distance`)**:
+A metric that finds nothing to measure in a text has no figure, and `benchmark-results.json` names the reason. Such texts do not count in a mean, and the report shows `n`, the number of texts behind it.
+
+1. **Factuality (`factuality/v3-material`)**:
+   - Compares a text with the material of its task: the sources, the context, the text to edit and the points that the text has to make. It is measured for every text.
+   - *Right* is a figure of the material that the text gives for the same subject. "€20 million" and "20,000,000 EUR" are the same figure, and so are "5 minutes" and "300 seconds".
+   - *Wrong* is a figure of the material that the text never gives, although it has another figure of the same kind in a sentence about the same subject. Also wrong is a citation in the text of a work that the task does not contain.
+   - The score is the share that is right. A fact that a text leaves out does not count.
+   - It cannot check statements without a figure, and it does not read the list of references for unknown works. The report therefore also counts the **figures to be checked by a person**: all that are in neither the task nor its material. `benchmark-results.json` lists them for each text.
+   - Tested with the 33 texts of the first run, it called no correct figure wrong. It noticed 63 of 69 figures that were changed on purpose, and all invented sources. When a fact was cut out of a text, it took a related figure for a wrong version of it in 13 of 69 cases. So read the list `changed` before you conclude anything from a low score.
+2. **Voice Fidelity (`voice-fidelity/v3-distance`)**:
    - Multi-dimensional distribution distance from held-out human reference author features (`DocumentFeatures`).
    - Penalizes distance in sentence length percentiles, punctuation rates, paragraph pacing, and lexical diversity.
    - Guarded with `NO_DEMONSTRATED_VOICE_EFFECT` when no reference profile exists.
@@ -135,8 +143,8 @@ Measures the intrinsic writing quality, accuracy, voice, and requirement adheren
 
 Measures the depth and integrity of pipeline verification stages:
 
-1. **Citation Integrity (`citation-integrity/v2`)**:
-   - Validates that citations resolve against known `case.source_corpus` URLs, DOIs, and author/year metadata.
+1. **Citation Integrity (`citation-integrity/v3`)**:
+   - Validates that citations resolve against known `case.source_corpus` URLs, DOIs, and author/year metadata. It reads citations as `howlwriter paper` does, so "(EU)" is none.
 2. **Source Authority Quality**:
    - Classifies authority tiers (`PRIMARY_LAW`, `STANDARD`, `GOVERNMENT`, `SCHOLARLY`).
 3. **Red Pen Critique Enforcement**:
@@ -205,7 +213,8 @@ howlwriter benchmark list
 # Render benchmark report
 howlwriter benchmark report
 
-# Compare a run with an earlier one. Exits 1 if howlwriter_full got worse or a figure is missing.
+# Compare a run with an earlier one. Exits 1 if howlwriter_full got worse, or if a figure
+# is missing or was measured in another way.
 howlwriter benchmark compare --current output/evaluation/benchmark-results.json --reference baseline.json
 ```
 

@@ -119,3 +119,22 @@ def test_a_metric_that_crashes_gives_no_score(model, monkeypatch):
     assert summary["telemetry"]["raw_model"]["success_rate"] == 1.0
     [failure, *_] = summary["denominators"]["failures"]
     assert failure["reason"] == "The metric factuality could not be computed: division by zero"
+
+
+def test_a_metric_without_a_figure_does_not_change_the_mean(model):
+    """Only the second task has material to compare with. The first would once have added a made-up value."""
+    model(writer="The trial had 240 participants, and 9 of them left.")
+    cases = [
+        BenchmarkCase(id="without", task="Describe the trial."),
+        BenchmarkCase(id="with", task="Describe the trial.", metrics=["requirement_satisfaction"],
+                      source_corpus=[{"title": "The trial", "snippet": "The trial had 240 participants."}]),
+    ]
+
+    run = BenchmarkRunner(deterministic_only=True).run_suite(BenchmarkSuite(name="two", cases=cases), ["raw_model"])
+
+    without, with_material = (result.metric_scores["raw_model"] for result in run.case_results)
+    assert (without["factuality"].score, with_material["factuality"].score) == (None, 1.0)
+    figures = run.summary["metric_statistics"]["raw_model"]
+    assert (figures["factuality"]["mean"], figures["factuality"]["n"]) == (1.0, 1)
+    assert (figures["voice_fidelity"]["mean"], figures["meaning_preservation"]["mean"]) == (None, None)
+    assert run.summary["figures_to_check"] == {"raw_model": 3}  # 240 and 9 without material, 9 with it

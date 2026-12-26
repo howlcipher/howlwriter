@@ -6,6 +6,11 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* The factuality metric of the benchmark measures whole texts. It gave 0 to every text, because it counted each figure that the material does not contain as a contradiction. Now it compares the figures and the citations of a text with the material of its task, and the report also counts the figures that a person has to check.
+* `howlwriter benchmark validate` tests each metric itself. It called factuality calibrated without running it, and two other metrics without any test.
+* A benchmark metric that has nothing to measure has no figure. Values such as 0.5 for the voice of a text without a reference went into the means before.
+* "(EU)" or "(JNDI)" no longer counts as a citation in the benchmark. A text without any citation met the requirement of three sources.
+* `howlwriter benchmark compare` does not compare figures that the two runs measured in different ways.
 * A date in parentheses, such as `(December 2021)`, is no citation. A paper that contained one was `NEEDS_REVIEW`, because "December 2021" fits no source, and an assignment package was blocked.
 * The writer gets rules for a new text of its kind. It had only the rules for editing one, such as to follow a source that did not exist, and its texts said little. Now it is asked to name what it means and is sure of, and to use the form that helps the reader, such as a title, a table or a complete example. What it must not invent about the author stays forbidden, and an outline that already holds most of the text is handled as before. The effect has not been measured yet; `docs/evaluation.md` says why the brief had to change.
 * A paper without an outline no longer gets the heading "Comprehensive analysis", and its writer puts remarks about missing sources into the report, not into the paper.

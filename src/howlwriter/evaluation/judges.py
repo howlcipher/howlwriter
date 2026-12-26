@@ -116,8 +116,9 @@ class DeterministicJudge:
         # Randomize which is A and which is B to test blinding and position tracking
         cand_a, cand_b = _seats(cand_1, cand_2, seed)
 
-        score_a_req = req_eval.evaluate(case, cand_a).score
-        score_b_req = req_eval.evaluate(case, cand_b).score
+        # Without requirements neither text has a figure, and neither is ahead.
+        score_a_req = req_eval.evaluate(case, cand_a).score or 0.0
+        score_b_req = req_eval.evaluate(case, cand_b).score or 0.0
         score_a_qual = qual_eval.evaluate(case, cand_a).score
         score_b_qual = qual_eval.evaluate(case, cand_b).score
 

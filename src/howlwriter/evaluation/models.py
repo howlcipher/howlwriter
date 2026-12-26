@@ -14,11 +14,13 @@ Provides serializable domain representations for:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 import enum
 from typing import Any
 
 from howlwriter.domain.modes import WritingMode, parse_mode
 from howlwriter.domain.serialization import DataClassSerializationMixin
+from howlwriter.domain.source import Source
 
 
 class BaselineType(str, enum.Enum):
@@ -45,28 +47,6 @@ class EvaluatorHealth(str, enum.Enum):
     CALIBRATED = "CALIBRATED"
     PARTIALLY_CALIBRATED = "PARTIALLY_CALIBRATED"
     UNRELIABLE = "UNRELIABLE"
-
-
-class EntailmentVerdict(str, enum.Enum):
-    """Verdicts for semantic entailment and claim-evidence grounding."""
-
-    ENTAILED = "ENTAILED"
-    PARTIALLY_ENTAILED = "PARTIALLY_ENTAILED"
-    NOT_ENTAILED = "NOT_ENTAILED"
-    CONTRADICTED = "CONTRADICTED"
-    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
-    UNAVAILABLE = "UNAVAILABLE"
-
-
-@dataclass
-class EntailmentResult(DataClassSerializationMixin):
-    """Detailed result of semantic entailment evaluation for a single claim."""
-
-    verdict: EntailmentVerdict = EntailmentVerdict.UNAVAILABLE
-    confidence: float = 1.0
-    rationale: str = ""
-    extracted_claim: str = ""
-    matched_evidence: str = ""
 
 
 @dataclass
@@ -135,6 +115,23 @@ class BenchmarkCase(DataClassSerializationMixin):
     def resolved_mode(self) -> WritingMode:
         return parse_mode(self.mode)
 
+    def sources(self) -> list[Source]:
+        return [
+            Source(
+                id=f"S{number:03d}",
+                title=source.get("title", f"Source {number}"),
+                authors=source.get("authors", []),
+                publication_date=date(int(source["year"]), 1, 1) if source.get("year") else None,
+                url=source.get("url"),
+                doi=source.get("doi"),
+                publisher=source.get("publisher"),
+                retrieved_text=source.get("snippet", source.get("summary", "")),
+                relevance="DIRECT",
+                evidence_depth="FULL_TEXT",
+            )
+            for number, source in enumerate(self.source_corpus, start=1)
+        ]
+
 
 @dataclass
 class CandidateOutput(DataClassSerializationMixin):
@@ -160,7 +157,8 @@ class MetricScore(DataClassSerializationMixin):
     """Score on a specific evaluation dimension for one candidate."""
 
     metric_name: str
-    score: float = 0.0
+    #: None: there was nothing to measure, and `details["reason"]` says why.
+    score: float | None = 0.0
     details: dict[str, Any] = field(default_factory=dict)
     deterministic: bool = True
     metric_version: str = "v1"

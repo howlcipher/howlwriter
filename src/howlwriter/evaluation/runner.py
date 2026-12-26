@@ -87,7 +87,8 @@ class BenchmarkRunner:
                     if not cand.success:
                         continue
                     metric_scores[sys_id] = {}
-                    metrics_to_run = case.metrics if case.metrics else list(EVALUATORS.keys())
+                    # Factuality also lists the figures that a person should check, so every text gets it.
+                    metrics_to_run = dict.fromkeys([*(case.metrics or EVALUATORS), "factuality"])
                     for metric_name in metrics_to_run:
                         if metric_name == "structural_diversity":
                             continue  # Evaluated over batches
@@ -175,7 +176,9 @@ class BenchmarkRunner:
         for res in case_results:
             for s, metrics in res.metric_scores.items():
                 for m_name, m_score in metrics.items():
-                    metric_values_by_sys[s].setdefault(m_name, []).append(m_score.score)
+                    values = metric_values_by_sys[s].setdefault(m_name, [])
+                    if m_score.score is not None:
+                        values.append(m_score.score)
 
         metric_stats_by_sys: dict[str, dict[str, Any]] = {s: {} for s in systems}
         for s in systems:
@@ -301,6 +304,12 @@ class BenchmarkRunner:
             "token_multiplier": multiplier("total_tokens"),
         }
 
+        # No metric can say whether these figures are right.
+        new_figures = {
+            s: [len(scores["factuality"].details["new_figures"]) for res in case_results
+                if "factuality" in (scores := res.metric_scores.get(s, {}))] for s in systems
+        }
+
         # Structural diversity comparisons
         diversity_summary = {
             s: score.to_dict() for s, score in diversity_scores.items()
@@ -313,6 +322,7 @@ class BenchmarkRunner:
             "quality_metrics": {s: {m: v for m, v in metric_stats_by_sys[s].items() if m in QUALITY_METRIC_NAMES} for s in systems},
             "assurance_metrics": {s: {m: v for m, v in metric_stats_by_sys[s].items() if m in ASSURANCE_METRIC_NAMES} for s in systems},
             "metric_statistics": metric_stats_by_sys,
+            "figures_to_check": {s: sum(counts) if counts else None for s, counts in new_figures.items()},
             "pairwise_outcomes": pairwise_outcomes,
             "verdicts": verdicts,
             "telemetry": telemetry_by_sys,
