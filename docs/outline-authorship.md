@@ -28,6 +28,18 @@ Check yours before spending a run:
     howlwriter outline validate post.yaml
     howlwriter outline show post.yaml
 
+## Rules for the kind of text
+
+`mode` in the outline names the kind of text, such as `technical`, `professional` or
+`linkedin`. `--mode` outranks it. What the writer is told about that kind depends on how much
+is still to be written:
+
+- With freedom `HIGH` or `MEDIUM` it gets rules for writing: what the readers of such a text
+  need, which form helps them, and that a statement should name the mechanism, the version and
+  the condition it means. It may only add what it is sure of, and the report lists each fact.
+- With `LOW` or `MINIMAL` you have written most of the text. The writer gets the rules for
+  editing and adds as little as possible.
+
 ## Node kinds are not interchangeable
 
     nodes:
@@ -104,8 +116,9 @@ conversations, family events, education, timelines or metrics, and may not
 invent opinions and attribute them to you.
 
 Where developing a point would need a personal specific you did not supply, the
-writer reports a gap instead of filling it. Those gaps appear in the manifest.
-A convincing fabricated anecdote is the worst possible output: indistinguishable
+writer reports a gap instead of filling it. The report lists those gaps under
+"Only you can add", then every fact that the writer added from its own
+knowledge. Check them: HowlWriter has no evidence for them. A convincing fabricated anecdote is the worst possible output: indistinguishable
 from the real thing, and not something you can stand behind.
 
 ## Academic outlines

@@ -410,15 +410,21 @@ def start_generate_paper(req: GeneratePaperRequest) -> JobResponse:
                     ),
                 )
             )
-        elif si_status == "PASS_WITH_WARNINGS":
+        elif si_status == "NEEDS_REVIEW":
             review_reasons_list.append(
                 ReviewReasonDto(
                     category="SOURCE_INTEGRITY",
                     severity="warning",
-                    title=f"Source Integrity Warnings ({len(res.report.source_integrity_warnings)} notices)",
+                    title=f"Source Integrity Warnings ({res.report.source_integrity_warnings or 0} notices)",
                     explanation="Some source URLs or metadata had operational warnings (e.g. redirected or slow response).",
                 )
             )
+
+        # 8. What the models noticed: a missing source, a contradiction, a rejected edit
+        review_reasons_list += [
+            ReviewReasonDto(category="OTHER", severity="warning", title="Warning from the run", explanation=warning)
+            for warning in res.report.warnings
+        ]
 
         result_dto = AcademicResultDto(
             paper_text=res.final_document.text,

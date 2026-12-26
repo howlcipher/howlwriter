@@ -19,12 +19,12 @@ from howlwriter.domain.io import atomic_write_text
 from howlwriter.domain.modes import WritingMode, parse_mode
 from howlwriter.domain.outline import Outline
 from howlwriter.domain.source import Source
-from howlwriter.humanize.rewriter import _mode_specific_instructions
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import (
     NotConfiguredRole,
     WritingRole,
 )
+from howlwriter.outline.claims import facts_to_check, review_additions
 from howlwriter.outline.writer import OutlineWriter
 
 
@@ -101,12 +101,13 @@ def run(args: argparse.Namespace) -> int:
 
     if args.sources or mode is WritingMode.ACADEMIC:
         spec = AssignmentSpec(topic=args.prompt, target_words=args.target_words)
-        document = ModelAcademicWriter().draft_paper(spec, sources, config=ConfigLoader().load()).document
-        gaps = []
+        outline, gaps = None, []
+        draft = ModelAcademicWriter().draft_paper(spec, sources, config=ConfigLoader().load())
     else:
         outline = Outline(topic=args.prompt, mode=args.mode or "", target_words=args.target_words)
-        draft = OutlineWriter().draft(outline, mode_rules=_mode_specific_instructions(mode))
-        document, gaps = draft.document, draft.gaps
+        draft = OutlineWriter().draft(outline)
+        gaps = draft.gaps
+    document = draft.document
 
     if args.out:
         atomic_write_text(args.out, document.text)
@@ -116,6 +117,11 @@ def run(args: argparse.Namespace) -> int:
 
     for gap in gaps:
         print(f"note: only you can fill this gap: {gap}", file=sys.stderr)
+    for remark in draft.warnings:
+        print(f"warning: {remark}", file=sys.stderr)
+    added = [claim for claim in draft.added_claims if not (isinstance(claim, dict) and claim.get("source_id"))]
+    if facts := facts_to_check(review_additions(added, outline, research_backed=False)):
+        print("note: check these facts, which the model added:", *facts, sep="\n  - ", file=sys.stderr)
     problems = _unsupported_specifics(document, sources, args.prompt)
     for problem in problems:
         print(f"warning: {problem}", file=sys.stderr)

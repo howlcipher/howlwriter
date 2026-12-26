@@ -295,6 +295,7 @@ def run(args: argparse.Namespace) -> int:
             changes=list(humanize_res.changes),
             change_count=len(humanize_res.changes),
             actual_body_words=count_body_words(output_text, short_form=short_form),
+            warnings=list(humanize_res.warnings),
         )
         from howlwriter.evaluation.personal import attach_voice_match
 

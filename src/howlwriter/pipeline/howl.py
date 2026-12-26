@@ -64,7 +64,7 @@ from howlwriter.provenance.assemble import (
     save_provenance,
     summarize_outline,
 )
-from howlwriter.outline.claims import review_additions
+from howlwriter.outline.claims import facts_to_check, review_additions
 from howlwriter.outline.coverage import (
     CoverageReport,
     check_coverage,
@@ -131,10 +131,7 @@ def _draft_from_outline(
     writer and the humanizer look at a consistent plausible realization rather than
     static corpus-wide averages.
     """
-    from howlwriter.humanize.rewriter import (
-        _load_voice_profile,
-        _mode_specific_instructions,
-    )
+    from howlwriter.humanize.rewriter import _load_voice_profile
     from howlwriter.voice.application import render_profile
     from howlwriter.voice.realization import derive_structural_realization
 
@@ -161,8 +158,8 @@ def _draft_from_outline(
     )
     draft = OutlineWriter().draft(
         outline,
+        mode=mode,
         voice_block=voice_block,
-        mode_rules=_mode_specific_instructions(mode),
         run_id=run_id,
         cwd=_cwd_for(cwd),
         custom_backend=custom_backend,
@@ -358,6 +355,7 @@ def _run(
                 instruction=instruction,
             )
             candidate_document = humanize_res.document
+            provenance.warnings.extend(humanize_res.warnings)
             violations = preserved_violations(outline, candidate_document.text)
             structure_changed = bool(
                 realization
@@ -419,8 +417,18 @@ def _run(
                 final_document = safe_rewrite.document
                 changes.extend(safe_rewrite.changes)
 
+        claim_review = None
         if outline is not None:
             coverage_report = check_coverage(outline, final_document.text)
+            claim_review = review_additions(
+                provenance.added_claims,
+                outline,
+                # The general pipeline has no retrieval behind it, so an
+                # addition here cannot be checked against evidence. It is
+                # surfaced rather than allowed to block, and the academic
+                # pipeline -- which does have evidence -- decides differently.
+                research_backed=False,
+            )
 
         # 3. LINT: deterministic style rule check on transformed document
         lint_matches = LintEngine().run(final_document, config)
@@ -488,15 +496,15 @@ def _run(
         resolved_max_words: int | None = None
         wc_status: str | None = None
         if target_words is not None:
-            actual_words = count_body_words(final_document.text)
-            min_words, soft_max_words = calculate_word_tolerance(
+            min_words, resolved_max_words = calculate_word_tolerance(
                 target_words, word_tolerance_percent
             )
-            resolved_max_words = (
-                min(soft_max_words, max_words) if max_words is not None else soft_max_words
-            )
+        if max_words is not None:
+            resolved_max_words = min(max_words, resolved_max_words or max_words)
+        if resolved_max_words is not None:
+            actual_words = count_body_words(final_document.text)
             wc_status, _ = evaluate_word_count_bounds(
-                actual_words, min_words, resolved_max_words, target_words
+                actual_words, min_words or 0, resolved_max_words, target_words or resolved_max_words
             )
 
         # Determine final readiness status
@@ -555,8 +563,12 @@ def _run(
             target_words=target_words,
             min_words=min_words,
             max_words=resolved_max_words,
+            hard_max_words=max_words,
             actual_body_words=actual_words,
             word_count_status=wc_status,
+            warnings=list(provenance.warnings),
+            gaps=list(provenance.gaps),
+            facts_to_check=facts_to_check(claim_review) if claim_review else [],
         )
         from howlwriter.evaluation.personal import attach_voice_match
 
@@ -629,18 +641,9 @@ def _run(
             # Checked against the FINAL artifact, not the draft: an outline
             # guarantee that survives the writer and dies in the humanizer is
             # not a guarantee.
-            assert coverage_report is not None
+            assert coverage_report is not None and claim_review is not None
             provenance.coverage = coverage_report.to_dict()
             provenance.outline_summary = summarize_outline(outline)
-            claim_review = review_additions(
-                provenance.added_claims,
-                outline,
-                # The general pipeline has no retrieval behind it, so an
-                # addition here cannot be checked against evidence. It is
-                # surfaced rather than allowed to block, and the academic
-                # pipeline -- which does have evidence -- decides differently.
-                research_backed=False,
-            )
             provenance.review["model_additions"] = claim_review.to_dict()
             provenance.warnings.extend(claim_review.notes)
             provenance.contribution = build_contribution(

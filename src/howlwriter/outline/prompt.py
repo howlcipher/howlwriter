@@ -70,7 +70,9 @@ _FREEDOM_GUIDANCE = {
     ),
     GenerationFreedom.MEDIUM: (
         "The user fixed the structure and the points. Write the prose, but the "
-        "argument and its order are theirs, not suggestions to improve on."
+        "argument and its order are theirs, not suggestions to improve on. The "
+        "points say what must be in the text, not everything that belongs to "
+        "them: add the facts and the reasons that a reader needs."
     ),
     GenerationFreedom.LOW: (
         "The user supplied most of the substance. Your job is connective prose, "

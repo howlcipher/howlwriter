@@ -17,7 +17,7 @@ from howlwriter.evaluation.baselines import (
 )
 from howlwriter.evaluation.fixtures import load_all_cases
 from howlwriter.evaluation.models import BenchmarkCase
-from howlwriter.humanize.rewriter import _mode_specific_instructions
+from howlwriter.outline.writing_rules import _KINDS
 
 
 def test_build_raw_prompt():
@@ -184,12 +184,14 @@ def test_the_kind_of_text_decides_what_the_writer_is_told(model, case):
     prompt, mode = stand_in.requests[0].prompt, case.resolved_mode()
     paper = mode is WritingMode.ACADEMIC or bool(case.source_corpus)
     assert ("academic research paper" in prompt) == paper
+    low, high = case.requirements["min_words"], case.requirements["max_words"]
     if paper:
-        low, high = case.requirements["min_words"], case.requirements["max_words"]
         assert f"(Allowed range: {low} to {high} words)" in prompt
     else:
-        assert _mode_specific_instructions(mode).strip() in prompt
-        assert f"HARD MAXIMUM: {case.requirements['max_words']} words" in prompt
+        assert _KINDS[mode] in prompt
+        # As the strong prompt puts it. An aim in the middle of the range gave shorter texts.
+        assert f"Length: between {low} and {high} words." in prompt and "TARGET LENGTH" not in prompt
+        assert f"HARD MAXIMUM: {high} words" in prompt
 
 
 @every_case

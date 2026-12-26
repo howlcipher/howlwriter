@@ -146,3 +146,13 @@ def test_the_report_says_what_the_check_of_the_meaning_found():
         text = WritingReport(
             meaning_preservation="FLAGGED", semantic_meaning_status=semantic, meaning_findings=findings).render_text()
         assert '    - "0" is gone.\n' in text and '    - "9" is gone.\n    ... 2 more\n' in text
+
+
+def test_the_report_lists_every_remark_of_the_models():
+    """A list that is cut off would hide a fact that nobody checked."""
+    facts = [f"Fact {n}." for n in range(30)]
+    text = WritingReport(warnings=["One\n  warning."], gaps=["The date."], facts_to_check=facts).render_text()
+
+    assert "\nWarnings:\n  - One warning.\n\nOnly you can add:\n  - The date.\n\n" in text
+    assert text.count("\n  - Fact ") == 30 and text.endswith("  - Fact 29.\n\nSTATUS: NEEDS_REVIEW")
+    assert "Only you" not in (empty := WritingReport().render_text()) and "Warnings:" not in empty

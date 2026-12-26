@@ -41,6 +41,13 @@ What can be counted without a judge:
 
 **How it ran.** Claude Opus 5.6 wrote every text (Claude Code 2.1.358, without tools and personal instructions). Gemini 4 Neon High judged (Antigravity 1.6.4) and also did HowlWriter's own meaning review. There were 77 calls, and none failed. HowlWriter was at `09c2785` with HowlPlane `4ba3e71`. It was Candidate A in every second comparison, and A and B won equally often. The report gives a factuality of 0 to every system. That figure cannot be used: the metric is made for single statements and fails on whole texts.
 
+**What has changed since.** None of it has been measured yet.
+- The writer of a new text gets rules for its kind of text: what its readers need, which form helps them, and that it should name the mechanism, the version, and the condition it means. The report lists every fact that it adds, for the author to check.
+- `--instruction` reaches the editing step, and code keeps its indentation. In the run, the example in the webhook text had lost it.
+- HowlWriter was told the middle of the allowed length and the maximum, the careful prompt the range. Its texts used 57% of the range and those of the careful prompt 89% (medians). Both are now told the range. A paper still aims below the middle, which is on purpose.
+
+These changes were made after reading the reasons for these 11 tasks. A fair second run needs others, such as the 25 tasks of the benchmark that have not been run yet.
+
 ---
 
 ## 1. Baselines & Fairness Rules
