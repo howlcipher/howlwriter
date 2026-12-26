@@ -25,10 +25,13 @@ class Model:
     def execute(self, request, custom_backend=None):
         self.requests.append(request)
         text = self.answers.get(request.role)
+        # As HowlPlane says it: a review is independent if it avoided another provider.
+        independence = {None: "NOT_REVIEWED", "claude": "SAME_PROVIDER"}
         return RoleExecutionResult(
             domain=request.domain, role=request.role, provider="claude", model="m-1",
             success=text is not None, raw_output=text or "",
             structured_output=extract_structured_output(text or ""),
+            independence_status=independence.get(request.avoid_provider, "INDEPENDENT"),
             error_message=None if text is not None else "Provider timed out after 300s",
             metadata={"token_usage": {"total_tokens": self.tokens}} if self.tokens else {},
         )

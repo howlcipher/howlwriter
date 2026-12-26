@@ -785,19 +785,12 @@ def _run_academic_pipeline(
                 consistency_res.fallback_record.independence_status
             )
         else:
-            reviewed_provider = humanizer_provider or writer_provider
+            reviewer, author = consistency_res.provider, humanizer_provider or writer_provider
             consistency_indep = (
-                "INDEPENDENT_PROVIDER"
-                if (
-                    reviewed_provider
-                    and consistency_res.provider
-                    and reviewed_provider != consistency_res.provider
-                )
-                else (
-                    "SAME_PROVIDER"
-                    if reviewed_provider and consistency_res.provider
-                    else "UNKNOWN"
-                )
+                "NO_REVIEWER" if not reviewer
+                else "UNKNOWN" if not author
+                else "SAME_PROVIDER" if reviewer == author
+                else "INDEPENDENT_PROVIDER"
             )
         provenance.reviewer_independence_by_stage["consistency_review"] = consistency_indep
     else:

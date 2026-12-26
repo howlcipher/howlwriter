@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
+from howlwriter.redpen.critic import RedPenFinding
+
 
 # Document Models
 class OpenDocumentRequest(BaseModel):
@@ -66,22 +68,10 @@ class LintResponse(BaseModel):
 class RedPenRequest(BaseModel):
     text: str
     title: Optional[str] = None
-    claims: list[dict[str, Any]] = Field(default_factory=list)
-
-
-class RedPenFindingDto(BaseModel):
-    finding: str
-    reason: str
-    recommendation: str
-    category: str
-    severity: str
-    location: Optional[str] = None
-    paragraph_index: Optional[int] = None
-    snippet: Optional[str] = None
 
 
 class RedPenResponse(BaseModel):
-    findings: list[RedPenFindingDto]
+    findings: list[RedPenFinding]
     total_count: int
 
 
@@ -90,6 +80,8 @@ class HumanizeRequest(BaseModel):
     text: str
     title: Optional[str] = None
     mode: Optional[str] = "general"
+    #: What the author wants changed, such as "shorten to 90 words". It needs a model.
+    instruction: Optional[str] = None
     deterministic_only: bool = False
     apply_safe_rewrites: bool = False
     config_path: Optional[str] = None
@@ -117,7 +109,7 @@ class HumanizeResponse(BaseModel):
     provider: Optional[str] = None
     model: Optional[str] = None
     duration_seconds: float = 0.0
-    independence_status: str = "INDEPENDENT"
+    independence_status: str = "NOT_REVIEWED"
     lint_before: list[RuleMatchDto] = Field(default_factory=list)
     lint_after: list[RuleMatchDto] = Field(default_factory=list)
     lint_before_count: int = 0
@@ -126,6 +118,9 @@ class HumanizeResponse(BaseModel):
     ai_style_warnings_count: int = 0
     meaning_preservation_status: str = "PASS"
     semantic_meaning_status: Optional[str] = None
+    #: What the comparison of the two texts found, by the fixed rules and by the model that reviewed.
+    meaning_findings: list[str] = Field(default_factory=list)
+    meaning_reviewer_provider: Optional[str] = None
     mode: Optional[str] = None
     change_count: int = 0
     run_id: str
@@ -137,6 +132,8 @@ class HowlPipelineRequest(BaseModel):
     text: str
     title: Optional[str] = None
     mode: Optional[str] = "general"
+    #: What the author wants changed, such as "shorten to 90 words". It needs a model.
+    instruction: Optional[str] = None
     deterministic_only: bool = False
     apply_safe_rewrites: bool = False
     config_path: Optional[str] = None
@@ -152,7 +149,7 @@ class HowlPipelineResponse(BaseModel):
     original_text: str
     final_text: str
     lint_matches: list[RuleMatchDto]
-    red_pen_findings: list[RedPenFindingDto]
+    red_pen_findings: list[RedPenFinding]
     meaning_preservation: str
     semantic_meaning_status: Optional[str] = None
     status: str

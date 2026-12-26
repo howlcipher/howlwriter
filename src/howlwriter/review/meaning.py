@@ -663,14 +663,13 @@ rationale: "<summary explanation of verdict>"
                 differences=[
                     MeaningDiff(
                         kind="reviewer_failure",
-                        description=f"Meaning reviewer failed: {err}",
+                        description=f"The review of the meaning by {result.provider} failed: {err}",
                     )
                 ],
                 rationale=f"Reviewer execution failed: {err}",
-                provider=result.provider,
-                model=result.model,
+                # No provider: the reports name it as the reviewer, and nobody compared the texts.
                 duration_seconds=result.duration_seconds,
-                independence_status=result.independence_status,
+                independence_status="NOT_REVIEWED",
                 metadata=result.metadata,
                 fallback_record=fallback_rec,
             )

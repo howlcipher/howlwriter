@@ -77,11 +77,11 @@ export const api = {
     return handleResponse<LintResponse>(res);
   },
 
-  async runRedPen(text: string, title?: string, claims: any[] = []): Promise<RedPenResponse> {
+  async runRedPen(text: string, title?: string): Promise<RedPenResponse> {
     const res = await apiFetch(`${API_BASE}/redpen`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, title, claims }),
+      body: JSON.stringify({ text, title }),
     });
     return handleResponse<RedPenResponse>(res);
   },
@@ -92,6 +92,7 @@ export const api = {
     mode?: string;
     deterministic_only?: boolean;
     apply_safe_rewrites?: boolean;
+    instruction?: string;
     voice_profile?: string;
   }): Promise<HumanizeResponse> {
     const res = await apiFetch(`${API_BASE}/humanize`, {
@@ -108,6 +109,7 @@ export const api = {
     mode?: string;
     deterministic_only?: boolean;
     apply_safe_rewrites?: boolean;
+    instruction?: string;
     voice_profile?: string;
   }): Promise<HowlPipelineResponse> {
     const res = await apiFetch(`${API_BASE}/howl`, {

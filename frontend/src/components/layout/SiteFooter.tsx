@@ -26,7 +26,7 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
     <footer className="site-footer">
       <div className="status-indicator">
         <span className="status-dot" />
-        <span>HOWLWRITER LOCAL // 127.0.0.1:8765</span>
+        <span>HOWLWRITER LOCAL // {window.location.host}</span>
         <span style={{ color: 'var(--howl-cyan)' }}>•</span>
         <span>WORDS: {wordCount}</span>
         {activeFilePath && (
@@ -59,7 +59,7 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: 'var(--text-dim)', fontSize: '0.72rem' }}>
           <ShieldCheck size={13} color="var(--howl-cyan)" />
-          <span>LOCAL & PRIVACY PRESERVED (NO CLOUD SYNC)</span>
+          <span>NO CLOUD SYNC</span>
         </div>
       </div>
     </footer>

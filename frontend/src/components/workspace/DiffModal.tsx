@@ -1,44 +1,47 @@
 import React from 'react';
 import { X, Check, Copy, ArrowRight, Columns, AlignJustify } from 'lucide-react';
-import { ChangeRecord, HumanizeResponse } from '../../types';
+import { isIndependent, pointsToCheck, whoCompared } from '../../api/edits';
+import { ChangeRecord, EditResult } from '../../types';
 
 interface DiffModalProps {
   isOpen: boolean;
   onClose: () => void;
-  humanizeResult: HumanizeResponse | null;
-  onAccept: (transformedText: string) => void;
+  edit: EditResult | null;
+  onAccept: (edit: EditResult) => void;
 }
 
 export const DiffModal: React.FC<DiffModalProps> = ({
   isOpen,
   onClose,
-  humanizeResult,
+  edit,
   onAccept,
 }) => {
   const [viewMode, setViewMode] = React.useState<'split' | 'unified'>('split');
   const [copied, setCopied] = React.useState(false);
 
-  if (!isOpen || !humanizeResult) return null;
+  if (!isOpen || !edit) return null;
 
   const copyTransformed = () => {
-    navigator.clipboard.writeText(humanizeResult.transformed_text);
+    navigator.clipboard.writeText(edit.transformed_text);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
 
-  const isReady = humanizeResult.status === 'READY';
-  const meaningPass = humanizeResult.meaning_preservation_status === 'PASS';
-  const reviewerProvider = humanizeResult.model || humanizeResult.provider || 'independent_semantic_reviewer';
-  const hasChanges = (humanizeResult.change_count || humanizeResult.changes.length) > 0;
-  const lintBefore = humanizeResult.lint_before_count ?? humanizeResult.lint_before.length;
-  const lintAfter = humanizeResult.lint_after_count ?? humanizeResult.lint_after.length;
+  const isReady = edit.status === 'READY';
+  const rulesPass = edit.meaning_preservation_status === 'PASS';
+  const hasChanges = edit.transformed_text !== edit.original_text;
+  const points = pointsToCheck(edit);
+  const styleFindings = [
+    ...edit.lint_after.map((match) => match.message),
+    ...(edit.red_pen_findings ?? []).map((finding) => `"${finding.quoted_text}" ${finding.reason}`),
+  ];
 
   return (
     <div className="modal-overlay">
       <div className="modal-card" style={{ width: '920px' }}>
         <div className="modal-header">
           <div className="modal-title">
-            HUMANIZE REVIEW // DIFF & ADVERSARIAL SEMANTIC VERIFICATION
+            REVIEW THE EDITED TEXT
           </div>
           <button type="button" className="btn-drawer-close" onClick={onClose}>
             <X size={14} /> [CLOSE]
@@ -49,28 +52,30 @@ export const DiffModal: React.FC<DiffModalProps> = ({
         <div style={{ padding: '0.65rem 1.25rem', background: 'var(--bg-surface)', borderBottom: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
             <span className={`chip ${isReady ? 'chip-pass' : 'chip-require'}`} style={{ fontSize: '0.8rem' }}>
-              STATUS: {humanizeResult.status}
+              STATUS: {edit.status}
             </span>
             <span className="chip chip-neutral" style={{ fontSize: '0.75rem' }}>
-              MODE: {humanizeResult.mode || 'article'}
+              MODE: {edit.mode || 'article'}
             </span>
             <span className="chip chip-neutral" style={{ fontSize: '0.75rem' }}>
-              CHANGES: {humanizeResult.change_count ?? humanizeResult.changes.length}
+              CHANGES: {edit.change_count ?? edit.changes.length}
             </span>
-            <span className={`chip ${meaningPass ? 'chip-pass' : 'chip-fail'}`}>
-              SEMANTIC VERDICT: {humanizeResult.meaning_preservation_status}
+            <span className={`chip ${rulesPass ? 'chip-pass' : 'chip-fail'}`}>
+              FIXED RULES: {edit.meaning_preservation_status}
             </span>
-            {humanizeResult.semantic_meaning_status && (
-              <span className={`chip ${humanizeResult.semantic_meaning_status === 'PASS' ? 'chip-pass' : 'chip-amber'}`}>
-                SEMANTIC REVIEW: {humanizeResult.semantic_meaning_status}
+            <span className={`chip ${edit.semantic_meaning_status === 'PASS' ? 'chip-pass' : 'chip-amber'}`}>
+              REVIEW BY A MODEL: {edit.meaning_reviewer_provider ? edit.semantic_meaning_status : 'NONE'}
+            </span>
+            {edit.meaning_reviewer_provider && (
+              <span className={`chip ${isIndependent(edit.independence_status) ? 'chip-pass' : 'chip-amber'}`}>
+                REVIEWER: {edit.meaning_reviewer_provider}
               </span>
             )}
-            <span className={`chip ${humanizeResult.independence_status === 'INDEPENDENT' ? 'chip-pass' : 'chip-amber'}`}>
-              INDEPENDENCE: {humanizeResult.independence_status}
-            </span>
-            <span className="chip chip-neutral" style={{ fontSize: '0.75rem' }}>
-              REVIEWER: {reviewerProvider}
-            </span>
+            {edit.provider && (
+              <span className="chip chip-neutral" style={{ fontSize: '0.75rem' }}>
+                WRITTEN BY: {edit.model || edit.provider}
+              </span>
+            )}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -94,43 +99,62 @@ export const DiffModal: React.FC<DiffModalProps> = ({
         </div>
 
         <div className="modal-body">
-          {/* Adversarial Review Notice */}
           <div style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-subtle)', padding: '0.6rem 0.85rem', marginBottom: '0.75rem', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-            <strong>Adversarial Review Judgment:</strong> Semantic verification is performed by an independent model reviewer ({reviewerProvider}) to falsify meaning drift. Reviewer judgments represent rigorous automated scrutiny rather than unquestionable truth.
+            {whoCompared(edit)}
           </div>
+
+          {points.length > 0 && (
+            <div data-testid="points-to-check" style={{ background: 'var(--bg-surface)', border: '1px solid var(--color-amber)', borderLeft: '4px solid var(--color-amber)', padding: '0.65rem 0.85rem', marginBottom: '0.75rem', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+              <strong>CHECK BEFORE YOU ACCEPT</strong>
+              <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.1rem' }}>
+                {points.map((point, index) => <li key={index}>{point}</li>)}
+              </ul>
+            </div>
+          )}
 
           {/* Lint Improvement Comparison */}
           <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', padding: '0.65rem 0.85rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
             <div style={{ fontSize: '0.8rem', fontFamily: 'var(--font-mono)' }}>
-              <strong>LINT BEFORE:</strong> {lintBefore} warnings
+              <strong>LINT BEFORE:</strong> {edit.lint_before_count} warnings
             </div>
             <ArrowRight size={14} color="var(--color-cyan)" />
             <div style={{ fontSize: '0.8rem', fontFamily: 'var(--font-mono)', color: 'var(--color-cyan)' }}>
-              <strong>LINT AFTER:</strong> {lintAfter} warnings
+              <strong>LINT AFTER:</strong> {edit.lint_after_count} warnings
             </div>
             <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
-              RUN ID: {humanizeResult.run_id} ({humanizeResult.duration_seconds.toFixed(2)}s)
+              RUN ID: {edit.run_id} ({edit.duration_seconds.toFixed(2)}s)
             </div>
           </div>
+
+          {styleFindings.length > 0 && (
+            <details style={{ marginBottom: '1rem', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+              <summary style={{ cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: '0.75rem', fontWeight: 700 }}>
+                LINT AND RED PEN FINDINGS IN THE EDITED TEXT ({styleFindings.length})
+              </summary>
+              <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.1rem' }}>
+                {styleFindings.map((finding, index) => <li key={index}>{finding}</li>)}
+              </ul>
+            </details>
+          )}
 
           {/* Rationale / Changes Description */}
           {!hasChanges && (
             <div style={{ marginBottom: '1rem', padding: '0.6rem 0.85rem', background: 'var(--bg-surface)', border: '1px solid var(--color-cyan)', borderRadius: '2px', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-              <strong>No changes needed.</strong> The text was already judged natural enough to leave alone.
+              <strong>Nothing was changed.</strong> The new text is the same as yours.
             </div>
           )}
-          {humanizeResult.rationale && hasChanges && (
+          {edit.rationale && hasChanges && (
             <div style={{ marginBottom: '1rem', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-              <strong>Transformation Strategy:</strong> {humanizeResult.rationale}
+              <strong>Transformation Strategy:</strong> {edit.rationale}
             </div>
           )}
-          {hasChanges && humanizeResult.changes.length > 0 && (
+          {hasChanges && edit.changes.length > 0 && (
             <div style={{ marginBottom: '1rem' }}>
               <div style={{ fontSize: '0.75rem', fontWeight: 700, fontFamily: 'var(--font-mono)', marginBottom: '0.35rem', color: 'var(--text-secondary)' }}>
                 CHANGE REASONS
               </div>
               <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                {humanizeResult.changes.map((c: ChangeRecord, idx: number) => (
+                {edit.changes.map((c: ChangeRecord, idx: number) => (
                   <li key={idx}>
                     {c.reason ? `[${c.reason}] ` : ''}
                     {c.description}
@@ -149,16 +173,16 @@ export const DiffModal: React.FC<DiffModalProps> = ({
                     ORIGINAL DRAFT
                   </div>
                   <div className="diff-pane" style={{ borderTop: 'none' }}>
-                    {humanizeResult.original_text}
+                    {edit.original_text}
                   </div>
                 </div>
 
                 <div>
                   <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', fontWeight: 700, padding: '0.3rem 0.5rem', background: 'var(--bg-header-band)', color: 'var(--howl-cyan)' }}>
-                    HUMANIZED PROSE
+                    EDITED TEXT
                   </div>
                   <div className="diff-pane" style={{ borderTop: 'none', borderLeft: '2px solid var(--color-cyan)' }}>
-                    {humanizeResult.transformed_text}
+                    {edit.transformed_text}
                   </div>
                 </div>
               </div>
@@ -168,7 +192,7 @@ export const DiffModal: React.FC<DiffModalProps> = ({
                   TRANSFORMED RESULT
                 </div>
                 <div className="diff-pane" style={{ borderTop: 'none' }}>
-                  {humanizeResult.transformed_text}
+                  {edit.transformed_text}
                 </div>
               </div>
             )}
@@ -195,7 +219,7 @@ export const DiffModal: React.FC<DiffModalProps> = ({
             type="button"
             className="btn-tech btn-tech-success"
             onClick={() => {
-              onAccept(humanizeResult.transformed_text);
+              onAccept(edit);
               onClose();
             }}
           >

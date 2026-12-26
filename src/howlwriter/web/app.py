@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from http import HTTPStatus
+import logging
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -31,6 +32,9 @@ from howlwriter.web.routes.projects import router as projects_router
 from howlwriter.web.routes.publishing import router as publishing_router
 from howlwriter.web.routes.voices import router as voices_router
 from howlwriter.web.routes.voice_intelligence import router as voice_intel_router
+
+
+logger = logging.getLogger(__name__)
 
 
 async def _model_choice(request: Request) -> None:
@@ -108,6 +112,17 @@ def create_app(
     @app.exception_handler(PathNotAllowed)
     async def _path_refused(request: Request, error: PathNotAllowed) -> JSONResponse:
         return JSONResponse(status_code=403, content={"code": "path_not_allowed", "detail": str(error)})
+
+    @app.exception_handler(ValueError)
+    @app.exception_handler(RuntimeError)
+    async def _say_what_is_wrong(request: Request, error: ValueError | RuntimeError) -> JSONResponse:
+        # As on the command line: the text is too long, or the provider did not answer in time.
+        logger.warning("%s %s failed", request.method, request.url.path, exc_info=error)
+        wrong_input = isinstance(error, ValueError)
+        return JSONResponse(
+            status_code=400 if wrong_input else 502,
+            content={"code": "invalid_input" if wrong_input else "step_failed", "detail": str(error)},
+        )
 
     # No CORS: the page is same-origin (served by `ui`, or proxied by the Vite dev server), so no
     # other origin gets to read responses or send the owner headers from a browser.

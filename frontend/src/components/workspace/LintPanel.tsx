@@ -76,7 +76,7 @@ export const LintPanel: React.FC<LintPanelProps> = ({ lintResult, onClear }) => 
           <div style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--color-cyan)' }}>
             <CheckCircle size={24} style={{ margin: '0 auto 0.5rem', display: 'block' }} />
             <div style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>CLEAN // NO RULE MATCHES</div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Prose passes all deterministic style and vocabulary filters.</div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>No banned words and no patterns that sound generated.</div>
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>

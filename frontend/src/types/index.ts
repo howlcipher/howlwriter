@@ -40,14 +40,12 @@ export interface LintResponse {
 }
 
 export interface RedPenFinding {
-  finding: string;
+  id: string;
+  paragraph_index: number;
+  sentence_index: number;
+  quoted_text: string;
   reason: string;
-  recommendation: string;
-  category: string;
-  severity: string;
-  location?: string | null;
-  paragraph_index?: number | null;
-  snippet?: string | null;
+  recommendation: 'delete' | 'revise' | 'flag';
 }
 
 export interface RedPenResponse {
@@ -80,10 +78,19 @@ export interface HumanizeResponse {
   ai_style_warnings_count: number;
   meaning_preservation_status: string;
   semantic_meaning_status?: string | null;
+  /** What the comparison of the two texts found. */
+  meaning_findings: string[];
+  /** The provider that compared the two texts. Empty if none did, or if its review failed. */
+  meaning_reviewer_provider?: string | null;
   mode?: string | null;
   change_count: number;
   run_id: string;
   status: string;
+}
+
+/** An edited text that waits for the author: from Humanize, or from the full pipeline with its Red Pen findings. */
+export interface EditResult extends HumanizeResponse {
+  red_pen_findings?: RedPenFinding[];
 }
 
 export interface HowlPipelineResponse {

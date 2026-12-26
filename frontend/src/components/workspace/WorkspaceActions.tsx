@@ -9,6 +9,8 @@ interface WorkspaceActionsProps {
   onSave: () => void;
   onOpen: () => void;
   onNew: () => void;
+  instruction: string;
+  setInstruction: (instruction: string) => void;
   isLoading: boolean;
   loadingAction: string;
 }
@@ -21,10 +23,13 @@ export const WorkspaceActions: React.FC<WorkspaceActionsProps> = ({
   onSave,
   onOpen,
   onNew,
+  instruction,
+  setInstruction,
   isLoading,
   loadingAction,
 }) => {
   return (
+    <>
     <div className="action-bar" style={{ borderRadius: '0', borderBottom: '1px solid var(--border-medium)' }}>
       <div className="action-bar-group">
         <button
@@ -112,5 +117,20 @@ export const WorkspaceActions: React.FC<WorkspaceActionsProps> = ({
         </button>
       </div>
     </div>
+    <div className="action-bar">
+      <label htmlFor="instruction" style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', marginRight: '0.75rem' }}>
+        WHAT TO CHANGE
+      </label>
+      <input
+        id="instruction"
+        type="text"
+        className="form-input"
+        value={instruction}
+        onChange={(e) => setInstruction(e.target.value)}
+        placeholder="Optional, for Humanize and Howl: shorten to 90 words, active voice"
+        style={{ flex: 1, padding: '0.3rem 0.5rem' }}
+      />
+    </div>
+    </>
   );
 };

@@ -26,11 +26,12 @@ import { StartScreen } from './components/dialogs/StartScreen';
 import { OpenFileModal } from './components/dialogs/OpenFileModal';
 import { ModelPickerModal } from './components/dialogs/ModelPickerModal';
 import { api } from './api/client';
+import { howlAsEdit } from './api/edits';
 import {
   AcademicResult,
   AssignmentSpec,
   DocumentData,
-  HumanizeResponse,
+  EditResult,
   JobResponse,
   LintResponse,
   RedPenResponse,
@@ -44,6 +45,9 @@ const INITIAL_TEXT = `# Surface Code Topologies and Quantum Error Correction
 In conclusion, it is important to delve into the intricate tapestry of quantum error correction. Definitively speaking, modern topological stabilizer codes provide robust fault tolerance against decoherence and environmental noise.
 
 We must delve into how syndrome measurement cycles preserve logical qubits without measuring the underlying superposition state.`;
+
+/** A result with the text it belongs to. Once the author changes the text, it says nothing about the new one. */
+type Checked<T> = T & { text: string };
 
 const DEFAULT_SPEC: AssignmentSpec = {
   title: 'Quantum Error Correction in Surface Codes: Syndromes and Fault Tolerance',
@@ -95,9 +99,10 @@ export const App: React.FC = () => {
   const [isActionLoading, setIsActionLoading] = React.useState(false);
   const [loadingActionName, setLoadingActionName] = React.useState('');
 
-  const [lintResult, setLintResult] = React.useState<LintResponse | null>(null);
-  const [redPenResult, setRedPenResult] = React.useState<RedPenResponse | null>(null);
-  const [humanizeResult, setHumanizeResult] = React.useState<HumanizeResponse | null>(null);
+  const [lintResult, setLintResult] = React.useState<Checked<LintResponse> | null>(null);
+  const [redPenResult, setRedPenResult] = React.useState<Checked<RedPenResponse> | null>(null);
+  const [instruction, setInstruction] = React.useState('');
+  const [editResult, setEditResult] = React.useState<EditResult | null>(null);
   const [workspaceRightTab, setWorkspaceRightTab] = React.useState<'lint' | 'redpen'>('lint');
 
   // Academic Surface State
@@ -125,7 +130,7 @@ export const App: React.FC = () => {
     setLoadingActionName('Linting');
     try {
       const res = await api.runLint(content, title);
-      setLintResult(res);
+      setLintResult({ ...res, text: content });
       setWorkspaceRightTab('lint');
     } catch (err: any) {
       alert(`Lint Error: ${err.message}`);
@@ -139,13 +144,39 @@ export const App: React.FC = () => {
     setLoadingActionName('Red Pen Critique');
     try {
       const res = await api.runRedPen(content, title);
-      setRedPenResult(res);
+      setRedPenResult({ ...res, text: content });
       setWorkspaceRightTab('redpen');
     } catch (err: any) {
       alert(`Red Pen Error: ${err.message}`);
     } finally {
       setIsActionLoading(false);
     }
+  };
+
+  const reviewEdit = (edit: EditResult) => {
+    setEditResult(edit);
+    setCurrentRunId(edit.run_id);
+    setIsDiffOpen(true);
+  };
+
+  const handleAcceptEdit = (edit: EditResult) => {
+    const text = edit.transformed_text;
+    setContent(text);
+    setIsDirty(true);
+    setInstruction('');
+    setLintResult({
+      text,
+      matches: edit.lint_after,
+      banned_words_count: edit.banned_words_count,
+      ai_style_warnings_count: edit.ai_style_warnings_count,
+      total_count: edit.lint_after.length,
+    });
+    // Findings of another run describe the old text.
+    setRedPenResult(
+      edit.red_pen_findings
+        ? { text, findings: edit.red_pen_findings, total_count: edit.red_pen_findings.length }
+        : null
+    );
   };
 
   const handleHumanize = async () => {
@@ -158,10 +189,9 @@ export const App: React.FC = () => {
         mode,
         deterministic_only: false,
         apply_safe_rewrites: true,
+        instruction: instruction.trim() || undefined,
       });
-      setHumanizeResult(res);
-      setCurrentRunId(res.run_id);
-      setIsDiffOpen(true);
+      reviewEdit(res);
     } catch (err: any) {
       alert(`Humanize Error: ${err.message}`);
     } finally {
@@ -178,20 +208,9 @@ export const App: React.FC = () => {
         title,
         mode,
         deterministic_only: false,
+        instruction: instruction.trim() || undefined,
       });
-      setContent(res.final_text);
-      setCurrentRunId(res.run_id);
-      setLintResult({
-        matches: res.lint_matches,
-        banned_words_count: res.lint_matches.filter((m) => m.rule_code.includes('BANNED')).length,
-        ai_style_warnings_count: res.lint_matches.filter((m) => !m.rule_code.includes('BANNED')).length,
-        total_count: res.lint_matches.length,
-      });
-      setRedPenResult({
-        findings: res.red_pen_findings,
-        total_count: res.red_pen_findings.length,
-      });
-      alert(`Pipeline complete! Run ID: ${res.run_id} (Status: ${res.status})`);
+      reviewEdit(howlAsEdit(res));
     } catch (err: any) {
       alert(`Howl Pipeline Error: ${err.message}`);
     } finally {
@@ -230,6 +249,8 @@ export const App: React.FC = () => {
     setIsDirty(false);
     setLintResult(null);
     setRedPenResult(null);
+    setEditResult(null);
+    setInstruction('');
   };
 
   const handleNewDoc = () => {
@@ -240,6 +261,8 @@ export const App: React.FC = () => {
     setIsDirty(false);
     setLintResult(null);
     setRedPenResult(null);
+    setEditResult(null);
+    setInstruction('');
   };
 
   // Academic Pipeline Operations
@@ -324,6 +347,8 @@ export const App: React.FC = () => {
                 onSave={handleSave}
                 onOpen={() => setIsOpenFileOpen(true)}
                 onNew={handleNewDoc}
+                instruction={instruction}
+                setInstruction={setInstruction}
                 isLoading={isActionLoading}
                 loadingAction={loadingActionName}
               />
@@ -335,19 +360,17 @@ export const App: React.FC = () => {
                 mode={mode}
                 setMode={setMode}
                 isDirty={isDirty}
+                isBusy={isActionLoading}
                 activeFilePath={activeFilePath}
               />
             </div>
 
             <div className="workspace-sidebar">
-              {/* Readiness Explanation if linted */}
-              {lintResult && (
+              {lintResult?.text === content && (
                 <ReadinessExplanation
-                  status={lintResult.total_count === 0 ? 'READY' : 'NEEDS_REVIEW'}
-                  meaningPreservation={humanizeResult?.meaning_preservation_status || 'PASS'}
-                  bannedWordsCount={lintResult.banned_words_count}
-                  aiStyleCount={lintResult.ai_style_warnings_count}
-                  redPenFindingsCount={redPenResult?.total_count || 0}
+                  lint={lintResult}
+                  edit={editResult?.transformed_text === content ? editResult : null}
+                  redPenFindingsCount={redPenResult?.text === content ? redPenResult.total_count : 0}
                 />
               )}
 
@@ -535,11 +558,8 @@ export const App: React.FC = () => {
       <DiffModal
         isOpen={isDiffOpen}
         onClose={() => setIsDiffOpen(false)}
-        humanizeResult={humanizeResult}
-        onAccept={(transformed) => {
-          setContent(transformed);
-          setIsDirty(true);
-        }}
+        edit={editResult}
+        onAccept={handleAcceptEdit}
       />
 
       <SourceDetailModal

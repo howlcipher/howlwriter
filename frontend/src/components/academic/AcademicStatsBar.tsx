@@ -1,4 +1,5 @@
 import React from 'react';
+import { isIndependent } from '../../api/edits';
 import { AcademicResult } from '../../types';
 import { AlertTriangle } from 'lucide-react';
 
@@ -44,7 +45,7 @@ export const AcademicStatsBar: React.FC<AcademicStatsBarProps> = ({
           <span className={`chip ${isSourceDeficient ? 'chip-fail' : 'chip-pass'}`}>
             SOURCES: {result.sources_retrieved} GATHERED / {result.sources_required} REQ ({isSourceDeficient ? 'DEFICIENT' : 'SUFFICIENT'})
           </span>
-          <span className={`chip ${result.reviewer_independence === 'INDEPENDENT' ? 'chip-pass' : 'chip-amber'}`}>
+          <span className={`chip ${isIndependent(result.reviewer_independence) ? 'chip-pass' : 'chip-amber'}`}>
             INDEPENDENCE: {result.reviewer_independence || 'NOT_REVIEWED'}
           </span>
         </div>
@@ -82,13 +83,13 @@ export const AcademicStatsBar: React.FC<AcademicStatsBarProps> = ({
           </span>
           <span>•</span>
           <span>
-            <strong>CLAIMS:</strong> {result.supported_claims} verified ({result.unsupported_claims} unsupported)
+            <strong>CLAIMS:</strong> {result.supported_claims} supported ({result.unsupported_claims} unsupported)
           </span>
         </div>
 
         {result.meaning_reviewer_provider && (
           <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
-            Reviewer: <strong>{result.meaning_reviewer_provider}</strong> (Adversarial Scrutiny)
+            Reviewer: <strong>{result.meaning_reviewer_provider}</strong>
           </div>
         )}
       </div>

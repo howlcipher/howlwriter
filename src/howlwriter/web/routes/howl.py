@@ -12,7 +12,6 @@ from howlwriter.pipeline.howl import run_howl_pipeline
 from howlwriter.web.models import (
     HowlPipelineRequest,
     HowlPipelineResponse,
-    RedPenFindingDto,
     RuleMatchDto,
 )
 from howlwriter.voice.selection import apply_selection
@@ -25,6 +24,8 @@ def execute_howl_pipeline(req: HowlPipelineRequest) -> HowlPipelineResponse:
     config = ConfigLoader().load(
         project_config_path=req.config_path, mode=parse_mode(req.mode)
     )
+    if req.apply_safe_rewrites:
+        config.apply_safe_rewrites = True
     if req.voice_examples:
         config.voice_examples = req.voice_examples
     try:
@@ -56,6 +57,7 @@ def execute_howl_pipeline(req: HowlPipelineRequest) -> HowlPipelineResponse:
             config=config,
             deterministic_only=req.deterministic_only,
             writing_mode=parse_mode(req.mode),
+            instruction=(req.instruction or "").strip() or None,
         )
     finally:
         try:
@@ -76,24 +78,11 @@ def execute_howl_pipeline(req: HowlPipelineRequest) -> HowlPipelineResponse:
         for m in res.lint_matches
     ]
 
-    redpen_dtos = [
-        RedPenFindingDto(
-            finding=f.finding,
-            reason=f.reason,
-            recommendation=f.recommendation,
-            category=f.category,
-            severity=f.severity,
-            location=f.location,
-            snippet=f.snippet,
-        )
-        for f in res.red_pen_findings
-    ]
-
     return HowlPipelineResponse(
         original_text=res.original_document.text,
         final_text=res.final_document.text,
         lint_matches=lint_dtos,
-        red_pen_findings=redpen_dtos,
+        red_pen_findings=res.red_pen_findings,
         meaning_preservation=res.meaning_result.status,
         semantic_meaning_status=res.semantic_meaning_result.verdict if res.semantic_meaning_result else None,
         status=res.report.status,
