@@ -15,6 +15,7 @@ import random
 import re
 from typing import Any, Protocol, runtime_checkable
 
+from howlwriter.evaluation.baselines import build_raw_prompt
 from howlwriter.evaluation.models import (
     BenchmarkCase,
     CandidateOutput,
@@ -176,7 +177,8 @@ class ModelJudge:
 
         req_text = json.dumps(case.requirements or {}, indent=2)
         prompt = JUDGE_PROMPT_TEMPLATE.format(
-            task=case.task,
+            # With the text to edit and the sources, or the judge cannot see a changed or invented fact.
+            task=build_raw_prompt(case),
             requirements=req_text,
             candidate_a=cand_a.text,
             candidate_b=cand_b.text,

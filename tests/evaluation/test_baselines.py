@@ -23,9 +23,11 @@ def test_build_raw_prompt():
         id="raw_test_1",
         task="Explain Raft consensus.",
         input_text="Draft outline.",
-        source_corpus=[{"title": "Raft Paper", "snippet": "In search of an understandable consensus algorithm."}],
+        source_corpus=[{"title": "Raft Paper", "authors": ["Ongaro, D."], "year": 2014,
+                        "snippet": "In search of an understandable consensus algorithm."}],
     )
     raw = build_raw_prompt(case)
+    assert "(Ongaro, D., 2014)" in raw  # or the model has nothing to cite
     assert "Explain Raft consensus." in raw
     assert "Original text:" in raw
     assert "Raft Paper" in raw

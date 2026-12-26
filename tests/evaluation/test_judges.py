@@ -111,6 +111,23 @@ def test_judge_calibration_checker_detects_position_bias():
     assert res.is_healthy() is False
 
 
+def test_the_judge_sees_what_every_writer_was_given(model):
+    """Without the text to edit and the sources, a changed or invented fact cannot be seen."""
+    stand_in = model(final_reviewer='{"winner": "TIE"}')
+    texts = [CandidateOutput(candidate_id=n, system_id=n, text=f"Text {n}.") for n in ("one", "two")]
+    case = BenchmarkCase(
+        id="tides", task="Shorten this.", input_text="The tide rises by 3 metres.",
+        requirements={"max_words": 90},
+        source_corpus=[{"title": "Tides", "authors": ["Lee, Ana"], "year": 2020, "snippet": "High water."}])
+
+    ModelJudge().judge(case, *texts, seed=1)
+
+    prompt = stand_in.requests[0].prompt
+    for given in ("Shorten this.", "The tide rises by 3 metres.", "Tides (Lee, Ana, 2020)", "High water.", "90",
+                  "Text one.", "Text two."):
+        assert given in prompt, given
+
+
 @pytest.mark.parametrize("answer, winner", [
     ('```json\n{"winner": "A", "rationale": "It is clearer."}\n```', "A"),
     ('{"winner": "b"}', "B"),

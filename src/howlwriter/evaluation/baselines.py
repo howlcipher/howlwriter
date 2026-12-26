@@ -59,15 +59,27 @@ def _wording_rules(case: BenchmarkCase) -> list[str]:
     return rules
 
 
+def _source_lines(case: BenchmarkCase) -> list[str]:
+    """Every source of the task with all that a citation of it needs."""
+    lines = []
+    for s in case.source_corpus:
+        authors, year = ", ".join(s.get("authors", [])), s.get("year", "")
+        cite_hint = f"({authors}, {year})" if authors and year else ""
+        lines.append(f"- Title: {s.get('title', '')} {cite_hint}")
+        for label, value in (("DOI", s.get("doi")), ("URL", s.get("url")),
+                             ("Excerpt", s.get("snippet", s.get("summary")))):
+            if value:
+                lines.append(f"  {label}: {value}")
+    return lines
+
+
 def build_raw_prompt(case: BenchmarkCase) -> str:
-    """Builds prompt for the raw model baseline (minimal framing)."""
+    """The task and its material, without any advice. The judge gets this too."""
     parts = [case.task]
     if case.input_text:
         parts.append(f"\nOriginal text:\n{case.input_text}")
     if case.source_corpus:
-        parts.append("\nReference material:")
-        for s in case.source_corpus:
-            parts.append(f"- {s.get('title', '')}: {s.get('snippet', s.get('summary', ''))}")
+        parts += ["\nReference material:", *_source_lines(case)]
     return "\n".join(parts)
 
 
@@ -100,22 +112,7 @@ def build_strong_prompt(case: BenchmarkCase) -> str:
     lines.append("- Style: Professional, concise, authoritative, and direct. Avoid generic AI clichés, buzzwords, and vague padding.\n")
 
     if case.source_corpus:
-        lines.append("PROVIDED REFERENCE SOURCES (use these for evidence and citations):")
-        for s in case.source_corpus:
-            title = s.get("title", "")
-            authors = ", ".join(s.get("authors", []))
-            year = s.get("year", "")
-            url = s.get("url", "")
-            doi = s.get("doi", "")
-            snippet = s.get("snippet", s.get("summary", ""))
-            cite_hint = f"({authors}, {year})" if authors and year else ""
-            lines.append(f"- Title: {title} {cite_hint}")
-            if doi:
-                lines.append(f"  DOI: {doi}")
-            if url:
-                lines.append(f"  URL: {url}")
-            if snippet:
-                lines.append(f"  Excerpt: {snippet}")
+        lines += ["PROVIDED REFERENCE SOURCES (use these for evidence and citations):", *_source_lines(case)]
 
     return "\n".join(lines)
 
