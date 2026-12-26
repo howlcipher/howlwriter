@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from howlwriter.cli.commands.humanize import add_instruction_argument
 from howlwriter.config.loader import ConfigLoader
 from howlwriter.domain.io import atomic_write_text
 from howlwriter.domain.modes import parse_mode
@@ -41,6 +42,7 @@ def add_subparser(
         default=None,
         help="Path to an authorship outline (YAML or JSON) to write from.",
     )
+    add_instruction_argument(parser)
     parser.add_argument(
         "--config", dest="project_config_path", default=None,
         help="Path to project configuration YAML/TOML.",
@@ -143,6 +145,11 @@ def run(args: argparse.Namespace) -> int:
             "without running a model."
         )
 
+    if args.instruction and args.deterministic:
+        raise ValueError("--instruction needs a model and cannot be combined with --deterministic")
+    if args.instruction and args.outline:
+        raise ValueError("--instruction is for a text to edit; give it to an outline as a style_note")
+
     outline = load_outline(args.outline) if args.outline else None
     mode = parse_mode(args.mode or (outline.mode if outline else None))
     config = ConfigLoader().load(
@@ -173,6 +180,7 @@ def run(args: argparse.Namespace) -> int:
         outline=outline,
         provenance_level=args.provenance_level,
         seed=args.seed,
+        instruction=args.instruction,
     )
 
     if result.lint_matches:

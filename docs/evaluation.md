@@ -30,14 +30,14 @@ What can be counted without a judge:
 
 **Why it lost.**
 - Its texts were less specific, in all 11 tasks. The writer is told at length what it must not add, and hardly what a good text of its kind needs.
-- Its editing step takes no instructions. Both texts to edit lost, and one of them came back word for word.
+- Its editing step took no instructions. Both texts to edit lost, and one of them came back word for word. (Since then `--instruction` says what to change.)
 - It used fewer tables and headings where a reader wants to compare or look something up.
 
 **What the judge could not see.** Beyond the material of the task it cannot check facts, and it rewards detail, right or wrong. The careful prompt's LinkedIn post told of an experience that nobody had supplied ("my most useful day last quarter"). HowlWriter forbids that, and its texts left the author a third as many figures to check.
 
 **What the run does not say.** It had one judge, one text for each task and made-up tasks in English. HowlWriter had no voice profile and did not search for sources, so the run says nothing about texts in an author's own voice or about researched papers.
 
-**What follows.** The steps after the draft kept 94 to 100% of the words of each new text. So the difference comes from the first step, and measuring the later steps one by one would show little. The brief for the writer has to improve, and editing has to take an instruction.
+**What follows.** The steps after the draft kept 94 to 100% of the words of each new text. So the difference comes from the first step, and measuring the later steps one by one would show little. The brief for the writer has to improve.
 
 **How it ran.** Claude Opus 5.6 wrote every text (Claude Code 2.1.358, without tools and personal instructions). Gemini 4 Neon High judged (Antigravity 1.6.4) and also did HowlWriter's own meaning review. There were 77 calls, and none failed. HowlWriter was at `09c2785` with HowlPlane `4ba3e71`. It was Candidate A in every second comparison, and A and B won equally often. The report gives a factuality of 0 to every system. That figure cannot be used: the metric is made for single statements and fails on whole texts.
 
@@ -60,9 +60,9 @@ The benchmark compares four primary baselines under strict fairness parity:
 4. **`howlwriter_full`**: The whole pipeline.
    - A paper goes through the academic pipeline (`howlwriter paper`) with the sources of the case. It does not search for more, because no other system can.
    - Any other new text is written from an outline of the task, with the rules for its kind of text, and then edited (`howlwriter howl --outline`).
-   - A text to edit goes through the editing pipeline (`howlwriter howl`). That pipeline takes no instructions, so it does not learn what the task says beyond the text.
+   - A text to edit goes through the editing pipeline, with the task as its instruction (`howlwriter howl --instruction`).
 
-For a new text, HowlWriter is told every requirement that the strong prompt states: the shortest and longest length, sections, points, phrases to keep and banned words. `raw_model` and `strong_prompt` are asked for the finished text alone. The judge compares texts, and HowlWriter already drops what a model says around its text.
+HowlWriter is told every requirement that the strong prompt states: the shortest and longest length, sections, points, phrases to keep and banned words. `raw_model` and `strong_prompt` are asked for the finished text alone. The judge compares texts, and HowlWriter already drops what a model says around its text.
 
 A system that cannot run, for example because no model is configured or a call fails, has failed. The report lists it with the reason, and it gets no scores. If no system produced a text, the command exits 1.
 

@@ -6,6 +6,7 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* `howlwriter howl` and `howlwriter humanize` take `--instruction "shorten to 90 words"`. Until now a text to edit could only be freed from wording that sounds generated, and a clean one came back as it was. The check of the meaning knows the instruction, so what it asks for is no error. The benchmark hands over the task in the same way.
 * `howlwriter writer` writes the kind of text that it is asked for. Every draft followed the contract for an academic research paper before, a LinkedIn post or an email too. The new option `--mode` names the kind. Without it the writer goes by the prompt alone, and only `--mode academic` or `--sources` give an academic text. What only the author can know is named on stderr instead of being invented.
 * A long topic is no longer cut inside a word to make a title. The writer is asked for a title that fits.
 * `howlwriter benchmark run` gives every system the same task. HowlWriter was not told the phrases to keep and the banned words, aimed near the shortest length allowed, wrote every new text by the rules of a research paper, and added works from an online search to a paper, which the judge did not know. The two plain systems are now asked for the text alone, because a remark such as "Here is your post:" counted against them. The judge now sees the text to edit and the sources, and reads HowlWriter's text first in every second comparison. `raw_model` learns the authors and years of its sources.
