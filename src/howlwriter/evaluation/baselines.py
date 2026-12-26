@@ -162,6 +162,16 @@ def _assignment(case: BenchmarkCase) -> AssignmentSpec:
     )
 
 
+def _instruction(case: BenchmarkCase) -> str:
+    """The task as an instruction for its text, with every requirement that the strong prompt has."""
+    lines = [case.task]
+    if length := _word_range(case):
+        lines.append(f"Length: between {length[0]} and {length[1]} words.")
+    lines += [f"The text must cover: {point}" for point in case.requirements.get("required_points", [])]
+    lines += [f"The text needs the section: {title}" for title in case.requirements.get("required_sections", [])]
+    return "\n".join([*lines, *_wording_rules(case)])
+
+
 def _outline(case: BenchmarkCase) -> Outline:
     """The task as an outline for any other text, with every requirement that the strong prompt has."""
     reqs = case.requirements or {}
@@ -220,7 +230,8 @@ def _first_step(case: BenchmarkCase) -> dict[str, Any]:
         if case.input_text:
             text = Document.parse(case.input_text, mode=case.resolved_mode())
             # No voice profile takes part in the benchmark, so there are no voice targets either.
-            result = ModelHumanizerRewriter().rewrite(text, default_config(), realization=None)
+            result = ModelHumanizerRewriter().rewrite(
+                text, default_config(), realization=None, instruction=_instruction(case))
         elif _is_paper(case):
             result = ModelAcademicWriter().draft_paper(
                 _assignment(case), _sources(case), config=default_config())
@@ -247,7 +258,8 @@ def _pipeline(case: BenchmarkCase) -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "text.md"
             path.write_text(case.input_text, encoding="utf-8")
-            result = run_howl_pipeline(path, default_config(), writing_mode=case.resolved_mode())
+            result = run_howl_pipeline(
+                path, default_config(), writing_mode=case.resolved_mode(), instruction=_instruction(case))
     else:
         outline = _outline(case)
         result = run_howl_pipeline(

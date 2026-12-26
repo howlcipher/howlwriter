@@ -246,6 +246,9 @@ howlwriter humanize post.md --mode linkedin --voice jane
 # Run the full editorial pipeline
 howlwriter howl draft.md --mode linkedin
 
+# Say what to change. Facts stay as they are.
+howlwriter howl proposal.md --instruction "Shorten to 90 words and use the active voice."
+
 # Criticism, not rewriting
 howlwriter red-pen draft.md          # or: howlwriter critique draft.md
 

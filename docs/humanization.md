@@ -68,6 +68,23 @@ howlwriter humanize post.md --mode linkedin
 howlwriter howl post.md --mode academic
 ```
 
+## Saying what to change
+
+Without further words HowlWriter only removes wording that sounds generated, and a clean text
+comes back as it was. `--instruction` says what else the author wants:
+
+```bash
+howlwriter howl proposal.md --instruction "Shorten to 90 words and use the active voice."
+howlwriter humanize notes.md --mode email --instruction "Move the deadline to the top."
+```
+
+- The instruction outranks the wish to change as little as possible. It does not outrank the
+  facts: what stays in the text stays true, and nothing is added that the text does not say.
+- The check of the meaning knows the instruction. A passage that had to go is no error, a
+  changed figure still is. Numbers that are gone are still listed, so look at them.
+- It needs a model. With `--deterministic` it is an error and is not ignored.
+- For a new text, put such wishes into the outline as a `style_note`.
+
 ## The pattern families
 
 `humanize/detector.py` detects the humanization-relevant subset of

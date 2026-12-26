@@ -268,6 +268,19 @@ def _style_examples(config, bridge, role, text: str, custom_backend: Any | None)
     return exemplars.render(chosen)
 
 
+def _author_request(instruction: str) -> list[str]:
+    """The part of the prompt that takes the place of the zero-change rule."""
+    return [
+        "WHAT THE AUTHOR ASKS FOR:",
+        instruction,
+        "",
+        "Do all of it, even where that takes more than a minimum edit. It outranks priorities 3 to 7 "
+        "and the advice to leave a clean draft untouched. It never outranks priority 1: what stays in "
+        "the text stays true, and you add no fact that the text does not contain. If the request needs "
+        "such a fact, leave it out and name it under warnings.",
+    ]
+
+
 class ModelHumanizerRewriter:
     """Real model-backed Humanizer executor wired through HowlPlane."""
 
@@ -281,7 +294,9 @@ class ModelHumanizerRewriter:
         custom_backend: Any | None = None,
         run_id: str | None = None,
         realization: Any | None = None,
+        instruction: str | None = None,
     ) -> ModelHumanizeResult:
+        """Rewrite the text. `instruction` is what the author asks for, such as a shorter text."""
         if len(document.text) > MAX_SINGLE_PASS_CHARS:
             raise ValueError(
                 f"Document size ({len(document.text)} chars) exceeds safe single-pass limit "
@@ -375,10 +390,12 @@ class ModelHumanizerRewriter:
             "",
             mode_instructions,
             "",
-            "ZERO-CHANGE RULE:",
-            "If the input is an existing draft and is already natural, direct, and free of the "
-            "patterns above, return the original text EXACTLY (character-for-character) and set "
-            "changes_made to an empty list.",
+            *(_author_request(instruction) if instruction else [
+                "ZERO-CHANGE RULE:",
+                "If the input is an existing draft and is already natural, direct, and free of the "
+                "patterns above, return the original text EXACTLY (character-for-character) and set "
+                "changes_made to an empty list.",
+            ]),
             "",
             "CHANGE REASON TAXONOMY (use these reasons when describing edits):",
             "- GENERIC_LLM_PHRASE",
@@ -397,6 +414,7 @@ class ModelHumanizerRewriter:
             "- SOCIAL_SLOP_REMOVED",
             "- FACT_PRESERVATION_NOTE (use only when you reworded something generic "
             "but kept every fact)",
+            *(["- AUTHOR_REQUEST (an edit that the author asks for)"] if instruction else []),
             "",
             f"CONTEXT:\n- Writing Mode: {mode_label}",
             f"- Transformation Strength: {config.humanization_strength}",

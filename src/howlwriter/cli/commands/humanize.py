@@ -34,6 +34,23 @@ from howlwriter.voice.selection import add_selection_arguments, apply_selection
 from howlwriter.voice.selection import require_loaded
 
 
+def _nonempty(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("the instruction is empty")
+    return value.strip()
+
+
+def add_instruction_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--instruction",
+        type=_nonempty,
+        default=None,
+        metavar="TEXT",
+        help="What to change, such as 'shorten to 90 words, active voice'. Without it only wording "
+        "that sounds generated is changed. Facts stay as they are in both cases.",
+    )
+
+
 def add_subparser(
     subparsers: argparse._SubParsersAction,
 ) -> argparse.ArgumentParser:
@@ -42,6 +59,7 @@ def add_subparser(
         help="Humanize AI-style prose via HowlPlane model execution or deterministic analysis.",
     )
     parser.add_argument("path", help="Path to markdown document to humanize.")
+    add_instruction_argument(parser)
     parser.add_argument(
         "--config", dest="project_config_path", default=None,
         help="Path to project configuration YAML/TOML.",
@@ -101,6 +119,8 @@ def add_subparser(
 
 
 def run(args: argparse.Namespace) -> int:
+    if args.instruction and (args.deterministic or args.safe_only):
+        raise ValueError("--instruction needs a model and cannot be combined with --deterministic")
     mode = parse_mode(args.mode)
     short_form = is_short_form_academic(args.mode)
     config = ConfigLoader().load(
@@ -132,6 +152,8 @@ def run(args: argparse.Namespace) -> int:
     if not (args.deterministic or args.safe_only):
         bridge = get_howlplane_bridge()
         if not bridge.is_role_configured(WritingRole.HUMANIZER) and bridge.no_model:
+            if args.instruction:
+                raise ValueError("--instruction needs a model")
             print("Continuing without a model: rule-based humanization only.")
             args.deterministic = True
 
@@ -199,6 +221,7 @@ def run(args: argparse.Namespace) -> int:
             cwd=Path(args.path).parent,
             run_id=active_run_id,
             realization=realization,
+            instruction=args.instruction,
         )
         transformed_doc = humanize_res.document
         output_text = humanize_res.replacement_text if humanize_res.replacement_text is not None else source_text
@@ -222,6 +245,7 @@ def run(args: argparse.Namespace) -> int:
                 humanizer_provider=humanize_res.provider,
                 cwd=Path(args.path).parent,
                 run_id=active_run_id,
+                instruction=args.instruction,
             )
             meaning_reviewer_provider = semantic_res.provider
             reviewer_independence = semantic_res.independence_status

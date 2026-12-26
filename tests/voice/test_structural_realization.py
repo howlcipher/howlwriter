@@ -566,6 +566,14 @@ def test_near_complete_draft_reparagraphing_is_rejected_end_to_end(
     assert guard["near_complete_structure_changed"] is True
     assert any("near-complete draft" in warning for warning in result.provenance.warnings)
 
+    # The author may ask for exactly that.
+    asked = run_howl_pipeline(
+        path, config, custom_backend=backend, writing_mode=WritingMode.LINKEDIN,
+        instruction="Make it one paragraph.",
+    )
+    assert asked.final_document.text.strip() == merged
+    assert "authority_guard" not in asked.provenance.review
+
 
 def test_render_structural_realization_prompt():
     profile = _sample_profile()

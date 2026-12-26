@@ -56,7 +56,7 @@ from howlwriter.humanize.rewriter import (
     SafeRewriter,
 )
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
-from howlwriter.integration.model_role import WritingRole
+from howlwriter.integration.model_role import ModelRoleNotConfiguredError, WritingRole
 from howlwriter.integration.provenance_capture import ProvenanceRecorder
 from howlwriter.linting.engine import LintEngine
 from howlwriter.provenance.assemble import (
@@ -182,11 +182,16 @@ def run_howl_pipeline(
     outline: Outline | None = None,
     provenance_level: str = LEVEL_SUMMARY,
     seed: int | None = None,
+    instruction: str | None = None,
 ) -> PipelineResult:
     from howlwriter.domain.modes import parse_mode
 
     if path is None and outline is None:
         raise ValueError("run_howl_pipeline needs either a path or an outline")
+    if instruction and outline is not None:
+        raise ValueError("an instruction is for a text to edit; give it to an outline as a style_note")
+    if instruction and deterministic_only:
+        raise ValueError("an instruction needs a model, so it cannot be used with fixed rules only")
 
     start_time = time.time()
     active_run_id = run_id or generate_run_id()
@@ -228,6 +233,7 @@ def run_howl_pipeline(
             start_time=start_time,
             provenance_level=provenance_level,
             seed=seed,
+            instruction=instruction,
         )
 
 
@@ -249,6 +255,7 @@ def _run(
     start_time: float,
     provenance_level: str = LEVEL_SUMMARY,
     seed: int | None = None,
+    instruction: str | None = None,
 ) -> PipelineResult:
     outline_draft = None
     coverage_report: CoverageReport | None = None
@@ -332,6 +339,9 @@ def _run(
         )
     )
 
+    if instruction and not can_use_model:
+        raise ModelRoleNotConfiguredError(WritingRole.HUMANIZER)
+
     changes: list[ChangeRecord] = []
     humanizer_provider: str | None = None
 
@@ -344,11 +354,13 @@ def _run(
                 custom_backend=custom_backend,
                 run_id=active_run_id,
                 realization=realization,
+                instruction=instruction,
             )
             candidate_document = humanize_res.document
             violations = preserved_violations(outline, candidate_document.text)
             structure_changed = bool(
                 realization
+                and not instruction  # the author asked for more than polishing
                 and realization.guidance_level == "none"
                 and paragraph_structure_changed(
                     edited_document.text, candidate_document.text
@@ -442,6 +454,7 @@ def _run(
                 cwd=_cwd_for(path),
                 custom_backend=custom_backend,
                 run_id=active_run_id,
+                instruction=instruction,
             )
             meaning_reviewer_provider = semantic_meaning_result.provider
             reviewer_independence = normalize_reviewer_independence(

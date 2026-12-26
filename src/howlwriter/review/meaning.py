@@ -460,7 +460,9 @@ class RealModelMeaningReviewer:
         custom_backend: Any | None = None,
         fallback_backend: Any | None = None,
         run_id: str | None = None,
+        instruction: str | None = None,
     ) -> SemanticMeaningResult:
+        """Compare the texts. `instruction` is the edit that the author asked for."""
         if (
             len(original.text) > MAX_SINGLE_PASS_CHARS
             or len(revised.text) > MAX_SINGLE_PASS_CHARS
@@ -471,6 +473,12 @@ class RealModelMeaningReviewer:
             )
 
         bridge = get_howlplane_bridge()
+        requested = "" if not instruction else f"""
+THE AUTHOR ASKED FOR THIS EDIT:
+{instruction}
+What it asks for is no difference, such as a passage left out to make the text shorter.
+Report everything else, and every fact that became wrong.
+"""
 
         prompt = f"""You are an independent Meaning Reviewer executing the FINAL_REVIEWER role.
 Your mission is to compare the ORIGINAL text against the REVISED text and evaluate
@@ -489,7 +497,7 @@ BENIGN CADENCE REWRITES (MUST BE TOLERATED):
 - Splitting or combining sentences while the propositions remain the same
 - Simplifying phrasing, removing redundancy, or varying rhythm
 - Removing canned conclusions, viral hooks, or engagement bait
-
+{requested}
 If a rewrite is only a benign style edit, return PASS (or PASS_WITH_WARNINGS
 if you are uncertain but the risk looks remote). Use FAIL only when a
 reasonably identifiable factual, semantic, or evidentiary discrepancy exists.

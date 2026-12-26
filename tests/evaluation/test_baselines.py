@@ -134,20 +134,24 @@ def test_a_plain_call_asks_for_the_text_alone(model, system):
     assert TEXT_ONLY in stand_in.requests[0].system_instruction
 
 
-NEW_TEXTS = [case for case in load_all_cases() if not case.input_text]
+ALL_CASES = load_all_cases()
+NEW_TEXTS = [case for case in ALL_CASES if not case.input_text]
 every_new_text = pytest.mark.parametrize("case", NEW_TEXTS, ids=[case.id for case in NEW_TEXTS])
 
 
-@every_new_text
+@pytest.mark.parametrize("case", ALL_CASES, ids=[case.id for case in ALL_CASES])
 def test_howlwriter_gets_every_requirement_that_the_strong_prompt_gets(model, case):
-    """HowlWriter was once told neither the phrases to keep nor the banned words, and a shorter length."""
-    stand_in = model(writer=TEXT)
+    """HowlWriter was once told neither the phrases to keep nor the banned words, and a shorter length.
+
+    Of a text to edit it knew nothing but the text.
+    """
+    stand_in = model(writer=TEXT, humanizer=TEXT)
     needs = case.requirements
 
     for system in ("strong_prompt", "howlwriter_minimal"):
         run(system, case)
         prompt = stand_in.requests[-1].prompt
-        assert case.task in prompt
+        assert case.task in prompt and (case.input_text or "") in prompt
         for text in [*needs.get("required_sections", []), *needs.get("required_points", []),
                      *needs.get("forbidden_words", []), *needs.get("verbatim_phrases", []),
                      *(source["title"] for source in case.source_corpus)]:
