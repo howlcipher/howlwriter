@@ -6,6 +6,7 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* Harden the HowlProof CLI adapter: guard `find_executable()` and start-error reporting against embedded NUL bytes, normalize `FileNotFoundError.filename` with `os.fsdecode(error.filename)` so `bytes`/`PathLike` executable filenames are not misclassified as missing working directories while preserving missing-working-directory detection, validate positive finite timeouts before invoking `subprocess.run()`, parse JSON strictly across `evaluate()`, `acquire()`, and `_error_text()` to reject `NaN`/`Infinity`/non-finite floats and handle `RecursionError`/`TypeError` cleanly, and handle non-string `stderr` cleanly in `_error_text()`.
 * The web interface claims only what was checked. After a style check alone it called the meaning verified and the voice matched, and it named the model that wrote a text as its independent reviewer. Now it says who compared the two texts, or that nobody did, and only for the text that was compared.
 * In the web interface, `[HUMANIZE]` and `[HOWL IT]` show what the checks and the models found before you accept the new text. `[HOWL IT]` replaced the draft without showing it, and neither showed the remarks of the models.
 * The web interface has a field for what you want changed, such as "shorten to 90 words". `/api/humanize` and `/api/howl` take it as `instruction`.

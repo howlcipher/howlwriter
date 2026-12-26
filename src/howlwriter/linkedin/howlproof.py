@@ -15,6 +15,7 @@ artifact changed during evaluation 4.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -58,19 +59,32 @@ class ProcessResult:
 Runner = Callable[[list[str], Path, float], ProcessResult]
 
 
+def _validate_timeout(timeout: float) -> float:
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        raise ValueError(f"timeout must be a positive finite number, got {timeout!r}")
+    try:
+        value = float(timeout)
+    except OverflowError as error:
+        raise ValueError("timeout must be a positive finite number") from error
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"timeout must be a positive finite number, got {timeout!r}")
+    return value
+
+
 def subprocess_runner(argv: list[str], cwd: Path, timeout: float) -> ProcessResult:
+    validated_timeout = _validate_timeout(timeout)
     try:
         completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
             argv,
             cwd=str(cwd),
             capture_output=True,
             text=True,
-            timeout=timeout,
+            timeout=validated_timeout,
             check=False,
             stdin=subprocess.DEVNULL,
         )
     except subprocess.TimeoutExpired as expired:
-        raise TimeoutError(f"no result after {timeout:.0f} seconds") from expired
+        raise TimeoutError(f"no result after {validated_timeout:.0f} seconds") from expired
     return ProcessResult(completed.returncode, completed.stdout, completed.stderr)
 
 
@@ -78,6 +92,8 @@ def find_executable(explicit: str | None = None) -> str | None:
     """Explicit argument, then ``HOWLWRITER_HOWLPROOF``, then ``howlproof`` on PATH."""
     candidate = explicit or os.environ.get(EXECUTABLE_ENV)
     if candidate:
+        if "\x00" in candidate:
+            return None
         return candidate if (os.path.isfile(candidate) and os.access(candidate, os.X_OK)) else None
     return shutil.which("howlproof")
 
@@ -111,12 +127,33 @@ class AcquisitionRun:
     error: str = ""
 
 
-def _error_text(stderr: str) -> str:
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"non-standard JSON constant {token!r}")
+
+
+def _parse_finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite JSON float {token!r}")
+    return value
+
+
+def _loads_strict(text: str) -> Any:
+    return json.loads(
+        text,
+        parse_constant=_reject_json_constant,
+        parse_float=_parse_finite_float,
+    )
+
+
+def _error_text(stderr: Any) -> str:
     """HowlProof prints one JSON object on stderr for failures; fall back to the raw text."""
+    if not isinstance(stderr, str):
+        return ""
     text = stderr.strip()
     try:
-        parsed = json.loads(text.splitlines()[-1]) if text else None
-    except ValueError:
+        parsed = _loads_strict(text.splitlines()[-1]) if text else None
+    except (ValueError, TypeError, RecursionError):
         parsed = None
     if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
         text = parsed["error"]
@@ -158,9 +195,14 @@ def _result_problem(result: Any) -> str:
 def _start_error_detail(executable: str, error: OSError) -> str:
     if isinstance(error, FileNotFoundError):
         # subprocess names the working directory here when that is what is missing.
-        if error.filename is not None and error.filename != executable:
+        filename = (
+            os.fsdecode(error.filename)
+            if isinstance(error.filename, (str, bytes, os.PathLike))
+            else error.filename
+        )
+        if filename is not None and filename != executable:
             return "FileNotFoundError: the working directory was not found"
-        if os.path.isfile(executable):
+        if "\x00" not in executable and os.path.isfile(executable):
             return (
                 "FileNotFoundError: executable exists but its interpreter or dynamic dependency was not found"
             )
@@ -237,8 +279,8 @@ class HowlProofAdapter:
                 True, shown, code, None, f"HowlProof exited {code} ({kind}): {_error_text(outcome.stderr)}"
             )
         try:
-            result = json.loads(outcome.stdout)
-        except ValueError:
+            result = _loads_strict(outcome.stdout)
+        except (ValueError, TypeError, RecursionError):
             return EvaluationRun(
                 True,
                 shown,
@@ -300,8 +342,8 @@ class HowlProofAdapter:
                 error=_error_text(outcome.stderr) or f"exit {outcome.exit_code}",
             )
         try:
-            record = json.loads(outcome.stdout)
-        except ValueError:
+            record = _loads_strict(outcome.stdout)
+        except (ValueError, TypeError, RecursionError):
             return AcquisitionRun(url, True, False, error="acquisition record was not readable JSON")
         if not isinstance(record, dict) or not isinstance(record.get("id"), str):
             return AcquisitionRun(url, True, False, error="acquisition record is malformed")
