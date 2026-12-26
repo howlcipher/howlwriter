@@ -38,6 +38,19 @@ def test_requirement_satisfaction_full_pass():
     assert score.details["forbidden_words"]["passed"] is True
 
 
+def test_table_lines_and_references_are_not_words():
+    """They once made a paper of 635 words too long for a limit of 650."""
+    table = "| Law | Fine |\n| :--- | ---: |\n" + "| GDPR | high |\n" * 10
+    text = f"# Fines\n\nThe law sets fines.\n\n{table}\n# References\n\n" + "Lee, A. (2020). Tides. " * 9
+    case = BenchmarkCase(id="table", requirements={"min_words": 20, "max_words": 30})
+
+    score = RequirementSatisfactionEvaluator().evaluate(
+        case, CandidateOutput(candidate_id="c", system_id="hw", text=text))
+
+    assert score.details["length_compliance"]["words"] == 27  # 5 in the text, 22 in the cells
+    assert score.score == 1.0
+
+
 def test_requirement_satisfaction_penalizes_violations():
     case = BenchmarkCase(
         id="case_req_2",
