@@ -137,3 +137,12 @@ def test_unresolved_citations_are_listed_before_formatting_notices():
     rendered = report.render_text()
 
     assert "Fabricated, 2022" in rendered
+
+
+def test_the_report_says_what_the_check_of_the_meaning_found():
+    """It once said only FLAGGED, and nobody could tell what to look at."""
+    findings = [f'"{n}" is gone.' for n in range(12)]
+    for semantic in (None, "PASS"):
+        text = WritingReport(
+            meaning_preservation="FLAGGED", semantic_meaning_status=semantic, meaning_findings=findings).render_text()
+        assert '    - "0" is gone.\n' in text and '    - "9" is gone.\n    ... 2 more\n' in text

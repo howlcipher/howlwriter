@@ -2,7 +2,14 @@ import pytest
 
 from howlwriter.domain.document import Document
 from howlwriter.integration.model_role import ModelRoleNotConfiguredError
-from howlwriter.review.meaning import MeaningPreservationReviewer, NotConfiguredMeaningReviewer
+from howlwriter.review.meaning import (
+    MeaningDiff,
+    MeaningPreservationResult,
+    MeaningPreservationReviewer,
+    NotConfiguredMeaningReviewer,
+    SemanticMeaningResult,
+    findings_to_check,
+)
 
 reviewer = MeaningPreservationReviewer()
 
@@ -218,3 +225,47 @@ def test_rewording_a_negation_is_reported_as_a_rephrase_not_an_inversion():
     assert "negation_removed" not in kinds
     assert "negation_added" not in kinds
     assert "negation_rephrased" in kinds
+
+
+CODE = "def f():\n    a = 1\n\n    return a"
+
+
+@pytest.mark.parametrize("before, after, kinds", [
+    (f"```py\n{CODE}\n```", f"~~~\n{CODE}  \n~~~", []),  # the same code
+    (f"Text.\n\n```py\n{CODE}\n```", f"Other text.\n\n```py\n{CODE}\n```", []),
+    (f"```\n{CODE}\n```", "```\n" + CODE.replace("\n\n    ", "\n\n") + "\n```", ["code_changed"]),
+    (f"```\n{CODE}\n```", "Text.", ["code_changed"]),
+    ("Text.", f"Text.\n\n```\n{CODE}\n```", ["code_added"]),
+    ("```\na\n```\n\n```\na\n```", "```\na\n```", ["code_changed"]),
+])
+def test_code_must_stay_the_same(before, after, kinds):
+    result = MeaningPreservationReviewer().compare(Document.parse(before), Document.parse(after))
+    code = [diff for diff in result.diffs if diff.kind.startswith("code")]
+    assert [diff.kind for diff in code] == kinds
+    assert all('"def f():"' in diff.description or '"a"' in diff.description for diff in code)
+
+
+@pytest.mark.parametrize("before, after, reasons", [
+    ("It costs $45,000.", "It costs $45000.", []),
+    ("It costs $1,234,567.50.", "It costs $1,234,568.50.", [
+        '"1,234,567.50" appeared 1x in the original vs 0x in the revision.',
+        '"1,234,568.50" appears 1x in the revision vs 0x in the original.']),
+    ("In 2019,100 people came.", "In 2019, 100 people came.", []),
+    ("Ports 80,443 and 8080,9090.", "Ports 80, 443, 8080 and 9090.", []),
+])
+def test_a_number_with_separators_is_one_number(before, after, reasons):
+    result = MeaningPreservationReviewer().compare(Document.parse(before), Document.parse(after))
+    assert [diff.description for diff in result.diffs if diff.kind.startswith("number_")] == reasons
+
+
+def test_what_the_author_should_look_at():
+    checked = MeaningPreservationResult(diffs=[MeaningDiff("number_removed", '"45" is gone.')])
+    reviewed = SemanticMeaningResult(differences=[
+        MeaningDiff("FACT_CHANGE", "The price is gone.", "blocker"),
+        MeaningDiff("FACT_CHANGE", '"45" is gone.', "warning"),
+        MeaningDiff("MEANING_DRIFT", "Shorter.", "info"),
+        MeaningDiff("BENIGN_STYLE_CHANGE", "Other rhythm.", "warning"),
+        MeaningDiff("UNCERTAIN", ""),
+    ])
+    assert findings_to_check(checked, reviewed) == ['"45" is gone.', "The price is gone."]
+    assert findings_to_check(MeaningPreservationResult(), None) == []

@@ -116,7 +116,7 @@ See [docs/architecture.md](docs/architecture.md) for the full walkthrough.
 - Voice profile loading and prompt injection, for both hand-authored
   profiles and corpus-derived personal voices
 - Writing-mode support (LinkedIn, academic, technical, casual, ...)
-- Whitespace/heading normalization (`PassthroughEditor`)
+- Whitespace/heading normalization (`PassthroughEditor`). Code, line breaks and hashtags stay as they are
 - Red Pen (deterministic critique, never auto-rewrites)
 - Heuristic claim extraction (every claim starts `UNVERIFIABLE`, honestly)
 - Citation formatters for APA 7, MLA 9, Chicago 18 (author-date), IEEE and

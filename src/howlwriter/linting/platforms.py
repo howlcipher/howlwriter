@@ -16,7 +16,7 @@ LINKEDIN_HOOK_LENGTH = "LINKEDIN_HOOK_LENGTH"
 _MARKDOWN_HEADER = re.compile(r"^\s*#{1,6}\s+.+", re.MULTILINE)
 _MARKDOWN_BOLD = re.compile(r"\*\*[^*]+\*\*|__[^_]+__")
 _MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^\)]+)\)")
-_MARKDOWN_CODE_BLOCK = re.compile(r"```[a-zA-Z0-9_-]*")
+_MARKDOWN_CODE_BLOCK = re.compile(r"(?:```|^ {0,3}~~~)[a-zA-Z0-9_-]*", re.MULTILINE)
 _HASHTAG = re.compile(r"#\w+")
 _BAD_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufeff]")
 

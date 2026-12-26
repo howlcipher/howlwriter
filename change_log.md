@@ -6,6 +6,10 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* Code comes back as it was. Every command that writes a text (`howl`, `humanize`, `editor`, `writer`, `paper`) dropped the indentation of the first line after an empty line, which breaks Python and nested lists. `howl` and `editor` also turned tabs in a Makefile into spaces, `#!/bin/bash` into `# !/bin/bash`, a line of hashtags into a heading, and joined lines that end with two spaces. The replacement of banned words no longer changes code, links and file names, and keeps a capital letter.
+* PDF and Word files show code between `~~~` as code. The writer uses these fences itself.
+* The report says what the check of the meaning found, such as a missing price. Before, it only said `FLAGGED`. Changed code is now one of these findings, and "45,000" is one number.
+* A review of the meaning or of the consistency no longer passes if its verdict cannot be read. One quotation mark in the wrong place was enough to turn a `FAIL` into a `PASS`.
 * `howlwriter howl` and `howlwriter humanize` take `--instruction "shorten to 90 words"`. Until now a text to edit could only be freed from wording that sounds generated, and a clean one came back as it was. The check of the meaning knows the instruction, so what it asks for is no error. The benchmark hands over the task in the same way.
 * `howlwriter writer` writes the kind of text that it is asked for. Every draft followed the contract for an academic research paper before, a LinkedIn post or an email too. The new option `--mode` names the kind. Without it the writer goes by the prompt alone, and only `--mode academic` or `--sources` give an academic text. What only the author can know is named on stderr instead of being invented.
 * A long topic is no longer cut inside a word to make a title. The writer is asked for a title that fits.

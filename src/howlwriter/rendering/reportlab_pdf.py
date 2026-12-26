@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from howlwriter.rendering.base import RenderContext
-from howlwriter.rendering.blocks import markdown_blocks
+from howlwriter.rendering.blocks import is_fenced_code, markdown_blocks
 
 
 def render_reportlab(text: str, title: str, ctx: RenderContext) -> bytes:
@@ -67,7 +67,7 @@ def render_reportlab(text: str, title: str, ctx: RenderContext) -> bytes:
         first = lines[0].strip()
         if first == '<!-- pagebreak -->':
             story.append(PageBreak())
-        elif first.startswith('```'):
+        elif is_fenced_code(lines):
             for line in lines[1:-1]:
                 story.append(Paragraph(html.escape(line).replace(' ', '&nbsp;') or '&#160;', code))
         elif re.match(r'^#{1,6} ', first):

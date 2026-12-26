@@ -103,6 +103,8 @@ class WritingReport(DataClassSerializationMixin):
     lint_after_count: int | None = None
     meaning_preservation: MeaningPreservationStatus = "NOT_EVALUATED"
     semantic_meaning_status: str | None = None
+    #: What the author should look at, one sentence each.
+    meaning_findings: list[str] = field(default_factory=list)
     consistency_review_status: str | None = None
     consistency_findings_count: int | None = None
     writer_duration_seconds: float | None = None
@@ -456,6 +458,9 @@ class WritingReport(DataClassSerializationMixin):
             lines.append(f"  Semantic Review:     {self.semantic_meaning_status}")
         elif self.meaning_preservation != "NOT_EVALUATED":
             lines.append(f"{'Meaning preservation':<28}{self.meaning_preservation}")
+        lines += [f"    - {finding}" for finding in self.meaning_findings[:_MAX_RENDERED_WARNINGS]]
+        if (remaining := len(self.meaning_findings) - _MAX_RENDERED_WARNINGS) > 0:
+            lines.append(f"    ... {remaining} more")
 
         if self.consistency_review_status is not None:
             lines.append("")

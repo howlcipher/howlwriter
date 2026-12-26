@@ -29,6 +29,7 @@ from howlwriter.linting.rules import AI_STYLE_BANNED_WORD
 from howlwriter.review.meaning import (
     MeaningPreservationReviewer,
     RealModelMeaningReviewer,
+    findings_to_check,
 )
 from howlwriter.voice.selection import add_selection_arguments, apply_selection
 from howlwriter.voice.selection import require_loaded
@@ -285,6 +286,7 @@ def run(args: argparse.Namespace) -> int:
             semantic_meaning_status=(
                 semantic_res.verdict if semantic_res else None
             ),
+            meaning_findings=findings_to_check(meaning_res, semantic_res),
             humanizer_duration_seconds=humanize_res.duration_seconds,
             meaning_reviewer_duration_seconds=(
                 semantic_res.duration_seconds if semantic_res else None

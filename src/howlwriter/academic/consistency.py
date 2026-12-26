@@ -35,6 +35,7 @@ from howlwriter.domain.document import Document
 from howlwriter.domain.generation_provenance import ReviewerFallbackRecord
 from howlwriter.domain.serialization import DataClassSerializationMixin
 from howlwriter.domain.source import Source
+from howlwriter.integration.envelope import review_envelope
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import WritingRole
 from howlwriter.review.meaning import MAX_SINGLE_PASS_CHARS
@@ -204,8 +205,10 @@ rationale: "<summary explanation of verdict>"
                     independence_status=indep,
                 )
 
-        if not result.success:
-            err = result.error_message or "Reviewer execution failed"
+        structured = review_envelope(result, "findings") if result.success else None
+        if structured is None:
+            err = "its answer has no clear verdict" if result.success else (
+                result.error_message or "Reviewer execution failed")
             return ConsistencyReviewResult(
                 verdict="FAIL",
                 findings=[
@@ -223,11 +226,6 @@ rationale: "<summary explanation of verdict>"
                 metadata=result.metadata,
                 fallback_record=fallback_rec,
             )
-
-        structured = result.structured_output or {}
-        raw_verdict = str(structured.get("verdict") or "").upper().strip()
-        if raw_verdict not in ("PASS", "PASS_WITH_WARNINGS", "FAIL"):
-            raw_verdict = "PASS" if not structured.get("findings") else "PASS_WITH_WARNINGS"
 
         findings: list[ConsistencyFinding] = []
         raw_findings = structured.get("findings", [])
@@ -249,7 +247,7 @@ rationale: "<summary explanation of verdict>"
                 )
 
         return ConsistencyReviewResult(
-            verdict=raw_verdict,
+            verdict=structured["verdict"],
             findings=findings,
             rationale=str(structured.get("rationale") or ""),
             provider=result.provider,

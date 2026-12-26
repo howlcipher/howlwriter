@@ -8,6 +8,9 @@ The splitter is deliberately simple: blank-line paragraph breaks and a regex
 sentence boundary, followed by a narrow merge for dotted initialisms and
 common abbreviations. It is not a full NLP sentence tokenizer, but it avoids
 turning forms such as "U.S." and "e.g." into fragment claims.
+
+A text comes back from a document as it went in. The commands write
+`Document.text` to the author's file, so whatever is lost here is lost there.
 """
 
 from __future__ import annotations
@@ -48,7 +51,18 @@ class Paragraph(DataClassSerializationMixin):
     raw_text: str
     sentences: list[Sentence] = field(default_factory=list)
     section_type: str = "body"
+    #: What stands between the paragraph before and `raw_text`. It holds the indentation of the first
+    #: line, which code and nested lists need, and the number of empty lines.
+    before: str = "\n\n"
 
+
+def _joined(paragraphs: list[Paragraph]) -> str:
+    """The paragraphs with what stood between them. The first keeps only its indentation."""
+    text = "".join(p.before + p.raw_text for p in paragraphs)
+    return text[paragraphs[0].before.rfind("\n") + 1:] if paragraphs else ""
+
+
+_PARAGRAPH = re.compile(r"\S(?:.*\S)?(?:[^\S\n]*\n[^\S\n]*\S(?:.*\S)?)*")
 
 _REFERENCES_HEADING = re.compile(
     r"^(?:#{1,6}\s*)?(?:references|bibliography|works cited)\s*$", re.IGNORECASE
@@ -72,11 +86,11 @@ class Document(DataClassSerializationMixin):
 
     @property
     def text(self) -> str:
-        return "\n\n".join(p.raw_text for p in self.paragraphs)
+        return _joined(self.paragraphs)
 
     @property
     def body_text(self) -> str:
-        return "\n\n".join(p.raw_text for p in self.body_paragraphs())
+        return _joined(self.body_paragraphs())
 
     def sentence(self, paragraph_index: int, sentence_index: int) -> Sentence:
         return self.paragraphs[paragraph_index].sentences[sentence_index]
@@ -107,11 +121,14 @@ class Document(DataClassSerializationMixin):
         """Splits plain text or Markdown into paragraphs and sentences,
         classifying each paragraph into its document section (body, references, provenance, manifest).
         """
-        raw_paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
         paragraphs: list[Paragraph] = []
         current_section = "body"
+        position = 0
 
-        for p_index, raw in enumerate(raw_paragraphs):
+        for p_index, match in enumerate(_PARAGRAPH.finditer(text)):
+            raw = match.group()
+            before = text[position:match.start()]
+            position = match.end()
             first_line = raw.split("\n")[0].strip()
             if _REFERENCES_HEADING.match(first_line):
                 current_section = "references"
@@ -138,6 +155,7 @@ class Document(DataClassSerializationMixin):
                     raw_text=raw,
                     sentences=sentences,
                     section_type=current_section,
+                    before=before,
                 )
             )
         return cls(title=title, paragraphs=paragraphs, mode=mode)
