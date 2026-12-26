@@ -26,7 +26,7 @@ from howlwriter.domain.outline import NodeKind, Outline, OutlineNode
 from howlwriter.domain.report import WritingReport
 from howlwriter.domain.source import Source
 from howlwriter.evaluation.models import BenchmarkCase, CandidateOutput
-from howlwriter.humanize.rewriter import ModelHumanizerRewriter, _mode_specific_instructions
+from howlwriter.humanize.rewriter import ModelHumanizerRewriter
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import ModelRoleNotConfiguredError, WritingRole
 from howlwriter.integration.provenance_capture import ProvenanceRecorder
@@ -146,6 +146,11 @@ def _is_paper(case: BenchmarkCase) -> bool:
     return not case.input_text and (academic or bool(case.source_corpus))
 
 
+def _tolerance(low: int, high: int) -> float:
+    """How many percent the ends of the range are away from its middle."""
+    return 100 * (high - low) / (high + low)
+
+
 def _assignment(case: BenchmarkCase) -> AssignmentSpec:
     """The task as an assignment for a paper, with every requirement that the strong prompt has."""
     reqs = case.requirements or {}
@@ -153,7 +158,7 @@ def _assignment(case: BenchmarkCase) -> AssignmentSpec:
     return AssignmentSpec(
         topic=case.task,
         target_words=round((low + high) / 2),
-        word_tolerance_percent=100 * (high - low) / (high + low),
+        word_tolerance_percent=_tolerance(low, high),
         requirements=[*reqs.get("required_points", []), *_wording_rules(case)],
         outline=reqs.get("required_sections", []),
         # The sources of the task are enough. Works that HowlWriter finds online would be
@@ -162,11 +167,15 @@ def _assignment(case: BenchmarkCase) -> AssignmentSpec:
     )
 
 
+def _length_rule(case: BenchmarkCase) -> list[str]:
+    """The range itself, as in the strong prompt. An aim in its middle gives shorter texts."""
+    length = _word_range(case)
+    return [f"Length: between {length[0]} and {length[1]} words."] if length else []
+
+
 def _instruction(case: BenchmarkCase) -> str:
     """The task as an instruction for its text, with every requirement that the strong prompt has."""
-    lines = [case.task]
-    if length := _word_range(case):
-        lines.append(f"Length: between {length[0]} and {length[1]} words.")
+    lines = [case.task, *_length_rule(case)]
     lines += [f"The text must cover: {point}" for point in case.requirements.get("required_points", [])]
     lines += [f"The text needs the section: {title}" for title in case.requirements.get("required_sections", [])]
     return "\n".join([*lines, *_wording_rules(case)])
@@ -175,17 +184,15 @@ def _instruction(case: BenchmarkCase) -> str:
 def _outline(case: BenchmarkCase) -> Outline:
     """The task as an outline for any other text, with every requirement that the strong prompt has."""
     reqs = case.requirements or {}
-    low, high = _word_range(case) or (None, None)
     entries = [
         *((NodeKind.HEADING, title) for title in reqs.get("required_sections", [])),
         *((NodeKind.REQUIRED_POINT, point) for point in reqs.get("required_points", [])),
-        *((NodeKind.STYLE_NOTE, rule) for rule in _wording_rules(case)),
+        *((NodeKind.STYLE_NOTE, rule) for rule in [*_length_rule(case), *_wording_rules(case)]),
     ]
     return Outline(
         topic=case.task,
         mode=case.mode,
-        target_words=round((low + high) / 2) if high else None,
-        max_words=high,
+        max_words=(_word_range(case) or (None, None))[1],
         nodes=[OutlineNode(kind=kind, id=f"n{number}", text=text)
                for number, (kind, text) in enumerate(entries, start=1)],
         # The task does not say in which order its points come.
@@ -236,8 +243,7 @@ def _first_step(case: BenchmarkCase) -> dict[str, Any]:
             result = ModelAcademicWriter().draft_paper(
                 _assignment(case), _sources(case), config=default_config())
         else:
-            result = OutlineWriter().draft(
-                _outline(case), mode_rules=_mode_specific_instructions(case.resolved_mode()))
+            result = OutlineWriter().draft(_outline(case))
     return {"text": result.document.text, **_measured_calls(recorder.calls)}
 
 
@@ -261,10 +267,12 @@ def _pipeline(case: BenchmarkCase) -> dict[str, Any]:
             result = run_howl_pipeline(
                 path, default_config(), writing_mode=case.resolved_mode(), instruction=_instruction(case))
     else:
-        outline = _outline(case)
+        limits = {}
+        if length := _word_range(case):
+            limits = {"target_words": round(sum(length) / 2), "word_tolerance_percent": _tolerance(*length),
+                      "max_words": length[1]}
         result = run_howl_pipeline(
-            None, default_config(), writing_mode=case.resolved_mode(), outline=outline,
-            target_words=outline.target_words, max_words=outline.max_words)
+            None, default_config(), writing_mode=case.resolved_mode(), outline=_outline(case), **limits)
     return {
         "text": result.final_document.text,
         "stage_timings": _measured_stages(result.report),

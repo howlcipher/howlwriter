@@ -131,10 +131,7 @@ def _draft_from_outline(
     writer and the humanizer look at a consistent plausible realization rather than
     static corpus-wide averages.
     """
-    from howlwriter.humanize.rewriter import (
-        _load_voice_profile,
-        _mode_specific_instructions,
-    )
+    from howlwriter.humanize.rewriter import _load_voice_profile
     from howlwriter.voice.application import render_profile
     from howlwriter.voice.realization import derive_structural_realization
 
@@ -161,8 +158,8 @@ def _draft_from_outline(
     )
     draft = OutlineWriter().draft(
         outline,
+        mode=mode,
         voice_block=voice_block,
-        mode_rules=_mode_specific_instructions(mode),
         run_id=run_id,
         cwd=_cwd_for(cwd),
         custom_backend=custom_backend,

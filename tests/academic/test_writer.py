@@ -2,8 +2,11 @@
 
 from datetime import date
 
+import pytest
+
 from howlwriter.academic.spec import AssignmentSpec
 from howlwriter.academic.writer import ModelAcademicWriter
+from howlwriter.domain.document import Document
 from howlwriter.domain.source import Source, SourceType
 from howlplane.control_plane.agent_execution import FakeAgentBackend
 
@@ -151,3 +154,31 @@ def test_writer_prompt_names_no_author_for_the_placeholder_unknown():
     prompt = backend.executed_calls[0]["prompt"]
     assert "Authors: No listed author" in prompt
     assert "Unknown" not in prompt
+
+
+@pytest.mark.parametrize("genre, outline, told", [
+    ("", ["Causes", "Costs"], "- Causes\n- Costs\n"),
+    ("", [], "- none given: choose the sections that the topic needs and name each after what it says\n"),
+    ("academic_discussion", [], "- none given: cover what the topic needs\n"),
+])
+def test_a_missing_outline_does_not_become_a_heading(genre, outline, told):
+    """Papers without an outline got the heading "Comprehensive analysis"."""
+    backend = FakeAgentBackend(agent_id="fake_writer", default_stdout="Text.")
+
+    ModelAcademicWriter().draft_paper(
+        AssignmentSpec(topic="Outages", genre=genre, outline=outline), [], custom_backend=backend)
+
+    prompt = backend.executed_calls[0]["prompt"]
+    assert f"REQUIRED OUTLINE:\n{told}" in prompt
+    # What the sources lack belongs into the warnings, which the report shows, and not into the paper.
+    assert "not mention the evidence, the excerpts, or the assignment" in prompt
+    assert "name the missing source under `warnings`" in prompt
+
+
+def test_a_correction_of_the_length_adds_no_sections():
+    backend = FakeAgentBackend(agent_id="fake_writer", default_stdout="Text.")
+
+    ModelAcademicWriter().correct_length(
+        Document.parse("Text."), AssignmentSpec(topic="Outages"), [], "EXPAND", 1, custom_backend=backend)
+
+    assert "REQUIRED OUTLINE:\n- none given: keep the sections of the draft\n" in backend.executed_calls[0]["prompt"]

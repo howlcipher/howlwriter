@@ -6,6 +6,10 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* The writer gets rules for a new text of its kind. It had only the rules for editing one, such as to follow a source that did not exist, and its texts said little. Now it is asked to name what it means and is sure of, and to use the form that helps the reader, such as a title, a table or a complete example. What it must not invent about the author stays forbidden, and an outline that already holds most of the text is handled as before. The effect has not been measured yet; `docs/evaluation.md` says why the brief had to change.
+* A paper without an outline no longer gets the heading "Comprehensive analysis", and its writer puts remarks about missing sources into the report, not into the paper.
+* `howlwriter howl --outline post.yaml --mode linkedin` uses that kind of text in every step. The writer was told both kinds, and the later steps followed the one in the outline.
+* `howlwriter benchmark run` tells HowlWriter the allowed length as a range, as it tells the careful prompt.
 * What the models say about a text reaches the author. The writer names facts that it added, details that only the author knows, and problems in the sources, and the editing step names what it left out. `paper`, `howl` and `humanize` dropped such warnings, `howl --outline` kept them for the provenance record, and `writer` showed only the gaps. They are now in the report, in the output of `writer`, and for papers in the web interface. An edit that was rejected because it changed a verbatim passage, and a correction of the length that failed, are reported too.
 * One quotation mark in the writer's list of added facts no longer puts that list into the text.
 * `howl --max-words` counts without `--target-words`. A text of any length was `READY` before.

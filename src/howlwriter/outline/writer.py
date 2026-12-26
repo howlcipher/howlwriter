@@ -13,7 +13,7 @@ exactly one place a prompt leaves this system.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,7 @@ from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import WritingRole
 from howlwriter.outline.freedom import FreedomAssessment, assess_freedom
 from howlwriter.outline.prompt import render_outline_prompt
+from howlwriter.outline.writing_rules import rules_for
 
 #: Sent as the system instruction. Kept short and absolute: the detail lives in
 #: the user prompt, and a system instruction that repeats it at length mostly
@@ -67,19 +68,24 @@ class OutlineWriter:
         self,
         outline: Outline,
         *,
+        mode: WritingMode | None = None,
         voice_block: str = "",
-        mode_rules: str = "",
         run_id: str | None = None,
         cwd: Path | str | None = None,
         custom_backend: Any | None = None,
         timeout_seconds: int = 600,
     ) -> OutlineDraftResult:
+        """A draft of the outline. `mode` outranks the kind of text that the outline names."""
         bridge = get_howlplane_bridge()
         assessment = assess_freedom(outline)
+        named = parse_mode(outline.mode)
+        mode = mode or named
         prompt = render_outline_prompt(
-            outline, assessment, voice_block=voice_block, mode_rules=mode_rules
+            outline if mode is named else replace(outline, mode=mode.value),
+            assessment,
+            voice_block=voice_block,
+            mode_rules=rules_for(mode, assessment.freedom),
         )
-        mode = parse_mode(outline.mode) if outline.mode else WritingMode.CUSTOM
 
         result = bridge.execute_writing_role(
             role=self.role,

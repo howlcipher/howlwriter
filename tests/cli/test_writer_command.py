@@ -6,7 +6,8 @@ import pytest
 
 from howlwriter.cli.main import main
 from howlwriter.domain.modes import WritingMode
-from howlwriter.humanize.rewriter import _mode_specific_instructions
+from howlwriter.domain.outline import GenerationFreedom
+from howlwriter.outline.writing_rules import rules_for
 
 PAPER_RULES = "rigorous, high-quality academic research paper"
 NO_INVENTED_LIFE = "DO NOT INVENT THE AUTHOR'S LIFE."
@@ -49,7 +50,7 @@ def test_each_kind_of_text_gets_its_own_rules(drafted, mode):
 
     prompt = told(stand_in)
     assert PAPER_RULES not in prompt and "CITATION STYLE" not in prompt
-    assert _mode_specific_instructions(WritingMode(mode)).strip() in prompt
+    assert rules_for(WritingMode(mode), GenerationFreedom.HIGH) in prompt
     assert f"MEDIUM: {mode}" in prompt and "about 120 words" in prompt
     assert f"TOPIC: {LONG_TOPIC}\n" in prompt and NO_INVENTED_LIFE in prompt
 

@@ -28,6 +28,18 @@ Check yours before spending a run:
     howlwriter outline validate post.yaml
     howlwriter outline show post.yaml
 
+## Rules for the kind of text
+
+`mode` in the outline names the kind of text, such as `technical`, `professional` or
+`linkedin`. `--mode` outranks it. What the writer is told about that kind depends on how much
+is still to be written:
+
+- With freedom `HIGH` or `MEDIUM` it gets rules for writing: what the readers of such a text
+  need, which form helps them, and that a statement should name the mechanism, the version and
+  the condition it means. It may only add what it is sure of, and the report lists each fact.
+- With `LOW` or `MINIMAL` you have written most of the text. The writer gets the rules for
+  editing and adds as little as possible.
+
 ## Node kinds are not interchangeable
 
     nodes:

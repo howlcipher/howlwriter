@@ -19,7 +19,6 @@ from howlwriter.domain.io import atomic_write_text
 from howlwriter.domain.modes import WritingMode, parse_mode
 from howlwriter.domain.outline import Outline
 from howlwriter.domain.source import Source
-from howlwriter.humanize.rewriter import _mode_specific_instructions
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import (
     NotConfiguredRole,
@@ -106,7 +105,7 @@ def run(args: argparse.Namespace) -> int:
         draft = ModelAcademicWriter().draft_paper(spec, sources, config=ConfigLoader().load())
     else:
         outline = Outline(topic=args.prompt, mode=args.mode or "", target_words=args.target_words)
-        draft = OutlineWriter().draft(outline, mode_rules=_mode_specific_instructions(mode))
+        draft = OutlineWriter().draft(outline)
         gaps = draft.gaps
     document = draft.document
 
