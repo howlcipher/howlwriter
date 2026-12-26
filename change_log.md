@@ -6,6 +6,9 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* `howlwriter writer` writes the kind of text that it is asked for. Every draft followed the contract for an academic research paper before, a LinkedIn post or an email too. The new option `--mode` names the kind. Without it the writer goes by the prompt alone, and only `--mode academic` or `--sources` give an academic text. What only the author can know is named on stderr instead of being invented.
+* A long topic is no longer cut inside a word to make a title. The writer is asked for a title that fits.
+* `howlwriter howl --outline` reports how long the writer took.
 * `howlwriter benchmark run` compares what the systems really wrote. Before, the texts of `raw_model` and `strong_prompt` were the printed form of a result object, the model judge always answered "tie", and a system that failed or had no model got a prepared text and counted as a success. Results of earlier versions cannot be relied on, and the report now marks them. A failure is listed with its reason and gets no scores. Model calls are counted; tokens are `unknown` unless the provider reports them.
 * `howlwriter benchmark run --ablation` is gone. It switched no stage off, although the results said so.
 * `howlwriter benchmark compare` no longer passes a run in which HowlWriter failed or a figure is missing.

@@ -345,7 +345,7 @@ of every model call including the exact prompt HowlWriter sent. See
 [docs/outline-authorship.md](docs/outline-authorship.md) and
 [docs/provenance.md](docs/provenance.md).
 
-`howlwriter writer <prompt>` drafts prose from notes using the configured Writer role, and `howlwriter research <query>` retrieves scholarly sources. When no model providers are wired in, model-only roles exit with a clear `ModelRoleNotConfiguredError` message rather than doing nothing silently. See [docs/academic-paper.md](docs/academic-paper.md) for details on academic workflows.
+`howlwriter writer <prompt>` drafts prose from notes using the configured Writer role. `--mode` names the kind of text (`linkedin`, `technical`, `email`, `academic` and others); without it the writer goes by the prompt alone, and `--sources` makes it an academic text. `howlwriter research <query>` retrieves scholarly sources. When no model providers are wired in, model-only roles exit with a clear `ModelRoleNotConfiguredError` message rather than doing nothing silently. See [docs/academic-paper.md](docs/academic-paper.md) for details on academic workflows.
 
 ### Empirical Benchmarking & Evaluation
 

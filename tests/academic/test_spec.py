@@ -2,7 +2,7 @@
 
 import pytest
 
-from howlwriter.academic.spec import load_assignment_spec
+from howlwriter.academic.spec import AssignmentSpec, load_assignment_spec
 
 
 def test_valid_assignment_spec_yaml():
@@ -49,6 +49,29 @@ def test_spec_defaults_and_title_derivation():
     assert spec.word_tolerance_percent == 10.0
     assert spec.citation_style == "apa7"
     assert spec.source_requirements.minimum_sources == 4
+
+
+@pytest.mark.parametrize("topic, title, written", [
+    ("Rollback plans", "Rollback plans", "Rollback plans"),
+    ("Why plans fail...", "Why plans fail...", "Why plans fail..."),
+    ("x" * 60, "x" * 60, "x" * 60),
+    ("Rollback plans\nand how to try them out", "Rollback plans", "Rollback plans"),
+    ("Why every deployment needs a plan for the way back that was tried out",
+     "Why every deployment needs a plan for the way back that was...", ""),
+    ("Why every deployment needs a plan for the way back, tested, and tried out",
+     "Why every deployment needs a plan for the way back, tested...", ""),
+    ("x" * 80, "x" * 60 + "...", ""),
+])
+def test_a_title_from_the_topic_ends_after_a_whole_word(topic, title, written):
+    """A long topic was once cut inside a word, and the paper got that as its title."""
+    spec = AssignmentSpec(topic=topic)
+    assert (spec.title, spec.written_title) == (title, written)
+
+
+def test_a_given_title_is_always_written():
+    topic = "Why every deployment needs a plan for the way back that was tried out"
+    spec = AssignmentSpec(title="Ways Back...", topic=topic)
+    assert spec.written_title == "Ways Back..."
 
 
 def test_invalid_assignment_specs_raise_clear_errors():

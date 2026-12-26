@@ -162,7 +162,7 @@ materials:
 ### 2. Drafting Prose Directly
 
 ```bash
-howlwriter writer "Examine zero-trust identity for autonomous agents" --target-words 1000 --out draft.md
+howlwriter writer "Examine zero-trust identity for autonomous agents" --mode academic --target-words 1000 --out draft.md
 ```
 
 ### 3. Researching Scholarly Sources

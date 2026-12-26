@@ -523,6 +523,7 @@ def _run(
                 if semantic_meaning_result
                 else None
             ),
+            writer_duration_seconds=outline_draft.duration_seconds if outline_draft else None,
             humanizer_duration_seconds=(
                 humanize_res.duration_seconds
                 if "humanize_res" in locals()

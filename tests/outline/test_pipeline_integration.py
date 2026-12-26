@@ -91,6 +91,7 @@ def test_an_outline_produces_an_artifact_with_no_input_file():
     assert result.provenance is not None
     assert result.provenance.workflow == "howl-outline"
     assert result.provenance.complete is True
+    assert result.report.writer_duration_seconds is not None
 
 
 def test_coverage_is_checked_against_the_final_artifact_not_the_draft():
