@@ -24,7 +24,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
 import shutil
+import stat
 import tempfile
 from dataclasses import dataclass
 from datetime import timedelta
@@ -81,6 +84,9 @@ REQUIRED_HOWLPROOF_CHECKS = ("secrets.scan",)
 
 MAX_CLAIM_FILES = 250
 MAX_CLAIM_FILE_BYTES = 4 * 1024 * 1024
+MAX_BUNDLE_FILE_BYTES = 8 * 1024 * 1024
+MAX_REPORT_BYTES = 4 * 1024 * 1024
+_READ_CHUNK_BYTES = 64 * 1024
 _SKIPPED_BY_HOWLPROOF = frozenset({".git", ".venv", "node_modules", "__pycache__", ".mypy_cache"})
 
 LINK_REACHABLE = "REACHABLE"
@@ -133,6 +139,79 @@ acceptance:
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+class _FileTooLargeError(ValueError):
+    """Raised when a regular file exceeds its configured read bound."""
+
+
+def _read_regular_bytes(path: Path, max_bytes: int) -> bytes:
+    """Read a regular file without following a trailing symlink or blocking on a FIFO."""
+    if max_bytes < 0:
+        raise ValueError("max_bytes must be non-negative")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    fd = os.open(path, flags)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{path.name!r} is not a regular file")
+        if info.st_size > max_bytes:
+            raise _FileTooLargeError(f"{path.name!r} exceeds {max_bytes} bytes")
+        chunks: list[bytes] = []
+        remaining = max_bytes + 1
+        while remaining > 0:
+            chunk = os.read(fd, min(_READ_CHUNK_BYTES, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        data = b"".join(chunks)
+        if len(data) > max_bytes:
+            raise _FileTooLargeError(f"{path.name!r} exceeds {max_bytes} bytes")
+        return data
+    finally:
+        os.close(fd)
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"non-standard JSON constant: {token!r}")
+
+
+def _parse_finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite JSON float: {token!r}")
+    return value
+
+
+def _loads_strict_json(raw: bytes) -> Any:
+    """Decode UTF-8 bytes as strict JSON, rejecting non-finite numbers and excessive nesting."""
+    text = raw.decode("utf-8")
+    try:
+        return json.loads(
+            text,
+            parse_constant=_reject_json_constant,
+            parse_float=_parse_finite_float,
+        )
+    except RecursionError as error:
+        raise ValueError("JSON nesting exceeds the parser limit") from error
+
+
+def _is_safe_id(value: Any) -> bool:
+    """True when ``value`` is a single filename segment with no traversal or path separators."""
+    if not isinstance(value, str) or not value or value in (".", ".."):
+        return False
+    if "/" in value or "\\" in value or "\x00" in value:
+        return False
+    return PurePosixPath(value).name == value
+
+
+def _read_artifact(store: QueueStore, relative_path: str, max_bytes: int = MAX_REPORT_BYTES) -> bytes:
+    """Validate containment through ``store.artifact_file`` and read the unresolved leaf safely."""
+    store.artifact_file(relative_path)
+    return _read_regular_bytes(store.root.resolve() / relative_path, max_bytes)
 
 
 def tree_digest(root: Path) -> str:
@@ -236,10 +315,14 @@ def build_package(post: Post, store: QueueStore, destination: Path) -> Package:
             ) or relative in ("post.txt", "post.json") or parts[0] == "media":
                 problems.append(f"claims entry {relative} uses a reserved name")
                 continue
-            if path.stat().st_size > MAX_CLAIM_FILE_BYTES:
+            try:
+                data = _read_regular_bytes(path, MAX_CLAIM_FILE_BYTES)
+            except _FileTooLargeError:
                 problems.append(f"claims entry {relative} exceeds {MAX_CLAIM_FILE_BYTES} bytes")
                 continue
-            data = path.read_bytes()
+            except (OSError, ValueError):
+                problems.append(f"claims entry {relative} is not a regular file")
+                continue
             role = "claim_bundle" if relative == CLAIM_BUNDLE_FILE else "claim_evidence"
             put(relative, data, role)
             evidence.append(
@@ -255,15 +338,19 @@ def build_package(post: Post, store: QueueStore, destination: Path) -> Package:
 def _read_claims(bundle: Path) -> tuple[list[str] | None, list[str], dict[str, list[str]]]:
     """Read claim texts and evidence source addresses. HowlProof does the real validation."""
     try:
-        document = json.loads(bundle.read_text(encoding="utf-8"))
+        document = _loads_strict_json(_read_regular_bytes(bundle, MAX_CLAIM_FILE_BYTES))
     except (OSError, ValueError):
         return None, [], {}
     if not isinstance(document, dict) or not isinstance(document.get("claims"), list):
         return None, [], {}
+    raw_evidence = document.get("evidence")
+    evidence_entries = raw_evidence if isinstance(raw_evidence, list) else []
     refs = {
-        entry.get("id"): entry.get("source_ref")
-        for entry in document.get("evidence", [])
-        if isinstance(entry, dict) and isinstance(entry.get("source_ref"), str)
+        entry["id"]: entry["source_ref"]
+        for entry in evidence_entries
+        if isinstance(entry, dict)
+        and isinstance(entry.get("id"), str)
+        and isinstance(entry.get("source_ref"), str)
     }
     texts: list[str] = []
     ids: list[str] = []
@@ -274,7 +361,10 @@ def _read_claims(bundle: Path) -> tuple[list[str] | None, list[str], dict[str, l
         texts.append(item["text"])
         claim_id = str(item.get("claim_id", ""))
         ids.append(claim_id)
-        for ref in item.get("evidence_refs") or []:
+        evidence_refs = item.get("evidence_refs")
+        if not isinstance(evidence_refs, list):
+            continue
+        for ref in evidence_refs:
             if isinstance(ref, str) and ref in refs:
                 sources.setdefault(refs[ref], []).append(claim_id)
     return texts, ids, sources
@@ -291,13 +381,17 @@ def bundle_problems(bundle: Path) -> tuple[list[str], dict[str, Any]]:
     """
     facts: dict[str, Any] = {}
     manifest_path = bundle / "manifest.json"
-    if bundle.is_symlink(
-    ) or not bundle.is_dir() or manifest_path.is_symlink() or not manifest_path.is_file():
+    if bundle.is_symlink() or not bundle.is_dir() or manifest_path.is_symlink():
         return ["the HowlProof bundle or its manifest is missing"], facts
     try:
-        manifest_bytes = manifest_path.read_bytes()
-        manifest = json.loads(manifest_bytes)
+        manifest_bytes = _read_regular_bytes(manifest_path, MAX_BUNDLE_FILE_BYTES)
+    except (FileNotFoundError, NotADirectoryError):
+        return ["the HowlProof bundle or its manifest is missing"], facts
     except (OSError, ValueError):
+        return ["the HowlProof bundle manifest is not readable JSON"], facts
+    try:
+        manifest = _loads_strict_json(manifest_bytes)
+    except ValueError:
         return ["the HowlProof bundle manifest is not readable JSON"], facts
     if not isinstance(manifest, dict) or manifest.get("schema") != RUN_SCHEMA:
         return ["the HowlProof bundle manifest has an unsupported schema"], facts
@@ -315,28 +409,46 @@ def bundle_problems(bundle: Path) -> tuple[list[str], dict[str, Any]]:
         if entry.is_symlink():
             name = entry.relative_to(bundle).as_posix()
             return [f"the HowlProof bundle contains a symbolic link: {name}"], facts
-        if entry.is_file() and entry != manifest_path:
+        if entry.is_dir():
+            continue
+        if entry != manifest_path:
             actual.add(entry.relative_to(bundle).as_posix())
     unindexed = sorted(actual - set(hashes))
     if unindexed:
         problems.append(f"the HowlProof bundle contains files outside its integrity index: {unindexed[:5]}")
+    required_bytes: dict[str, bytes] = {}
     for name, expected in sorted(hashes.items()):
-        parts = PurePosixPath(name).parts
-        if PurePosixPath(name).is_absolute() or ".." in parts:
-            problems.append(f"the HowlProof bundle index names an unsafe path: {name}")
+        pure = PurePosixPath(name)
+        if "\x00" in name or "\\" in name or not pure.parts or pure.is_absolute() or ".." in pure.parts:
+            problems.append(f"the HowlProof bundle index names an unsafe path: {name!r}")
             continue
         candidate = bundle / name
-        if not candidate.is_file():
+        try:
+            data = _read_regular_bytes(candidate, MAX_BUNDLE_FILE_BYTES)
+        except (FileNotFoundError, NotADirectoryError):
             problems.append(f"HowlProof bundle file is missing: {name}")
-        elif sha256_bytes(candidate.read_bytes()) != expected:
+            continue
+        except (OSError, ValueError):
+            problems.append(
+                f"HowlProof bundle file could not be read as a bounded regular file: {name!r}"
+            )
+            continue
+        if sha256_bytes(data) != expected:
             problems.append(f"HowlProof bundle file does not match its recorded hash: {name}")
+            continue
+        if name in ("result.json", "target.json", "config.json"):
+            required_bytes[name] = data
     if problems:
         return problems, facts
+    result_bytes = required_bytes.get("result.json")
+    target_bytes = required_bytes.get("target.json")
+    config_bytes = required_bytes.get("config.json")
+    if result_bytes is None or target_bytes is None or config_bytes is None:
+        return ["the HowlProof bundle lacks a readable result, target or configuration"], facts
     try:
-        result = json.loads((bundle / "result.json").read_text(encoding="utf-8"))
-        target = json.loads((bundle / "target.json").read_text(encoding="utf-8"))
-        config = (bundle / "config.json").read_bytes()
-    except (OSError, ValueError):
+        result = _loads_strict_json(result_bytes)
+        target = _loads_strict_json(target_bytes)
+    except ValueError:
         return ["the HowlProof bundle lacks a readable result, target or configuration"], facts
     if not isinstance(result, dict) or not isinstance(target, dict):
         return ["the HowlProof bundle result or target is malformed"], facts
@@ -348,7 +460,7 @@ def bundle_problems(bundle: Path) -> tuple[list[str], dict[str, Any]]:
         verdict=result.get("verdict"),
         tree_digest_before=target.get("tree_digest_before"),
         tree_digest_after=target.get("tree_digest_after"),
-        config_sha256=sha256_bytes(config),
+        config_sha256=sha256_bytes(config_bytes),
     )
     return [], facts
 
@@ -667,23 +779,60 @@ def _link_results(
         run = adapter.acquire(row["url"], cwd=store.root, store=ACQUISITION_STORE)
         if run.ok:
             record = run.record
+            record_id = record.get("id")
+            safe_id = _is_safe_id(record_id)
             row.update(
                 status=LINK_REACHABLE,
                 observed_url=record.get("observed_url"),
                 redirects=list(record.get("redirects") or []),
-                acquisition_id=record.get("id"),
+                acquisition_id=record_id if safe_id else None,
                 content_sha256=record.get("content_sha256"),
                 retrieved_at=record.get("retrieved_at"),
             )
-            record_path = store.root / ACQUISITION_STORE / "records" / f"{record['id']}.json"
-            if record_path.is_file():
-                evidence.append(
-                    {
-                        "path": f"{ACQUISITION_STORE}/records/{record['id']}.json",
-                        "sha256": sha256_bytes(record_path.read_bytes()),
-                        "role": "link_acquisition",
-                    }
+            if not safe_id:
+                findings.append(
+                    CheckFinding(
+                        "LINK_RECORD_UNUSABLE",
+                        WARNING,
+                        f"{row['url']} returned an unsafe acquisition record ID: {record_id!r}",
+                    )
                 )
+            else:
+                record_path = store.root / ACQUISITION_STORE / "records" / f"{record_id}.json"
+                try:
+                    record_bytes = _read_regular_bytes(record_path, MAX_REPORT_BYTES)
+                except FileNotFoundError:
+                    record_bytes = None
+                except (OSError, ValueError):
+                    record_bytes = None
+                    findings.append(
+                        CheckFinding(
+                            "LINK_RECORD_UNUSABLE",
+                            WARNING,
+                            f"{row['url']} acquisition record could not be read as a bounded regular file",
+                        )
+                    )
+                if record_bytes is not None:
+                    try:
+                        parsed_record = _loads_strict_json(record_bytes)
+                    except ValueError:
+                        parsed_record = None
+                    if not isinstance(parsed_record, dict):
+                        findings.append(
+                            CheckFinding(
+                                "LINK_RECORD_UNUSABLE",
+                                WARNING,
+                                f"{row['url']} acquisition record is not a valid JSON object",
+                            )
+                        )
+                    else:
+                        evidence.append(
+                            {
+                                "path": f"{ACQUISITION_STORE}/records/{record_id}.json",
+                                "sha256": sha256_bytes(record_bytes),
+                                "role": "link_acquisition",
+                            }
+                        )
             if _host(record.get("observed_url")) != _host(row["url"]):
                 findings.append(
                     CheckFinding(
@@ -833,7 +982,7 @@ class VerificationService:
         bundle_facts: dict[str, Any] = {}
         bundle_issues: list[str] = []
         run_id = run.result.get("run_id")
-        if isinstance(run_id, str) and PurePosixPath(run_id).name == run_id and run_id not in ("", ".", ".."):
+        if _is_safe_id(run_id):
             bundle_issues, bundle_facts = bundle_problems(self.store.root / HOWLPROOF_ROOT / run_id)
             if not bundle_issues and bundle_facts.get("verdict") != run.result.get("verdict"):
                 bundle_issues = ["the sealed bundle records a different verdict than HowlProof printed"]
@@ -931,7 +1080,7 @@ class VerificationService:
         if post.approval_ref is None or post.state not in (S.APPROVED, S.SCHEDULED, S.FAILED):
             return None
         try:
-            data = json.loads(self.store.artifact_file(post.approval_ref.path).read_bytes())
+            data = _loads_strict_json(_read_artifact(self.store, post.approval_ref.path, MAX_REPORT_BYTES))
         except (OSError, StoreError, ValueError):
             return None
         accepted = data.get("accepted_limitations") if isinstance(data, dict) else None
@@ -943,8 +1092,8 @@ class VerificationService:
         if post.verification_ref is None:
             return None
         try:
-            data = json.loads(
-                (self.store.artifact_file(post.verification_ref.path)).read_text(encoding="utf-8"),
+            data = _loads_strict_json(
+                _read_artifact(self.store, post.verification_ref.path, MAX_REPORT_BYTES),
             )
         except (OSError, ValueError, StoreError):
             return None
@@ -980,13 +1129,13 @@ class ReportVerifier:
         if not ref.path.startswith(prefix) or not ref.path.endswith(".json") or "/" in ref.path[len(prefix):]:
             return None, [f"a verification report for this post must be a file under {prefix}"]
         try:
-            payload = self.store.artifact_file(ref.path).read_bytes()
-        except (OSError, StoreError):
+            payload = _read_artifact(self.store, ref.path, MAX_REPORT_BYTES)
+        except (OSError, StoreError, ValueError):
             return None, ["the verification report file is missing or unreadable"]
         if sha256_bytes(payload) != ref.sha256:
             return None, ["the verification report was changed after it was attached"]
         try:
-            report = json.loads(payload)
+            report = _loads_strict_json(payload)
         except ValueError:
             return None, ["the verification report is not valid JSON"]
         problems = report_problems(report)
@@ -1007,8 +1156,11 @@ class ReportVerifier:
     def evidence_problems(self, post: Post, report: dict[str, Any]) -> list[str]:
         problems: list[str] = []
         hp = report["howlproof"]
-        expected_path = f"{HOWLPROOF_ROOT}/{hp['run_id']}"
-        if hp["bundle_path"] != expected_path or PurePosixPath(str(hp["run_id"])).name != hp["run_id"]:
+        run_id = hp["run_id"]
+        if not _is_safe_id(run_id):
+            return ["the report points at a HowlProof bundle outside the evidence root"]
+        expected_path = f"{HOWLPROOF_ROOT}/{run_id}"
+        if hp["bundle_path"] != expected_path:
             return ["the report points at a HowlProof bundle outside the evidence root"]
         issues, facts = bundle_problems(self.store.root / expected_path)
         if issues:

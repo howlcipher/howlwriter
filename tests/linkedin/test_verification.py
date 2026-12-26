@@ -8,15 +8,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
+from dataclasses import replace
 from importlib import resources
 
 import pytest
 
 from howlwriter.cli.main import main
-from howlwriter.linkedin.howlproof import VERDICTS
+from howlwriter.linkedin import verification as verification_mod
+from howlwriter.linkedin.howlproof import AUTHORITY, RUN_SCHEMA, VERDICTS
 from howlwriter.linkedin.models import ArtifactRef, LifecycleState
 from howlwriter.linkedin.service import OperationRefused, QueueService
 from howlwriter.linkedin.verification import (
+    ACQUISITION_STORE,
     BLOCKED,
     CONTRACT_FILENAME,
     DEFAULT_CONTRACT,
@@ -25,6 +30,11 @@ from howlwriter.linkedin.verification import (
     ReportVerifier,
     VerificationGate,
     VerificationService,
+    _is_safe_id,
+    _loads_strict_json,
+    _read_claims,
+    _read_regular_bytes,
+    bundle_problems,
     derive_outcome,
     report_problems,
 )
@@ -706,3 +716,428 @@ def test_a_post_changed_during_verification_is_not_attached_or_withdrawn(store, 
     stored = reload(store, post)
     assert stored.verification_ref is None and stored.history[-1].action != "verification_blocked"
     assert list((store.root / "verification" / post.id).iterdir()), "the report itself is kept"
+
+
+# Hardening: bounded reader, strict JSON, safe IDs, claims, bundles, reports, links
+
+
+def _make_valid_bundle(root, *, extra_files: dict[str, bytes] | None = None):
+    """Create a minimal valid HowlProof bundle directory under ``root``."""
+    root.mkdir(parents=True, exist_ok=True)
+    files: dict[str, bytes] = {
+        "result.json": json.dumps({"verdict": "PROVEN"}).encode("utf-8"),
+        "target.json": json.dumps(
+            {"tree_digest_before": "a" * 64, "tree_digest_after": "a" * 64}
+        ).encode("utf-8"),
+        "config.json": json.dumps({"source": CONTRACT_FILENAME}).encode("utf-8"),
+    }
+    if extra_files:
+        files.update(extra_files)
+    for rel, data in files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    manifest = {
+        "schema": RUN_SCHEMA,
+        "run_id": root.name,
+        "authority": AUTHORITY,
+        "version": "0.0.0-fake",
+        "implementation_hash": "f" * 64,
+        "verdict": "PROVEN",
+        "file_hashes": {rel: hashlib.sha256(data).hexdigest() for rel, data in files.items()},
+    }
+    (root / "manifest.json").write_bytes(json.dumps(manifest).encode("utf-8"))
+    return manifest
+
+
+def test_read_regular_bytes_enforces_limit_and_file_type(tmp_path):
+    exact = tmp_path / "exact.bin"
+    exact.write_bytes(b"a" * 16)
+    assert _read_regular_bytes(exact, 16) == b"a" * 16
+
+    over = tmp_path / "over.bin"
+    over.write_bytes(b"a" * 17)
+    with pytest.raises(ValueError):
+        _read_regular_bytes(over, 16)
+
+    link = tmp_path / "link.bin"
+    link.symlink_to(exact)
+    with pytest.raises((OSError, ValueError)):
+        _read_regular_bytes(link, 16)
+
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    with pytest.raises((OSError, ValueError)):
+        _read_regular_bytes(folder, 16)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="os.mkfifo is not available")
+def test_read_regular_bytes_rejects_fifo_without_blocking(tmp_path):
+    fifo = tmp_path / "pipe"
+    os.mkfifo(fifo)
+    with pytest.raises((OSError, ValueError)):
+        _read_regular_bytes(fifo, 16)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"NaN",
+        b"Infinity",
+        b"-Infinity",
+        b"1e309",
+        b"-1e309",
+        b'{"nested": [1, {"bad": NaN}]}',
+        b"\xff\xfe",
+        '{"a": 1}'.encode("utf-16"),
+        '{"a": 1}'.encode("utf-16-le"),
+    ],
+)
+def test_loads_strict_json_rejects_non_strict_or_non_utf8(raw):
+    with pytest.raises(ValueError):
+        _loads_strict_json(raw)
+
+
+def test_loads_strict_json_accepts_finite_float_and_maps_recursion_error(monkeypatch):
+    assert _loads_strict_json(b"1.5") == 1.5
+
+    def boom(*args, **kwargs):
+        raise RecursionError("deeply nested")
+
+    monkeypatch.setattr(verification_mod.json, "loads", boom)
+    with pytest.raises(ValueError):
+        _loads_strict_json(b"{}")
+
+
+@pytest.mark.parametrize(
+    "bad_id",
+    ["", ".", "..", "a/b", "/a", "a/", "a\\b", "a\x00b", None, 1, []],
+)
+def test_is_safe_id_rejects_unsafe_values(bad_id):
+    assert _is_safe_id(bad_id) is False
+
+
+def test_is_safe_id_accepts_valid_run_id():
+    assert _is_safe_id("hp-20261116-120000-1") is True
+
+
+def test_evidence_problems_refuses_dotdot_run_id_even_with_planted_parent_bundle(
+    store,
+    service,
+    verification,
+    monkeypatch,
+):
+    post = draft(service)
+    report = verification.verify(post.id, actor="tester").report
+    real_bundle = store.root / report["howlproof"]["bundle_path"]
+    parent_bundle = store.root / "verification"
+    for name in ("manifest.json", "result.json", "target.json", "config.json", "checks.jsonl"):
+        shutil.copy2(real_bundle / name, parent_bundle / name)
+
+    def mutate(doc):
+        doc["howlproof"]["run_id"] = ".."
+        doc["howlproof"]["bundle_path"] = f"{HOWLPROOF_ROOT}/.."
+        doc["outcome"] = derive_outcome(doc)
+
+    forged = rewrite_report(store, post, mutate)
+    called: list[object] = []
+    monkeypatch.setattr(verification_mod, "bundle_problems", lambda path: called.append(path) or ([], {}))
+
+    problems = ReportVerifier(store).problems("verification", reload(store, post), forged)
+    assert problems == ["the report points at a HowlProof bundle outside the evidence root"]
+    assert called == []
+
+
+@pytest.mark.parametrize("bad_run_id", ["..", "../escape", "a\\b", "a\x00b"])
+def test_verify_blocks_unsafe_run_id_without_calling_bundle_problems(
+    store,
+    service,
+    verification,
+    fake,
+    monkeypatch,
+    bad_run_id,
+):
+    post = draft(service)
+    fake.stdout = json.dumps(
+        {
+            "schema": "howlproof.result/v1",
+            "run_id": bad_run_id,
+            "authority": AUTHORITY,
+            "version": "0.0.0-fake",
+            "verdict": "PROVEN",
+            "deciding_rule": "scripted",
+            "rationale": [],
+            "criteria": [],
+            "checks": [check("secrets.scan")],
+            "findings": [],
+            "unresolved_risks": [],
+            "limitations": [],
+            "target": {"tree_digest_before": "0" * 64, "tree_digest_after": "0" * 64},
+            "manifest": {"implementation_hash": "f" * 64},
+        }
+    )
+    called: list[object] = []
+    monkeypatch.setattr(verification_mod, "bundle_problems", lambda path: called.append(path) or ([], {}))
+
+    result = verification.verify(post.id, actor="tester")
+    assert not result.eligible and result.report["outcome"]["status"] == BLOCKED
+    assert result.report["howlproof"]["manifest_sha256"] is None
+    assert called == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"claims": [{"claim_id": "c1", "text": "x", "evidence_refs": ["e1"]}], "evidence": None},
+        {"claims": [{"claim_id": "c1", "text": "x", "evidence_refs": ["e1"]}], "evidence": 5},
+        {"claims": [{"claim_id": "c1", "text": "x", "evidence_refs": ["e1"]}], "evidence": {}},
+        {
+            "claims": [{"claim_id": "c1", "text": "x", "evidence_refs": ["e1"]}],
+            "evidence": [{"id": ["e1"], "source_ref": "https://example.com"}],
+        },
+        {
+            "claims": [{"claim_id": "c1", "text": "x", "evidence_refs": ["e1"]}],
+            "evidence": [{"id": {"k": "v"}, "source_ref": "https://example.com"}],
+        },
+        {"claims": [{"claim_id": "c1", "text": "x", "evidence_refs": 5}], "evidence": []},
+        {
+            "claims": [{"claim_id": "c1", "text": "x", "evidence_refs": "e1"}],
+            "evidence": [{"id": "e1", "source_ref": "https://example.com"}],
+        },
+        {
+            "claims": [{"claim_id": "c1", "text": "x", "evidence_refs": {"e1": 1}}],
+            "evidence": [{"id": "e1", "source_ref": "https://example.com"}],
+        },
+    ],
+)
+def test_read_claims_handles_malformed_shapes_without_raising(tmp_path, payload):
+    bundle = tmp_path / "claims.json"
+    bundle.write_text(json.dumps(payload), encoding="utf-8")
+    assert _read_claims(bundle) == (["x"], ["c1"], {})
+
+
+def test_read_claims_rejects_nan_json(tmp_path):
+    bundle = tmp_path / "claims.json"
+    bundle.write_bytes(b'{"claims": [{"claim_id": "c1", "text": "x"}], "score": NaN}')
+    assert _read_claims(bundle) == (None, [], {})
+
+
+def test_claim_file_over_limit_reports_exceeds_problem(store, service, verification, monkeypatch):
+    monkeypatch.setattr(verification_mod, "MAX_CLAIM_FILE_BYTES", 32)
+    post = draft(service)
+    root = store.root / "claims" / post.id
+    root.mkdir(parents=True)
+    (root / "big.txt").write_bytes(b"x" * 33)
+
+    report = blocked(verification.verify(post.id, actor="tester"), store, post, "exceeds 32 bytes")
+    assert any("claims entry big.txt exceeds 32 bytes" in p for p in report["package"]["problems"])
+
+
+@pytest.mark.parametrize("bad_key", ["", ".", "/etc/passwd", "../x", "a\\b", "a\x00b"])
+def test_bundle_problems_rejects_unsafe_index_keys(tmp_path, bad_key):
+    bundle = tmp_path / "bundle"
+    manifest = _make_valid_bundle(bundle)
+    manifest["file_hashes"][bad_key] = "0" * 64
+    (bundle / "manifest.json").write_bytes(json.dumps(manifest).encode("utf-8"))
+
+    problems, _ = bundle_problems(bundle)
+    assert any("unsafe path" in item and repr(bad_key) in item for item in problems)
+
+
+def test_bundle_problems_reports_overlong_index_key_instead_of_raising(tmp_path):
+    bundle = tmp_path / "bundle"
+    manifest = _make_valid_bundle(bundle)
+    long_key = "a" * 500
+    manifest["file_hashes"][long_key] = "0" * 64
+    (bundle / "manifest.json").write_bytes(json.dumps(manifest).encode("utf-8"))
+
+    problems, _ = bundle_problems(bundle)
+    assert any("could not be read as a bounded regular file" in item for item in problems)
+
+
+def test_bundle_problems_rejects_oversized_manifest_and_member(tmp_path, monkeypatch):
+    bundle = tmp_path / "bundle"
+    _make_valid_bundle(bundle, extra_files={"extra.txt": b"x" * 1024})
+    manifest_len = len((bundle / "manifest.json").read_bytes())
+
+    monkeypatch.setattr(verification_mod, "MAX_BUNDLE_FILE_BYTES", manifest_len - 1)
+    problems, _ = bundle_problems(bundle)
+    assert problems == ["the HowlProof bundle manifest is not readable JSON"]
+
+    monkeypatch.setattr(verification_mod, "MAX_BUNDLE_FILE_BYTES", manifest_len + 64)
+    problems, _ = bundle_problems(bundle)
+    assert any(
+        "could not be read as a bounded regular file" in item and "'extra.txt'" in item
+        for item in problems
+    )
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="os.mkfifo is not available")
+def test_bundle_problems_rejects_indexed_and_unindexed_fifos(tmp_path):
+    indexed = tmp_path / "indexed"
+    manifest = _make_valid_bundle(indexed)
+    os.mkfifo(indexed / "pipe")
+    manifest["file_hashes"]["pipe"] = "0" * 64
+    (indexed / "manifest.json").write_bytes(json.dumps(manifest).encode("utf-8"))
+    problems, _ = bundle_problems(indexed)
+    assert any(
+        "could not be read as a bounded regular file" in item and "'pipe'" in item for item in problems
+    )
+
+    unindexed = tmp_path / "unindexed"
+    _make_valid_bundle(unindexed)
+    os.mkfifo(unindexed / "extra_pipe")
+    problems, _ = bundle_problems(unindexed)
+    assert any("outside its integrity index" in item and "extra_pipe" in item for item in problems)
+
+
+def test_bundle_problems_rejects_symlink_and_non_strict_result_or_target(tmp_path):
+    sym_bundle = tmp_path / "sym"
+    _make_valid_bundle(sym_bundle)
+    (sym_bundle / "link.txt").symlink_to(sym_bundle / "config.json")
+    problems, _ = bundle_problems(sym_bundle)
+    assert any("symbolic link" in item for item in problems)
+
+    for target_file, bad_bytes in (
+        ("result.json", b'{"verdict": "PROVEN", "score": NaN}'),
+        ("target.json", b'{"tree_digest_before": "a", "score": NaN}'),
+    ):
+        nan_bundle = tmp_path / f"nan-{target_file}"
+        _make_valid_bundle(nan_bundle, extra_files={target_file: bad_bytes})
+        problems, _ = bundle_problems(nan_bundle)
+        assert problems == ["the HowlProof bundle lacks a readable result, target or configuration"]
+
+
+def test_report_readers_reject_in_repo_symlink_oversized_and_nan(store, service, verification, monkeypatch):
+    post = draft(service)
+    verification.verify(post.id, actor="tester")
+    stored = reload(store, post)
+    real_ref = stored.verification_ref
+    real_path = store.root / real_ref.path
+
+    # 1. Symlink inside the repository with matching hash
+    sym_rel = f"verification/{post.id}/sym-report.json"
+    (store.root / sym_rel).symlink_to(real_path)
+    sym_ref = ArtifactRef(sym_rel, real_ref.sha256, real_ref.content_fingerprint)
+    assert ReportVerifier(store).load(stored, sym_ref) == (
+        None,
+        ["the verification report file is missing or unreadable"],
+    )
+    assert verification._previous_verdict(replace(stored, verification_ref=sym_ref)) is None
+
+    approval_dir = store.root / "approvals" / post.id
+    approval_dir.mkdir(parents=True, exist_ok=True)
+    real_approval = approval_dir / "real.json"
+    real_approval.write_text(json.dumps({"accepted_limitations": ["a"]}), encoding="utf-8")
+    sym_approval_rel = f"approvals/{post.id}/sym.json"
+    (store.root / sym_approval_rel).symlink_to(real_approval)
+    approved_sym = replace(
+        stored,
+        state=S.APPROVED,
+        approval_ref=ArtifactRef(
+            sym_approval_rel,
+            hashlib.sha256(real_approval.read_bytes()).hexdigest(),
+            stored.computed_fingerprint(),
+        ),
+    )
+    assert verification._accepted_limitations(approved_sym) is None
+
+    # 2. NaN with matching hash
+    nan_bytes = b'{"verdict": "PROVEN", "accepted_limitations": ["a"], "x": NaN}'
+    nan_rel = f"verification/{post.id}/nan-report.json"
+    (store.root / nan_rel).write_bytes(nan_bytes)
+    nan_ref = ArtifactRef(nan_rel, hashlib.sha256(nan_bytes).hexdigest(), real_ref.content_fingerprint)
+    assert ReportVerifier(store).load(stored, nan_ref) == (
+        None,
+        ["the verification report is not valid JSON"],
+    )
+    assert verification._previous_verdict(replace(stored, verification_ref=nan_ref)) is None
+
+    nan_approval_rel = f"approvals/{post.id}/nan.json"
+    (store.root / nan_approval_rel).write_bytes(nan_bytes)
+    approved_nan = replace(
+        stored,
+        state=S.APPROVED,
+        approval_ref=ArtifactRef(
+            nan_approval_rel,
+            hashlib.sha256(nan_bytes).hexdigest(),
+            stored.computed_fingerprint(),
+        ),
+    )
+    assert verification._accepted_limitations(approved_nan) is None
+
+    # 3. Oversized file
+    monkeypatch.setattr(verification_mod, "MAX_REPORT_BYTES", 16)
+    assert ReportVerifier(store).load(stored, real_ref) == (
+        None,
+        ["the verification report file is missing or unreadable"],
+    )
+    assert verification._previous_verdict(stored) is None
+    approved_real = replace(
+        stored,
+        state=S.APPROVED,
+        approval_ref=ArtifactRef(
+            f"approvals/{post.id}/real.json",
+            hashlib.sha256(real_approval.read_bytes()).hexdigest(),
+            stored.computed_fingerprint(),
+        ),
+    )
+    assert verification._accepted_limitations(approved_real) is None
+
+
+@pytest.mark.parametrize("bad_id", ["../x", ".."])
+def test_link_results_rejects_unsafe_acquisition_id(store, service, verification, fake, bad_id):
+    url = "https://example.com/unsafe"
+    (store.root / ACQUISITION_STORE).mkdir(parents=True, exist_ok=True)
+    (store.root / ACQUISITION_STORE / "x.json").write_text('{"ok": true}', encoding="utf-8")
+    fake.acquisitions = {url: {"id": bad_id}}
+    post = draft(service, TEXT + f"\n{url}", urls=[url])
+
+    result = verification.verify(post.id, actor="tester", allow_network=True)
+    assert result.report["links"]["results"][0]["acquisition_id"] is None
+    assert [e for e in result.report["evidence"] if e["role"] == "link_acquisition"] == []
+    link_record = next(r for r in result.report["preflight"] if r["id"] == "links.reachability")
+    warnings = [f for f in link_record["findings"] if f["code"] == "LINK_RECORD_UNUSABLE"]
+    assert len(warnings) == 1 and warnings[0]["severity"] == "warning"
+
+
+@pytest.mark.parametrize("mode", ["symlink", "nan", "non_object"])
+def test_link_results_warns_on_symlinked_or_non_strict_record(store, service, verification, fake, mode):
+    url = f"https://example.com/{mode}"
+    record_id = f"rec-{mode}"
+    records_dir = store.root / ACQUISITION_STORE / "records"
+    records_dir.mkdir(parents=True, exist_ok=True)
+    record_path = records_dir / f"{record_id}.json"
+    if mode == "symlink":
+        target = records_dir / "real.json"
+        target.write_text('{"id": "real"}', encoding="utf-8")
+        record_path.symlink_to(target)
+    elif mode == "nan":
+        record_path.write_bytes(b'{"id": "rec-nan", "score": NaN}')
+    else:
+        record_path.write_bytes(b"[]")
+    fake.acquisitions = {url: {"id": record_id}}
+    post = draft(service, TEXT + f"\n{url}", urls=[url])
+
+    result = verification.verify(post.id, actor="tester", allow_network=True)
+    assert result.report["links"]["results"][0]["acquisition_id"] == record_id
+    assert [e for e in result.report["evidence"] if e["role"] == "link_acquisition"] == []
+    link_record = next(r for r in result.report["preflight"] if r["id"] == "links.reachability")
+    warnings = [f for f in link_record["findings"] if f["code"] == "LINK_RECORD_UNUSABLE"]
+    assert len(warnings) == 1 and warnings[0]["severity"] == "warning"
+
+
+def test_link_results_silent_on_missing_record_and_records_valid_evidence(store, service, verification, fake):
+    missing_url = "https://example.com/missing"
+    valid_url = "https://example.com/valid"
+    fake.acquisitions = {
+        missing_url: {"id": "rec-absent"},
+        valid_url: {},
+    }
+    post = draft(service, TEXT + f"\n{missing_url}\n{valid_url}", urls=[missing_url, valid_url])
+
+    result = verification.verify(post.id, actor="tester", allow_network=True)
+    link_record = next(r for r in result.report["preflight"] if r["id"] == "links.reachability")
+    assert [f for f in link_record["findings"] if f["code"] == "LINK_RECORD_UNUSABLE"] == []
+    link_ev = [e for e in result.report["evidence"] if e["role"] == "link_acquisition"]
+    assert len(link_ev) == 1 and link_ev[0]["path"].startswith(f"{ACQUISITION_STORE}/records/acq-")
