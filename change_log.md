@@ -6,6 +6,7 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* Approval and schedule records of the LinkedIn publisher are read more strictly. A link, a named pipe or a file that is too large is refused without waiting, `NaN`, infinite and overflowing numbers are not valid JSON and are never signed, and single-line or pattern-matched fields with a trailing line break, carriage return or NUL byte are rejected. A linked `approvals` or post-approval folder is an error; its schedule records were ignored before.
 * The web interface claims only what was checked. After a style check alone it called the meaning verified and the voice matched, and it named the model that wrote a text as its independent reviewer. Now it says who compared the two texts, or that nobody did, and only for the text that was compared.
 * In the web interface, `[HUMANIZE]` and `[HOWL IT]` show what the checks and the models found before you accept the new text. `[HOWL IT]` replaced the draft without showing it, and neither showed the remarks of the models.
 * The web interface has a field for what you want changed, such as "shorten to 90 words". `/api/humanize` and `/api/howl` take it as `instruction`.
