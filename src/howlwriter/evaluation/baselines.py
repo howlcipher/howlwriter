@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-from datetime import date
 from functools import partial
 from pathlib import Path
 import tempfile
@@ -24,7 +23,6 @@ from howlwriter.domain.generation_provenance import ModelCallRecord
 from howlwriter.domain.modes import WritingMode
 from howlwriter.domain.outline import NodeKind, Outline, OutlineNode
 from howlwriter.domain.report import WritingReport
-from howlwriter.domain.source import Source
 from howlwriter.evaluation.models import BenchmarkCase, CandidateOutput
 from howlwriter.humanize.rewriter import ModelHumanizerRewriter
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
@@ -200,24 +198,6 @@ def _outline(case: BenchmarkCase) -> Outline:
     )
 
 
-def _sources(case: BenchmarkCase) -> list[Source]:
-    return [
-        Source(
-            id=f"S{number:03d}",
-            title=source.get("title", f"Source {number}"),
-            authors=source.get("authors", []),
-            publication_date=date(int(source["year"]), 1, 1) if source.get("year") else None,
-            url=source.get("url"),
-            doi=source.get("doi"),
-            publisher=source.get("publisher"),
-            retrieved_text=source.get("snippet", source.get("summary", "")),
-            relevance="DIRECT",
-            evidence_depth="FULL_TEXT",
-        )
-        for number, source in enumerate(case.source_corpus, start=1)
-    ]
-
-
 def _one_call(
     build_prompt: Callable[[BenchmarkCase], str], instruction: str, case: BenchmarkCase,
 ) -> dict[str, Any]:
@@ -241,7 +221,7 @@ def _first_step(case: BenchmarkCase) -> dict[str, Any]:
                 text, default_config(), realization=None, instruction=_instruction(case))
         elif _is_paper(case):
             result = ModelAcademicWriter().draft_paper(
-                _assignment(case), _sources(case), config=default_config())
+                _assignment(case), case.sources(), config=default_config())
         else:
             result = OutlineWriter().draft(_outline(case))
     return {"text": result.document.text, **_measured_calls(recorder.calls)}
@@ -259,7 +239,7 @@ def _pipeline(case: BenchmarkCase) -> dict[str, Any]:
 
     if _is_paper(case):
         result = run_academic_pipeline(
-            _assignment(case), config=default_config(), existing_sources=_sources(case), seed=42)
+            _assignment(case), config=default_config(), existing_sources=case.sources(), seed=42)
     elif case.input_text:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "text.md"

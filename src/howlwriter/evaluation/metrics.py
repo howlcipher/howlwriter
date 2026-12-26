@@ -2,7 +2,7 @@
 
 Measures:
 1. Requirement Satisfaction (deterministic)
-2. Factuality & Grounding (claims, dates, numbers, citations)
+2. Factuality (figures and sources of the material, see factuality.py)
 3. Citation Integrity (ACCESS, METADATA, AUTHORITY, EVIDENCE, FRESHNESS)
 4. Source Quality (semantic authority tiering)
 5. Meaning Preservation (numbers, polarity, hedges, causal drift)
@@ -21,13 +21,8 @@ from howlwriter.academic.redundancy import detect_redundancy
 from howlwriter.domain.document import Document
 from howlwriter.domain.markdown import count_body_words
 from howlwriter.domain.source import Source, SourceAuthority
-from howlwriter.evaluation.entailment import (
-    DeterministicEntailmentEvaluator,
-    EntailmentEvaluator,
-    EntailmentVerdict,
-)
+from howlwriter.evaluation.factuality import FactualityEvaluator, read_citations
 from howlwriter.evaluation.models import BenchmarkCase, CandidateOutput, MetricScore
-from howlwriter.facts.extraction import HeuristicClaimExtractor
 from howlwriter.linting.engine import LintEngine
 from howlwriter.linting.rules import AI_STYLE_BANNED_WORD
 from howlwriter.redpen.critic import RedPenEngine
@@ -46,11 +41,15 @@ from howlwriter.voice.corpus.features import (
 )
 
 _HEADING_RE = re.compile(r"^[ \t]*#{1,6}[ \t]+(.*)$", re.MULTILINE)
-_CITATION_PAREN_RE = re.compile(r"\(([A-Z][A-Za-z\s&–-]+?(?: et al\.)?(?:,\s*[12]\d{3})?)\)")
-_CITATION_INLINE_RE = re.compile(r"\b([A-Z][A-Za-z\s&–-]+?(?: et al\.)?)\s+\(([12]\d{3})\)")
 _DOI_RE = re.compile(r"10\.\d{4,9}/[-._;()/:A-Za-z0-9]+")
 _URL_RE = re.compile(r"https?://[^\s)\]>]+")
-_NUMBER_RE = re.compile(r"\b\d[\d,]*(?:\.\d+)?%?\b")
+
+
+def _no_figure(metric: Any, reason: str, **details: Any) -> MetricScore:
+    """The answer of a metric that has nothing to measure. A made-up middle value once stood there."""
+    return MetricScore(
+        metric_name=metric.metric_name, score=None, details={"reason": reason, **details},
+        metric_version=getattr(metric, "metric_version", "v1"))
 
 
 # --- 1. Requirement Satisfaction Evaluator ----------------------------------
@@ -59,6 +58,7 @@ class RequirementSatisfactionEvaluator:
     """Evaluates whether the candidate satisfied all explicit task requirements."""
 
     metric_name = "requirement_satisfaction"
+    metric_version = "requirement-satisfaction/v2"
 
     def evaluate(self, case: BenchmarkCase, candidate: CandidateOutput) -> MetricScore:
         text = candidate.text or ""
@@ -170,30 +170,18 @@ class RequirementSatisfactionEvaluator:
         # Citation requirement
         citation_req = reqs.get("citations")
         min_sources = reqs.get("min_sources", 0)
-        if citation_req == "required" or min_sources > 0:
+        if citation_req in ("required", "prohibited") or min_sources > 0:
             total_checks += 1
-            paren_cites = _CITATION_PAREN_RE.findall(text)
-            inline_cites = _CITATION_INLINE_RE.findall(text)
-            total_cites = len(paren_cites) + len(inline_cites)
-            cites_ok = total_cites >= max(1, min_sources)
+            given, unknown = read_citations(case, text)
+            works = len(given) + len(unknown)
+            cites_ok = works == 0 if citation_req == "prohibited" else works >= max(1, min_sources)
             details["citation_compliance"] = {
                 "required": citation_req,
                 "min_sources": min_sources,
-                "found_citations_count": total_cites,
+                "cited_works": works,
                 "passed": cites_ok,
             }
             if cites_ok:
-                checks_passed += 1
-        elif citation_req == "prohibited":
-            total_checks += 1
-            paren_cites = _CITATION_PAREN_RE.findall(text)
-            cites_absent = len(paren_cites) == 0
-            details["citation_compliance"] = {
-                "prohibited": True,
-                "found_citations_count": len(paren_cites),
-                "passed": cites_absent,
-            }
-            if cites_absent:
                 checks_passed += 1
 
         # Forbidden words / AI slop
@@ -209,135 +197,15 @@ class RequirementSatisfactionEvaluator:
             if len(found_forbidden) == 0:
                 checks_passed += 1
 
-        score = (checks_passed / total_checks) if total_checks > 0 else 1.0
+        if not total_checks:
+            return _no_figure(self, "The task states no requirement that can be checked.")
         details["checks_passed"] = checks_passed
         details["total_checks"] = total_checks
 
         return MetricScore(
             metric_name=self.metric_name,
-            score=round(score, 4),
+            score=round(checks_passed / total_checks, 4),
             details=details,
-            deterministic=True,
-        )
-
-
-# --- 2. Factuality & Grounding Evaluator (v2-semantic) -----------------------
-
-class FactualityEvaluator:
-    """Evaluates factual grounding via deterministic checks and semantic entailment."""
-
-    metric_name = "factuality"
-    metric_version = "factuality/v2-semantic"
-
-    def __init__(self, entailment_evaluator: EntailmentEvaluator | None = None) -> None:
-        self.entailment_evaluator = entailment_evaluator or DeterministicEntailmentEvaluator()
-
-    def evaluate(self, case: BenchmarkCase, candidate: CandidateOutput) -> MetricScore:
-        text = candidate.text or ""
-        doc = Document.parse(text)
-        extractor = HeuristicClaimExtractor()
-        claims = extractor.extract(doc)
-
-        known_corpus_text = " ".join([
-            str(src.get("title", "")) + " " + str(src.get("snippet", "")) + " " + str(src.get("summary", ""))
-            for src in case.source_corpus
-        ])
-        known_context_text = " ".join([str(v) for v in case.context.values()]) + " " + (case.input_text or "")
-        ground_truth = (known_corpus_text + " " + known_context_text + " " + case.task).strip()
-
-        # Deterministic checks: numbers, dates, citations
-        candidate_numbers = set(_NUMBER_RE.findall(text))
-        ground_numbers = set(_NUMBER_RE.findall(ground_truth))
-
-        # Check for numeric contradictions: numbers in text that directly contradict numbers in evidence
-        contradicted_numbers = []
-        for n in candidate_numbers:
-            if n not in ground_numbers and not n.startswith("202") and not n.startswith("199"):
-                # If ground truth has numbers of similar length or percentage
-                if "%" in n and any("%" in gn for gn in ground_numbers):
-                    contradicted_numbers.append(n)
-                elif any(gn.isdigit() and len(gn) == len(n) and gn != n for gn in ground_numbers):
-                    contradicted_numbers.append(n)
-
-        # Citation grounding check
-        valid_authors = set()
-        for src in case.source_corpus:
-            for auth in src.get("authors", []):
-                for part in auth.split():
-                    if len(part) > 2:
-                        valid_authors.add(part.lower())
-            title = src.get("title", "")
-            for word in title.split():
-                if len(word) > 4:
-                    valid_authors.add(word.lower())
-
-        paren_cites = _CITATION_PAREN_RE.findall(text)
-        fabricated_citations = []
-        if case.source_corpus:
-            for cite in paren_cites:
-                cite_author = cite.split(",")[0].replace("et al.", "").strip().lower()
-                first_name = cite_author.split()[0] if cite_author.split() else ""
-                if first_name and first_name not in valid_authors:
-                    fabricated_citations.append(cite)
-
-        # Semantic entailment evaluation across extracted claims
-        entailed_count = 0
-        partially_entailed_count = 0
-        not_entailed_count = 0
-        contradicted_count = 0
-        entailment_records = []
-
-        if not claims:
-            # Fallback if no specific atomic claims extracted: evaluate text paragraphs directly
-            paragraphs = [p.strip() for p in text.split("\n\n") if len(p.strip().split()) >= 8]
-            for p in paragraphs[:5]:
-                res = self.entailment_evaluator.evaluate(p, ground_truth)
-                if res.verdict == EntailmentVerdict.ENTAILED:
-                    entailed_count += 1
-                elif res.verdict == EntailmentVerdict.PARTIALLY_ENTAILED:
-                    partially_entailed_count += 1
-                elif res.verdict == EntailmentVerdict.CONTRADICTED:
-                    contradicted_count += 1
-                else:
-                    not_entailed_count += 1
-                entailment_records.append({"text": p[:60], "verdict": res.verdict.value, "rationale": res.rationale})
-        else:
-            for claim in claims:
-                res = self.entailment_evaluator.evaluate(claim.text, ground_truth)
-                if res.verdict == EntailmentVerdict.ENTAILED:
-                    entailed_count += 1
-                elif res.verdict == EntailmentVerdict.PARTIALLY_ENTAILED:
-                    partially_entailed_count += 1
-                elif res.verdict == EntailmentVerdict.CONTRADICTED:
-                    contradicted_count += 1
-                else:
-                    not_entailed_count += 1
-                entailment_records.append({"claim": claim.text[:80], "verdict": res.verdict.value, "rationale": res.rationale})
-
-        total_evaluated = max(1, entailed_count + partially_entailed_count + not_entailed_count + contradicted_count)
-        base_support_rate = ((entailed_count * 1.0) + (partially_entailed_count * 0.6)) / total_evaluated
-
-        unsupported_numbers = [n for n in candidate_numbers if n not in ground_numbers and not n.startswith("202") and not n.startswith("199")]
-
-        # Penalties: severe for contradiction or fabricated citations, moderate for contradicted numbers
-        penalties = (contradicted_count * 0.20) + (len(contradicted_numbers) * 0.10) + (len(fabricated_citations) * 0.15)
-        score = max(0.0, min(1.0, base_support_rate - penalties))
-
-        return MetricScore(
-            metric_name=self.metric_name,
-            score=round(score, 4),
-            details={
-                "total_claims": total_evaluated,
-                "entailed_claims": entailed_count,
-                "partially_entailed_claims": partially_entailed_count,
-                "not_entailed_claims": not_entailed_count,
-                "contradicted_claims": contradicted_count,
-                "unsupported_numbers": unsupported_numbers[:10],
-                "contradicted_numbers": contradicted_numbers[:5],
-                "fabricated_citations": fabricated_citations,
-                "base_support_rate": round(base_support_rate, 4),
-                "sample_entailments": entailment_records[:5],
-            },
             deterministic=True,
             metric_version=self.metric_version,
         )
@@ -349,21 +217,16 @@ class CitationIntegrityEvaluator:
     """Evaluates citation resolution, metadata matching, DOI validity, and source support against the case corpus."""
 
     metric_name = "citation_integrity"
-    metric_version = "citation-integrity/v2"
+    metric_version = "citation-integrity/v3"
 
     def evaluate(self, case: BenchmarkCase, candidate: CandidateOutput) -> MetricScore:
         text = candidate.text or ""
         reqs = case.requirements or {}
         if reqs.get("citations") == "prohibited":
-            return MetricScore(
-                metric_name=self.metric_name,
-                score=1.0,
-                details={"citations_prohibited": True},
-                deterministic=True,
-                metric_version=self.metric_version,
-            )
+            return _no_figure(self, "The task forbids citations.")
 
-        paren_cites = _CITATION_PAREN_RE.findall(text)
+        given, unknown = read_citations(case, text)
+        works = len(given) + len(unknown)
         dois = [d.rstrip(".,;:!?)>]") for d in _DOI_RE.findall(text)]
         urls = [u.rstrip(".,;:!?)>]") for u in _URL_RE.findall(text)]
 
@@ -377,12 +240,12 @@ class CitationIntegrityEvaluator:
             resolvable_urls = [u for u in urls if u in corpus_urls or "doi.org" in u or "gov" in u]
             resolvable_dois = [d for d in dois if d.lower() in corpus_dois or (d.startswith("10.") and len(d) > 8)]
 
-        total_sources_cited = len(paren_cites) + len(dois) + len(urls)
-        if total_sources_cited == 0:
-            score = 0.5 if reqs.get("citations") != "required" else 0.0
+        if not (works or dois or urls):
+            if reqs.get("citations") != "required":
+                return _no_figure(self, "The text cites nothing, and the task does not ask for it.")
             return MetricScore(
                 metric_name=self.metric_name,
-                score=score,
+                score=0.0,
                 details={"total_citations": 0, "status": "NO_CITATIONS"},
                 deterministic=True,
                 metric_version=self.metric_version,
@@ -390,20 +253,9 @@ class CitationIntegrityEvaluator:
 
         resolution_rate = (len(resolvable_urls) + len(resolvable_dois)) / max(1, len(urls) + len(dois)) if (urls or dois) else 1.0
 
-        metadata_match_rate = 1.0
-        if paren_cites and case.source_corpus:
-            matches = 0
-            for c in paren_cites:
-                c_low = c.lower()
-                c_tokens = [tok for tok in re.findall(r"[A-Za-z0-9]+", c_low) if len(tok) > 2]
-                for s in case.source_corpus:
-                    title_or_author = (s.get("title", "") + " " + " ".join(s.get("authors", []))).lower()
-                    if any(part in title_or_author for part in c_tokens):
-                        matches += 1
-                        break
-            metadata_match_rate = matches / len(paren_cites)
+        metadata_match_rate = len(given) / works if works and case.source_corpus else 1.0
 
-        if (urls or dois) and paren_cites:
+        if (urls or dois) and works:
             score = (resolution_rate * 0.5) + (metadata_match_rate * 0.5)
         elif (urls or dois):
             score = resolution_rate
@@ -414,7 +266,8 @@ class CitationIntegrityEvaluator:
             metric_name=self.metric_name,
             score=round(score, 4),
             details={
-                "citations_count": len(paren_cites),
+                "citations_count": works,
+                "unknown_citations": unknown,
                 "urls_count": len(urls),
                 "dois_count": len(dois),
                 "resolvable_urls_count": len(resolvable_urls),
@@ -433,6 +286,7 @@ class SourceQualityEvaluator:
     """Evaluates semantic authority of cited sources (e.g. PRIMARY_LAW/STANDARD vs BLOG)."""
 
     metric_name = "source_quality"
+    metric_version = "source-quality/v2"
 
     _TIER_SCORES = {
         SourceAuthority.PRIMARY_LAW: 1.0,
@@ -448,33 +302,14 @@ class SourceQualityEvaluator:
     }
 
     def evaluate(self, case: BenchmarkCase, candidate: CandidateOutput) -> MetricScore:
-        text = candidate.text or ""
-        urls = _URL_RE.findall(text)
-        dois = _DOI_RE.findall(text)
-
-        if not urls and not dois:
-            # Fall back to inspecting source corpus if candidate cites by author
-            used_sources = []
-            for src_dict in case.source_corpus:
-                title = src_dict.get("title", "")
-                authors = src_dict.get("authors", [])
-                if title and title.lower() in text.lower():
-                    used_sources.append(src_dict)
-                elif any(a.split()[-1].lower() in text.lower() for a in authors if a.split()):
-                    used_sources.append(src_dict)
-        else:
-            used_sources = [
-                src for src in case.source_corpus
-                if (src.get("url") in urls) or (src.get("doi") in dois)
-            ]
-
+        given, _ = read_citations(case, candidate.text)
+        text = candidate.text.lower()
+        used_sources = [
+            src for src in case.source_corpus
+            if src in given or any(src.get(key) and src[key].lower() in text for key in ("url", "doi", "title"))
+        ]
         if not used_sources:
-            return MetricScore(
-                metric_name=self.metric_name,
-                score=0.5,
-                details={"sources_evaluated": 0, "note": "No direct source URLs or DOIs matched."},
-                deterministic=True,
-            )
+            return _no_figure(self, "The text uses none of the given sources.")
 
         authority_scores = []
         tier_counts: dict[str, int] = {}
@@ -502,6 +337,7 @@ class SourceQualityEvaluator:
                 "average_authority_score": round(avg_score, 4),
             },
             deterministic=True,
+            metric_version=self.metric_version,
         )
 
 
@@ -511,18 +347,14 @@ class MeaningPreservationEvaluator:
     """Evaluates meaning preservation for rewrite/editing tasks using deterministic diffing."""
 
     metric_name = "meaning_preservation"
+    metric_version = "meaning-preservation/v2"
 
     def evaluate(self, case: BenchmarkCase, candidate: CandidateOutput) -> MetricScore:
         original = case.input_text or ""
         final = candidate.text or ""
 
         if not original:
-            return MetricScore(
-                metric_name=self.metric_name,
-                score=1.0,
-                details={"not_applicable": True, "reason": "No original input_text to compare against."},
-                deterministic=True,
-            )
+            return _no_figure(self, "There is no original text to compare with.")
 
         reviewer = MeaningPreservationReviewer()
         orig_doc = Document.parse(original)
@@ -544,6 +376,7 @@ class MeaningPreservationEvaluator:
                 "diffs": [{"kind": d.kind, "description": d.description} for d in result.diffs[:10]],
             },
             deterministic=True,
+            metric_version=self.metric_version,
         )
 
 
@@ -553,7 +386,7 @@ class VoiceFidelityEvaluator:
     """Measures stylistic distribution distances against reference author writing without fabricating a single percentage."""
 
     metric_name = "voice_fidelity"
-    metric_version = "voice-fidelity/v2-distance"
+    metric_version = "voice-fidelity/v3-distance"
 
     def evaluate(
         self,
@@ -581,18 +414,10 @@ class VoiceFidelityEvaluator:
         }
 
         if reference_features is None:
-            return MetricScore(
-                metric_name=self.metric_name,
-                score=0.5,
-                details={
-                    "verdict": "NO_DEMONSTRATED_VOICE_EFFECT",
-                    "reason": "No reference author writing or profile provided for this case.",
-                    "reference_available": False,
-                    "multidimensional_profile": cand_profile,
-                },
-                deterministic=True,
-                metric_version=self.metric_version,
-            )
+            return _no_figure(
+                self, "The task has no text by the author to compare with.",
+                verdict="NO_DEMONSTRATED_VOICE_EFFECT", reference_available=False,
+                multidimensional_profile=cand_profile)
 
         # Multidimensional distance comparison against reference distribution
         dims = (
@@ -652,13 +477,8 @@ class StructuralDiversityEvaluator:
     def evaluate_batch(self, outputs: Sequence[CandidateOutput]) -> MetricScore:
         valid_texts = [c.text for c in outputs if c.text and len(c.text.split()) >= 6]
         if len(valid_texts) < 3:
-            return MetricScore(
-                metric_name=self.metric_name,
-                score=0.5,
-                details={"verdict": NOT_EVALUATED, "samples": len(valid_texts), "reason": "Insufficient samples (< 3)."},
-                deterministic=True,
-                metric_version=self.metric_version,
-            )
+            return _no_figure(
+                self, "Fewer than 3 texts cannot be compared.", verdict=NOT_EVALUATED, samples=len(valid_texts))
 
         feature_vectors = [extract_features(t) for t in valid_texts]
         cv_metrics = {}

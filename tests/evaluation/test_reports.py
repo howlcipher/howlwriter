@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from howlwriter.evaluation.models import BenchmarkRun
+from howlwriter.evaluation.models import BenchmarkRun, CaseEvaluationResult, MetricScore
 from howlwriter.evaluation.reports import (
     compare_runs,
     generate_markdown_report,
@@ -182,7 +182,7 @@ def test_unknown_figures_are_shown_as_unknown():
         systems_evaluated=["howlwriter_full"], telemetry={"howlwriter_full": unknown},
         tradeoff_multipliers={"latency_multiplier": None, "call_multiplier": None, "token_multiplier": None},
         structural_diversity={"howlwriter_full": {
-            "score": 0.5, "details": {"verdict": "NOT_EVALUATED", "samples": 0}}},
+            "score": None, "details": {"verdict": "NOT_EVALUATED", "samples": 0}}},
     ))
     assert "| `howlwriter_full` | unknown | unknown | unknown | 3 | 0.0% |" in report
     assert "| `howlwriter_full` | **NOT_EVALUATED** | unknown | unknown | unknown |" in report
@@ -229,3 +229,34 @@ def test_only_a_run_that_can_be_compared_passes(current, status):
 
 def test_two_results_without_a_figure_are_no_pass():
     assert compare_runs(finished(), finished())["status"] == "NOT_COMPARABLE"
+
+
+def test_a_metric_that_measured_nothing_has_no_figure_in_the_report():
+    """A middle value stood there: 0.5 for the voice of a text without a reference, 1.0 for a missing original."""
+    empty = {"mean": None, "n": 0}
+    report = generate_markdown_report(finished(
+        systems_evaluated=["raw_model", "howlwriter_full"],
+        metric_statistics={"raw_model": {"factuality": empty}, "howlwriter_full": {"factuality": {"mean": 0.75, "n": 2}}},
+        figures_to_check={"raw_model": 12, "howlwriter_full": None}))
+
+    assert "| **factuality** | unknown | 0.750 (n=2) |" in report
+    assert "names the reason for each text" in report
+    assert "| **to be checked by a person** | 12 | unknown |" in report
+    assert "names the reason for each text" not in generate_markdown_report(scored(factuality=0.9))
+
+
+def test_a_metric_that_measures_in_another_way_is_not_compared():
+    """Otherwise the new factuality metric would look like a better HowlWriter, or like a worse one."""
+    def run(version: str, **means: float) -> BenchmarkRun:
+        result = scored(**means)
+        result.case_results = [CaseEvaluationResult(case_id="c", metric_scores={"howlwriter_full": {
+            "factuality": MetricScore(metric_name="factuality", score=means["factuality"], metric_version=version)}})]
+        return result
+
+    comparison = compare_runs(
+        run("factuality/v3", factuality=0.2, voice_fidelity=0.9), run("factuality/v2", factuality=0.9, voice_fidelity=0.9))
+
+    assert (comparison["status"], comparison["regressions"]) == ("NOT_COMPARABLE", [])
+    assert comparison["not_comparable"] == ["HowlWriter measures factuality in another way since the reference run."]
+    same = compare_runs(run("factuality/v3", factuality=0.2), run("factuality/v3", factuality=0.9))
+    assert same["status"] == "REGRESSION_DETECTED"

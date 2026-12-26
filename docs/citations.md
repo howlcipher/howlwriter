@@ -88,6 +88,10 @@ that year fits: "World Bank" for "The World Bank", "Muller" for "Müller". What
 fits no work is reported as unresolved, and so is an abbreviation that stands
 for a name.
 
+A date in parentheses is no citation: `(December 2021)`, `(March 9, 2023)`,
+`(In 2021, the agency revised it.)`. With a comma after the month it names an
+author: `(May, 2020)`.
+
 ## Source fields
 
 Besides title, authors, publisher, dates, URL, DOI and type, a source may
