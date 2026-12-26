@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from typing import Any
 from fastapi import APIRouter, HTTPException
@@ -242,190 +243,34 @@ def start_generate_paper(req: GeneratePaperRequest) -> JobResponse:
         ]
         all_warnings = citation_warnings + res.verification_summary.quotation_warnings
 
-        # Audit Requirement 3: Source Sufficiency
-        # Usable sources are those the domain classifies as DIRECT or SUPPORTING;
-        # tangential or irrelevant sources must not satisfy the minimum.
-        usable_sources_count = sum(1 for s in res.sources if s.is_usable)
-        used_usable_sources_count = sum(
-            1 for s in res.citation_analysis.used_sources if s.is_usable
-        )
-        sources_retrieved_count = res.report.sources_retrieved or usable_sources_count
-        sources_required_count = res.report.sources_required or res.spec.source_requirements.minimum_sources
-        sources_used_count = res.report.sources_used or used_usable_sources_count
-        is_source_deficient = sources_retrieved_count < sources_required_count
-        sources_sufficiency = "DEFICIENT" if is_source_deficient else "SUFFICIENT"
+        # Why the paper is not ready, then what is worth knowing without holding it back
+        review_reasons = [ReviewReasonDto(**vars(reason)) for reason in res.report.reasons]
 
-        # Audit Requirement 5: Categorized Review Reasons
-        review_reasons_list: list[ReviewReasonDto] = []
+        def note(category: str, title: str, *findings: str) -> None:
+            review_reasons.append(
+                ReviewReasonDto(category=category, title=title, findings=list(findings), severity="info"))
 
-        # 1. Research Sufficiency
-        if is_source_deficient:
-            review_reasons_list.append(
-                ReviewReasonDto(
-                    category="RESEARCH_SUFFICIENCY",
-                    severity="critical",
-                    title=(
-                        f"Source Deficiency ({sources_retrieved_count} gathered, "
-                        f"{sources_required_count} required)"
-                    ),
-                    explanation=(
-                        f"The research phase gathered {sources_retrieved_count} usable sources, "
-                        f"falling short of the requested minimum ({sources_required_count}). "
-                        "Try expanding topic keywords or broadening search constraints."
-                    ),
-                )
-            )
-
-        # 2. Source / Claim Support
-        unsupported_count = res.report.unsupported_claims or 0
-        contradicted_count = res.report.contradicted_claims or 0
-        abstract_only_count = sum(1 for s in source_dtos if s.evidence_origin == "ABSTRACT")
-        metadata_only_count = sum(1 for s in source_dtos if s.evidence_origin == "METADATA_ONLY")
-
-        if unsupported_count > 0 or contradicted_count > 0:
-            review_reasons_list.append(
-                ReviewReasonDto(
-                    category="SOURCE_CLAIM_SUPPORT",
-                    severity="critical",
-                    title=f"Unverified Claims ({unsupported_count} unsupported)",
-                    explanation=(
-                        f"{unsupported_count} claims drafted in the text lacked sufficient evidence in "
-                        "retrieved literature to verify factual support."
-                    ),
-                )
-            )
-
-        if abstract_only_count > 0 or metadata_only_count > 0:
-            review_reasons_list.append(
-                ReviewReasonDto(
-                    category="SOURCE_CLAIM_SUPPORT",
-                    severity="info",
-                    title=(
-                        f"Evidence Grounding: {abstract_only_count} Abstract / "
-                        f"{metadata_only_count} Metadata-Only"
-                    ),
-                    explanation=(
-                        "Truthful Grounding: Evidence is derived from scholarly abstracts and metadata. "
-                        "Full paper body text was not inspected."
-                    ),
-                )
-            )
-
-        # 3. Semantic Review
-        sem_status = res.report.semantic_meaning_status or res.report.meaning_preservation or "PASS"
-        if sem_status not in ("PASS", "PASS_WITH_WARNINGS"):
-            review_reasons_list.append(
-                ReviewReasonDto(
-                    category="SEMANTIC_REVIEW",
-                    severity="warning",
-                    title=f"Adversarial Semantic Review Flag ({sem_status})",
-                    explanation=(
-                        "Independent semantic reviewer identified potential factual "
-                        "distortion or nuance drift. Reviewer judgments represent "
-                        "automated scrutiny rather than absolute truth."
-                    ),
-                )
-            )
-
-        # 4. Word Count
         actual_words = res.report.actual_body_words or 0
         target_words = res.report.target_words or res.spec.target_words
-        if res.report.word_count_status in ("TOO_SHORT", "TOO_LONG"):
-            review_reasons_list.append(
-                ReviewReasonDto(
-                    category="WORD_COUNT",
-                    severity="warning",
-                    title=f"Word Count Deviation ({actual_words} / {target_words} words)",
-                    explanation=(
-                        f"Actual body length ({actual_words} words) is outside "
-                        f"specified tolerance ({res.report.word_count_status})."
-                    ),
-                )
-            )
+        if res.report.word_count_status in ("TOO_LONG", "TARGET_MISS"):
+            note("WORD_COUNT", "The paper is longer than asked for",
+                 f"{actual_words} words, with a target of {target_words}.")
+        depths = Counter(source.evidence_origin for source in source_dtos)
+        parts = {"ABSTRACT": "abstract", "METADATA_ONLY": "record"}
+        if unread := [depth for depth in parts if depths[depth]]:
+            note("SOURCE_CLAIM_SUPPORT", "Not every source was read in full",
+                 *(f"Only the {parts[depth]} was read: {depths[depth]}" for depth in unread))
+        if remarks := res.report.beside_the_reasons(
+                [*res.report.meaning_findings, *res.report.consistency_findings]):
+            note("SEMANTIC_REVIEW", "Remarks of the reviews", *remarks)
+        if formatting := [warning for warning in citation_warnings if "does not resolve" not in warning]:
+            note("CITATIONS", "Details of the reference list", *formatting)
+        # What the models noticed: a missing source, a contradiction, a rejected edit
+        if res.report.warnings:
+            note("OTHER", "Warnings from the run", *res.report.warnings)
 
-        # 5. Outline
-        if (res.report.present_outline_topics or 0) < (res.report.required_outline_topics or 0):
-            review_reasons_list.append(
-                ReviewReasonDto(
-                    category="OUTLINE",
-                    severity="warning",
-                    title=(
-                        f"Missing Outline Sections "
-                        f"({res.report.present_outline_topics}/{res.report.required_outline_topics})"
-                    ),
-                    explanation="One or more mandatory assignment outline sections were omitted or altered.",
-                )
-            )
-
-        # 6. Citations
-        # An unresolved citation is not a formatting notice. Reporting it as
-        # one told the writer that a fabricated citation was an upstream
-        # metadata problem, so it is raised separately and named for what it is.
-        unresolved = list(res.citation_analysis.unmatched_in_text_citations)
-        if unresolved:
-            shown = ", ".join(f'"{c}"' for c in unresolved[:5])
-            more = len(unresolved) - 5
-            if more > 0:
-                shown = f"{shown} and {more} more"
-            review_reasons_list.append(
-                ReviewReasonDto(
-                    category="CITATIONS",
-                    severity="critical",
-                    title=f"Unresolved in-text citations ({len(unresolved)})",
-                    explanation=(
-                        f"{shown} do not resolve to any collected source. Each "
-                        "must be removed or backed by a real source; none of "
-                        "them may appear in the References page."
-                    ),
-                )
-            )
-
-        formatting_warnings = [
-            w for w in all_warnings if "does not resolve" not in w
-        ]
-        if formatting_warnings:
-            review_reasons_list.append(
-                ReviewReasonDto(
-                    category="CITATIONS",
-                    severity="info",
-                    title=f"APA 7 Metadata Warnings ({len(formatting_warnings)} notices)",
-                    explanation=(
-                        "Missing upstream Crossref metadata (dates or authors) resulted in deterministic "
-                        "APA 7 fallbacks ('n.d.' or title citation)."
-                    ),
-                )
-            )
-
-        # 7. Source Operational Integrity
-        si_status = res.report.source_integrity_status or "PASS"
-        if si_status in ("FAIL", "BLOCKED"):
-            review_reasons_list.append(
-                ReviewReasonDto(
-                    category="SOURCE_INTEGRITY",
-                    severity="critical",
-                    title=f"Source Operational Integrity ({si_status})",
-                    explanation=(
-                        f"Operational integrity checks detected issues with {len(res.report.source_integrity_findings)} source(s). "
-                        "Check reachability, DOI validity, and metadata matching."
-                    ),
-                )
-            )
-        elif si_status == "NEEDS_REVIEW":
-            review_reasons_list.append(
-                ReviewReasonDto(
-                    category="SOURCE_INTEGRITY",
-                    severity="warning",
-                    title=f"Source Integrity Warnings ({res.report.source_integrity_warnings or 0} notices)",
-                    explanation="Some source URLs or metadata had operational warnings (e.g. redirected or slow response).",
-                )
-            )
-
-        # 8. What the models noticed: a missing source, a contradiction, a rejected edit
-        review_reasons_list += [
-            ReviewReasonDto(category="OTHER", severity="warning", title="Warning from the run", explanation=warning)
-            for warning in res.report.warnings
-        ]
-
+        cited = len(res.citation_analysis.used_sources)
+        required = res.spec.source_requirements.minimum_sources
         result_dto = AcademicResultDto(
             paper_text=res.final_document.text,
             title=res.spec.title,
@@ -438,14 +283,14 @@ def start_generate_paper(req: GeneratePaperRequest) -> JobResponse:
             outline_status=res.report.outline_status or "UNKNOWN",
             required_outline_topics=res.report.required_outline_topics or 0,
             present_outline_topics=res.report.present_outline_topics or 0,
-            sources_retrieved=sources_retrieved_count,
-            sources_used=sources_used_count,
-            sources_required=sources_required_count,
-            sources_sufficiency_status=sources_sufficiency,
+            sources_retrieved=len(res.sources),
+            sources_used=cited,
+            sources_required=required,
+            sources_sufficiency_status="SUFFICIENT" if cited >= required else "DEFICIENT",
             supported_claims=res.report.supported_claims or 0,
             partially_supported_claims=res.report.partially_supported_claims or 0,
-            unsupported_claims=unsupported_count,
-            contradicted_claims=contradicted_count,
+            unsupported_claims=res.report.unsupported_claims or 0,
+            contradicted_claims=res.report.contradicted_claims or 0,
             citation_style=res.report.citation_style or "apa7",
             in_text_citations=res.report.in_text_citations or 0,
             reference_entries=res.report.reference_entries or 0,
@@ -454,7 +299,7 @@ def start_generate_paper(req: GeneratePaperRequest) -> JobResponse:
             researcher_provider=res.report.researcher_provider,
             humanizer_provider=res.report.humanizer_provider,
             meaning_reviewer_provider=res.report.meaning_reviewer_provider,
-            meaning_reviewer_verdict=sem_status,
+            meaning_reviewer_verdict=res.report.semantic_meaning_status or res.report.meaning_preservation,
             meaning_reviewer_explanation=None,
             reviewer_independence=res.report.reviewer_independence,
             banned_words=res.report.banned_words or 0,
@@ -467,8 +312,8 @@ def start_generate_paper(req: GeneratePaperRequest) -> JobResponse:
             claims=claim_dtos,
             references_text=refs_text,
             warnings=all_warnings,
-            review_reasons=review_reasons_list,
-            source_integrity_status=si_status,
+            review_reasons=review_reasons,
+            source_integrity_status=res.report.source_integrity_status or "PASS",
             source_integrity_warnings=res.report.source_integrity_warnings or 0,
             source_integrity_findings=[
                 f.to_dict() if hasattr(f, "to_dict") else dict(f)

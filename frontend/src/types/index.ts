@@ -134,10 +134,11 @@ export interface ValidateSpecResponse {
 }
 
 export interface ReviewReason {
-  category: 'RESEARCH_SUFFICIENCY' | 'SOURCE_CLAIM_SUPPORT' | 'SEMANTIC_REVIEW' | 'WORD_COUNT' | 'OUTLINE' | 'CITATIONS' | 'OTHER';
-  severity: 'info' | 'warning' | 'critical';
+  category: string;
+  /** A note of severity `info` holds nothing back. */
+  severity: 'info' | 'warning' | 'critical' | 'blocked';
   title: string;
-  explanation: string;
+  findings: string[];
 }
 
 export interface Source {

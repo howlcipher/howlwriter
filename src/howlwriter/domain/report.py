@@ -19,6 +19,14 @@ from howlwriter.domain.source import Source
 # Keeps a pathological run from burying the rest of the report.
 _MAX_RENDERED_WARNINGS = 10
 
+
+def _bullets(findings: list[str], limit: int | None = None) -> list[str]:
+    lines = [f"    - {' '.join(finding.split())}" for finding in findings[:limit]]
+    if (remaining := len(findings) - len(lines)) > 0:
+        lines.append(f"    ... {remaining} more")
+    return lines
+
+
 Status = Literal["READY", "NEEDS_REVIEW", "BLOCKED", "REJECTED"]
 MeaningPreservationStatus = Literal["PASS", "FLAGGED", "NOT_EVALUATED"]
 
@@ -30,8 +38,20 @@ class ChangeRecord(DataClassSerializationMixin):
 
 
 @dataclass
+class Reason(DataClassSerializationMixin):
+    """Why a text is not READY: the check that holds it back, and what that check found."""
+
+    category: str
+    title: str
+    findings: list[str] = field(default_factory=list)
+    severity: Literal["blocked", "critical", "warning"] = "warning"
+
+
+@dataclass
 class WritingReport(DataClassSerializationMixin):
     status: Status = "NEEDS_REVIEW"
+    #: Why a paper is not READY. The status follows from them.
+    reasons: list[Reason] = field(default_factory=list)
     run_id: str | None = None
     mode: str | None = None
     writer_provider: str | None = None
@@ -107,6 +127,7 @@ class WritingReport(DataClassSerializationMixin):
     meaning_findings: list[str] = field(default_factory=list)
     consistency_review_status: str | None = None
     consistency_findings_count: int | None = None
+    consistency_findings: list[str] = field(default_factory=list)
     writer_duration_seconds: float | None = None
     researcher_duration_seconds: float | None = None
     humanizer_duration_seconds: float | None = None
@@ -132,6 +153,11 @@ class WritingReport(DataClassSerializationMixin):
     gaps: list[str] = field(default_factory=list)
     #: Statements that came from the model, not from the author or a source.
     facts_to_check: list[str] = field(default_factory=list)
+
+    def beside_the_reasons(self, findings: list[str]) -> list[str]:
+        """The findings that no reason names, so that a report does not list them twice."""
+        named = {finding for reason in self.reasons for finding in reason.findings}
+        return [finding for finding in findings if finding not in named]
 
     def render_text(self) -> str:
         report_title = (
@@ -406,12 +432,7 @@ class WritingReport(DataClassSerializationMixin):
                 self.citation_warning_messages,
                 key=lambda m: 0 if "does not resolve" in m else 1,
             )
-            for message in ordered[:_MAX_RENDERED_WARNINGS]:
-                lines.append(f"    - {message}")
-            remaining = len(self.citation_warning_messages) - _MAX_RENDERED_WARNINGS
-            if remaining > 0:
-                lines.append(f"    ... {remaining} more")
-            lines.append("")
+            lines += [*_bullets(ordered, _MAX_RENDERED_WARNINGS), ""]
 
         if self.lint_before_count is not None or self.lint_after_count is not None:
             lines.append("Deterministic Lint:")
@@ -464,9 +485,7 @@ class WritingReport(DataClassSerializationMixin):
             lines.append(f"  Semantic Review:     {self.semantic_meaning_status}")
         elif self.meaning_preservation != "NOT_EVALUATED":
             lines.append(f"{'Meaning preservation':<28}{self.meaning_preservation}")
-        lines += [f"    - {finding}" for finding in self.meaning_findings[:_MAX_RENDERED_WARNINGS]]
-        if (remaining := len(self.meaning_findings) - _MAX_RENDERED_WARNINGS) > 0:
-            lines.append(f"    ... {remaining} more")
+        lines += _bullets(self.beside_the_reasons(self.meaning_findings), _MAX_RENDERED_WARNINGS)
 
         if self.consistency_review_status is not None:
             lines.append("")
@@ -474,6 +493,7 @@ class WritingReport(DataClassSerializationMixin):
             lines.append(f"  Verdict:             {self.consistency_review_status}")
             if self.consistency_findings_count is not None:
                 lines.append(f"  Findings:            {self.consistency_findings_count}")
+            lines += _bullets(self.beside_the_reasons(self.consistency_findings), _MAX_RENDERED_WARNINGS)
 
         if self.changes:
             lines.append("")
@@ -521,7 +541,7 @@ class WritingReport(DataClassSerializationMixin):
                 if pub.get("artifact_id"):
                     lines.append(f"    ID:  {pub.get('artifact_id')}")
 
-        # All of them: a list that is cut off would hide a fact that nobody checked.
+        # All of them, here and below: a list that is cut off would hide a fact that nobody checked.
         for title, remarks in (
             ("Warnings:", self.warnings),
             ("Only you can add:", self.gaps),
@@ -532,4 +552,6 @@ class WritingReport(DataClassSerializationMixin):
 
         lines.append("")
         lines.append(f"STATUS: {self.status}")
+        for reason in self.reasons:
+            lines += [f"  {reason.title}", *_bullets(reason.findings)]
         return "\n".join(lines)

@@ -85,19 +85,25 @@ def test_generate_paper_job_lifecycle():
     assert len(result["sources"]) > 0
 
 
-def test_warnings_of_the_run_are_among_the_review_reasons(monkeypatch):
-    """What the writer warned of was lost, and a source with a warning was never listed."""
+def test_the_page_gets_the_reasons_of_the_report_and_what_else_is_worth_knowing(monkeypatch):
+    """The page made its own list, which missed most of what can hold a paper back."""
     run = academic.run_academic_pipeline
+    warning = "S001 quotes the standard the wrong way round."
+    reports = []
 
     def with_warnings(**options):
         result = run(**options)
-        result.report.warnings = ["S001 quotes the standard the wrong way round."]
-        result.report.source_integrity_status, result.report.source_integrity_warnings = "NEEDS_REVIEW", 2
+        result.report.warnings = [warning]
+        reports.append(result.report)
         return result
 
     monkeypatch.setattr(academic, "run_academic_pipeline", with_warnings)
 
-    reasons = {reason["title"]: reason["explanation"] for reason in generated_paper()["review_reasons"]}
+    result = generated_paper()
 
-    assert reasons["Warning from the run"] == "S001 quotes the standard the wrong way round."
-    assert "Source Integrity Warnings (2 notices)" in reasons
+    listed = result["review_reasons"]
+    assert result["status"] == "NEEDS_REVIEW"
+    assert [vars(reason) for reason in reports[0].reasons] == [
+        reason for reason in listed if reason["severity"] != "info"] != []
+    notes = {note["title"]: note["findings"] for note in listed if note["severity"] == "info"}
+    assert notes["Warnings from the run"] == [warning]

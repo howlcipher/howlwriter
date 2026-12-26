@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import re
+import textwrap
 
 from howlwriter.domain.document import Document
 from howlwriter.domain.serialization import DataClassSerializationMixin
@@ -43,6 +44,11 @@ class RedundancyResult(DataClassSerializationMixin):
 
 def _content_word_set(text: str) -> set[str]:
     return {w for w in _CONTENT_WORD_RE.findall(text.lower()) if w not in _STOP_WORDS}
+
+
+def _opening(raw_text: str) -> str:
+    """The first words of a paragraph, by which an author finds it."""
+    return f'"{textwrap.shorten(raw_text, 80, placeholder="...")}"'
 
 
 def _is_markdown_table(raw_text: str) -> bool:
@@ -99,10 +105,7 @@ def detect_redundancy(
                     paragraph_index=following.index,
                     related_paragraph_index=p.index,
                     overlap_ratio=round(overlap, 3),
-                    description=(
-                        f"Paragraph {following.index} substantially restates the content "
-                        f"of the preceding table (paragraph {p.index})."
-                    ),
+                    description=f"{_opening(following.raw_text)} repeats the table above it.",
                 )
             )
 
@@ -129,7 +132,8 @@ def detect_redundancy(
                         related_paragraph_index=a_idx,
                         overlap_ratio=round(overlap, 3),
                         description=(
-                            f"Paragraph {b_idx} substantially restates paragraph {a_idx}."
+                            f"{_opening(paragraphs[b_idx].raw_text)} says again what "
+                            f"{_opening(paragraphs[a_idx].raw_text)} says."
                         ),
                     )
                 )

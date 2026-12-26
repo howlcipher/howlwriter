@@ -767,7 +767,7 @@ class AcademicVerifier:
                                 supports=False,
                                 notes=(
                                     f"Version mismatch with {matched_source.title}: "
-                                    f"{f_finding.reason if f_finding else 'Source version does not match claim requirement'}."
+                                    f"{f_finding.reason if f_finding else 'It does not match the claim.'}"
                                 ),
                             )
                             graph.add_evidence(ev)
