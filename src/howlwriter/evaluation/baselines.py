@@ -21,13 +21,42 @@ from howlwriter.config.defaults import default_config
 from howlwriter.diagnostic.run_record import classify_failure
 from howlwriter.domain.document import Document
 from howlwriter.domain.generation_provenance import ModelCallRecord
+from howlwriter.domain.modes import WritingMode
+from howlwriter.domain.outline import NodeKind, Outline, OutlineNode
 from howlwriter.domain.report import WritingReport
 from howlwriter.domain.source import Source
 from howlwriter.evaluation.models import BenchmarkCase, CandidateOutput
-from howlwriter.humanize.rewriter import ModelHumanizerRewriter
+from howlwriter.humanize.rewriter import ModelHumanizerRewriter, _mode_specific_instructions
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import ModelRoleNotConfiguredError, WritingRole
 from howlwriter.integration.provenance_capture import ProvenanceRecorder
+from howlwriter.outline.writer import OutlineWriter
+
+#: The judge compares texts. HowlWriter drops what a model says around its text, so the
+#: plain prompts ask for the text alone.
+TEXT_ONLY = "Answer with the finished text alone, without a comment before or after it."
+
+
+def _word_range(case: BenchmarkCase) -> tuple[int, int] | None:
+    """The shortest and the longest text that the task allows, or None if it does not say."""
+    reqs = case.requirements or {}
+    if not (reqs.get("min_words") or reqs.get("max_words")):
+        return None
+    return reqs.get("min_words", 0), reqs.get("max_words", 1000)
+
+
+def _wording_rules(case: BenchmarkCase) -> list[str]:
+    """What the task says about the wording. The strong prompt and HowlWriter get the same lines."""
+    reqs = case.requirements or {}
+    rules = []
+    if reqs.get("verbatim_phrases"):
+        phrases = ", ".join(repr(phrase) for phrase in reqs["verbatim_phrases"])
+        rules.append(f"Verbatim Phrases to Preserve: {phrases}")
+    if reqs.get("citations") == "prohibited":
+        rules.append("Citations: Do not include citations or bibliographic references.")
+    if reqs.get("forbidden_words"):
+        rules.append(f"Banned Style Words (do not use): {', '.join(reqs['forbidden_words'])}")
+    return rules
 
 
 def build_raw_prompt(case: BenchmarkCase) -> str:
@@ -55,23 +84,18 @@ def build_strong_prompt(case: BenchmarkCase) -> str:
         lines.append(f"ORIGINAL DRAFT TO EDIT/REVISE:\n{case.input_text}\n")
 
     lines.append("STRICT REQUIREMENTS & CONSTRAINTS:")
-    if reqs.get("min_words") or reqs.get("max_words"):
-        lines.append(f"- Length: Exactly between {reqs.get('min_words', 0)} and {reqs.get('max_words', 1000)} words.")
+    if length := _word_range(case):
+        lines.append(f"- Length: Exactly between {length[0]} and {length[1]} words.")
     if reqs.get("required_sections"):
         lines.append(f"- Mandatory Sections (use markdown headings): {', '.join(reqs['required_sections'])}")
     if reqs.get("required_points"):
         lines.append("- Mandatory Content Points to Cover:")
         for pt in reqs["required_points"]:
             lines.append(f"  * {pt}")
-    if reqs.get("verbatim_phrases"):
-        lines.append(f"- Verbatim Phrases to Preserve: {', '.join(repr(p) for p in reqs['verbatim_phrases'])}")
     if reqs.get("citations") == "required":
         lines.append("- Citations: Required. Use in-text APA 7 format and include a References list at the end.")
         lines.append("  Ground all factual claims strictly in the provided reference sources. Do not fabricate citations.")
-    elif reqs.get("citations") == "prohibited":
-        lines.append("- Citations: Do not include citations or bibliographic references.")
-    if reqs.get("forbidden_words"):
-        lines.append(f"- Banned Style Words (do not use): {', '.join(reqs['forbidden_words'])}")
+    lines += [f"- {rule}" for rule in _wording_rules(case)]
 
     lines.append("- Style: Professional, concise, authoritative, and direct. Avoid generic AI clichés, buzzwords, and vague padding.\n")
 
@@ -119,14 +143,43 @@ def _measured_calls(calls: list[ModelCallRecord]) -> dict[str, Any]:
     }
 
 
+def _is_paper(case: BenchmarkCase) -> bool:
+    """Whether the task needs the academic pipeline. It alone works with sources."""
+    academic = case.resolved_mode() is WritingMode.ACADEMIC or "academic" in case.category
+    return not case.input_text and (academic or bool(case.source_corpus))
+
+
 def _assignment(case: BenchmarkCase) -> AssignmentSpec:
+    """The task as an assignment for a paper, with every requirement that the strong prompt has."""
     reqs = case.requirements or {}
+    low, high = _word_range(case) or (315, 385)
     return AssignmentSpec(
-        title=case.task[:60],
         topic=case.task,
-        target_words=reqs.get("target_words", reqs.get("min_words", 350)),
-        requirements=reqs.get("required_points", []),
+        target_words=round((low + high) / 2),
+        word_tolerance_percent=100 * (high - low) / (high + low),
+        requirements=[*reqs.get("required_points", []), *_wording_rules(case)],
         outline=reqs.get("required_sections", []),
+    )
+
+
+def _outline(case: BenchmarkCase) -> Outline:
+    """The task as an outline for any other text, with every requirement that the strong prompt has."""
+    reqs = case.requirements or {}
+    low, high = _word_range(case) or (None, None)
+    entries = [
+        *((NodeKind.HEADING, title) for title in reqs.get("required_sections", [])),
+        *((NodeKind.REQUIRED_POINT, point) for point in reqs.get("required_points", [])),
+        *((NodeKind.STYLE_NOTE, rule) for rule in _wording_rules(case)),
+    ]
+    return Outline(
+        topic=case.task,
+        mode=case.mode,
+        target_words=round((low + high) / 2) if high else None,
+        max_words=high,
+        nodes=[OutlineNode(kind=kind, id=f"n{number}", text=text)
+               for number, (kind, text) in enumerate(entries, start=1)],
+        # The task does not say in which order its points come.
+        enforce_order=False,
     )
 
 
@@ -154,7 +207,8 @@ def _one_call(
     """The answer of the model to one prompt."""
     with ProvenanceRecorder() as recorder:
         result = get_howlplane_bridge().execute_writing_role(
-            role=WritingRole.WRITER, prompt=build_prompt(case), system_instruction=instruction)
+            role=WritingRole.WRITER, prompt=build_prompt(case),
+            system_instruction=f"{instruction} {TEXT_ONLY}")
     if not result.success:
         raise RuntimeError(result.error_message or "The model call failed without a message.")
     return {"text": result.raw_output, **_measured_calls(recorder.calls)}
@@ -167,14 +221,17 @@ def _first_step(case: BenchmarkCase) -> dict[str, Any]:
             text = Document.parse(case.input_text, mode=case.resolved_mode())
             # No voice profile takes part in the benchmark, so there are no voice targets either.
             result = ModelHumanizerRewriter().rewrite(text, default_config(), realization=None)
-        else:
+        elif _is_paper(case):
             result = ModelAcademicWriter().draft_paper(
                 _assignment(case), _sources(case), config=default_config())
-    return {"text": result.document.text, "calls": recorder.calls, **_measured_calls(recorder.calls)}
+        else:
+            result = OutlineWriter().draft(
+                _outline(case), mode_rules=_mode_specific_instructions(case.resolved_mode()))
+    return {"text": result.document.text, **_measured_calls(recorder.calls)}
 
 
 def _pipeline(case: BenchmarkCase) -> dict[str, Any]:
-    """The academic pipeline for a paper, else the editing pipeline: on the given text or on a draft."""
+    """The academic pipeline for a paper, else the editing pipeline: on the given text or on an outline."""
     from howlwriter.academic.pipeline import run_academic_pipeline
     from howlwriter.pipeline.howl import run_howl_pipeline
 
@@ -183,24 +240,24 @@ def _pipeline(case: BenchmarkCase) -> dict[str, Any]:
         if not get_howlplane_bridge().is_role_configured(role):
             raise ModelRoleNotConfiguredError(role)
 
-    calls: list[ModelCallRecord] = []
-    if not case.input_text and (case.mode == "academic" or "academic" in case.category):
+    if _is_paper(case):
         result = run_academic_pipeline(
             _assignment(case), config=default_config(), existing_sources=_sources(case), seed=42)
-    else:
-        text = case.input_text
-        if not text:
-            draft = _first_step(case)
-            text, calls = draft["text"], draft["calls"]
+    elif case.input_text:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "text.md"
-            path.write_text(text, encoding="utf-8")
+            path.write_text(case.input_text, encoding="utf-8")
             result = run_howl_pipeline(path, default_config(), writing_mode=case.resolved_mode())
+    else:
+        outline = _outline(case)
+        result = run_howl_pipeline(
+            None, default_config(), writing_mode=case.resolved_mode(), outline=outline,
+            target_words=outline.target_words, max_words=outline.max_words)
     return {
         "text": result.final_document.text,
         "stage_timings": _measured_stages(result.report),
         "extra_artifacts": {"report": result.report.to_dict()},
-        **_measured_calls([*calls, *result.provenance.calls]),
+        **_measured_calls(result.provenance.calls),
     }
 
 
@@ -242,7 +299,6 @@ class BaselineRunner:
                 known = {"text": self.mock_generator(system_id, build_strong_prompt(case))}
             else:
                 known = write(case)
-                known.pop("calls", None)
             if not known["text"].strip():
                 raise RuntimeError("The model gave an empty answer.")
         except Exception as error:

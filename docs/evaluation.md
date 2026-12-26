@@ -26,8 +26,10 @@ The benchmark compares four primary baselines under strict fairness parity:
 3. **`howlwriter_minimal`**: HowlWriter's first step alone: its writer for a task, its humanizer for a text to edit.
 4. **`howlwriter_full`**: The whole pipeline.
    - A paper goes through the academic pipeline (`howlwriter paper`) with the sources of the case.
-   - Any other task gets HowlWriter's draft (`howlwriter writer`), which then goes through the editing pipeline (`howlwriter howl`).
-   - A text to edit goes through the editing pipeline. That pipeline takes no instructions, so it does not learn what the task says beyond the text.
+   - Any other new text is written from an outline of the task, with the rules for its kind of text, and then edited (`howlwriter howl --outline`).
+   - A text to edit goes through the editing pipeline (`howlwriter howl`). That pipeline takes no instructions, so it does not learn what the task says beyond the text.
+
+For a new text, HowlWriter is told every requirement that the strong prompt states: the shortest and longest length, sections, points, phrases to keep and banned words. `raw_model` and `strong_prompt` are asked for the finished text alone. The judge compares texts, and HowlWriter already drops what a model says around its text.
 
 A system that cannot run, for example because no model is configured or a call fails, has failed. The report lists it with the reason, and it gets no scores. If no system produced a text, the command exits 1.
 

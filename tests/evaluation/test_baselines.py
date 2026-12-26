@@ -6,12 +6,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from howlwriter.domain.modes import WritingMode
 from howlwriter.evaluation.baselines import (
+    TEXT_ONLY,
     BaselineRunner,
     build_raw_prompt,
     build_strong_prompt,
 )
+from howlwriter.evaluation.fixtures import load_all_cases
 from howlwriter.evaluation.models import BenchmarkCase
+from howlwriter.humanize.rewriter import _mode_specific_instructions
 
 
 def test_build_raw_prompt():
@@ -114,6 +118,55 @@ def test_a_plain_call_gives_the_answer_of_the_model(model, system):
     assert (output.success, output.text) == (True, TEXT)
     assert (output.provider, output.model, output.model_calls) == ("claude", "m-1", 1)
     assert TASK in stand_in.requests[0].prompt
+
+
+@pytest.mark.parametrize("system", ["raw_model", "strong_prompt"])
+def test_a_plain_call_asks_for_the_text_alone(model, system):
+    """The judge compares texts. HowlWriter removes "Here is your post:", these systems cannot."""
+    stand_in = model(writer=TEXT)
+
+    run(system, CASES["task"])
+
+    assert TEXT_ONLY in stand_in.requests[0].system_instruction
+
+
+NEW_TEXTS = [case for case in load_all_cases() if not case.input_text]
+every_new_text = pytest.mark.parametrize("case", NEW_TEXTS, ids=[case.id for case in NEW_TEXTS])
+
+
+@every_new_text
+def test_howlwriter_gets_every_requirement_that_the_strong_prompt_gets(model, case):
+    """HowlWriter was once told neither the phrases to keep nor the banned words, and a shorter length."""
+    stand_in = model(writer=TEXT)
+    needs = case.requirements
+
+    for system in ("strong_prompt", "howlwriter_minimal"):
+        run(system, case)
+        prompt = stand_in.requests[-1].prompt
+        assert case.task in prompt
+        for text in [*needs.get("required_sections", []), *needs.get("required_points", []),
+                     *needs.get("forbidden_words", []), *needs.get("verbatim_phrases", []),
+                     *(source["title"] for source in case.source_corpus)]:
+            assert text in prompt, (system, text)
+        assert str(needs["max_words"]) in prompt, system
+
+
+@every_new_text
+def test_the_kind_of_text_decides_what_the_writer_is_told(model, case):
+    """A LinkedIn post was once written, and then judged, by the rules of a research paper."""
+    stand_in = model(writer=TEXT)
+
+    run("howlwriter_minimal", case)
+
+    prompt, mode = stand_in.requests[0].prompt, case.resolved_mode()
+    paper = mode is WritingMode.ACADEMIC or bool(case.source_corpus)
+    assert ("academic research paper" in prompt) == paper
+    if paper:
+        low, high = case.requirements["min_words"], case.requirements["max_words"]
+        assert f"(Allowed range: {low} to {high} words)" in prompt
+    else:
+        assert _mode_specific_instructions(mode).strip() in prompt
+        assert f"HARD MAXIMUM: {case.requirements['max_words']} words" in prompt
 
 
 @every_case
