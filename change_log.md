@@ -6,6 +6,10 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* What the models say about a text reaches the author. The writer names facts that it added, details that only the author knows, and problems in the sources, and the editing step names what it left out. `paper`, `howl` and `humanize` dropped such warnings, `howl --outline` kept them for the provenance record, and `writer` showed only the gaps. They are now in the report, in the output of `writer`, and for papers in the web interface. An edit that was rejected because it changed a verbatim passage, and a correction of the length that failed, are reported too.
+* One quotation mark in the writer's list of added facts no longer puts that list into the text.
+* `howl --max-words` counts without `--target-words`. A text of any length was `READY` before.
+* The web interface lists a source with a warning among the review reasons.
 * Code comes back as it was. Every command that writes a text (`howl`, `humanize`, `editor`, `writer`, `paper`) dropped the indentation of the first line after an empty line, which breaks Python and nested lists. `howl` and `editor` also turned tabs in a Makefile into spaces, `#!/bin/bash` into `# !/bin/bash`, a line of hashtags into a heading, and joined lines that end with two spaces. The replacement of banned words no longer changes code, links and file names, and keeps a capital letter.
 * PDF and Word files show code between `~~~` as code. The writer uses these fences itself.
 * The report says what the check of the meaning found, such as a missing price. Before, it only said `FLAGGED`. Changed code is now one of these findings, and "45,000" is one number.

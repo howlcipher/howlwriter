@@ -91,7 +91,7 @@ def add_subparser(
         "--max-words",
         type=int,
         default=None,
-        help="Optional hard word count ceiling (used with --target-words).",
+        help="Optional hard word count ceiling; final document is checked against it.",
     )
     parser.add_argument(
         "--provenance",

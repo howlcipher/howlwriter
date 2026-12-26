@@ -193,6 +193,14 @@ def classify_addition(text: str, outline: Outline | None) -> ClaimFinding:
     )
 
 
+def facts_to_check(review: ClaimReview, supported_claims: set[str] | None = None) -> list[str]:
+    """What the author has to check before the text goes out, each with what the writer based it on."""
+    return [
+        f"{finding.claim} ({finding.basis})" if finding.basis else finding.claim
+        for finding in review.new_factual if finding.claim not in (supported_claims or ())
+    ]
+
+
 def review_additions(
     added_claims: list[dict] | None,
     outline: Outline | None,

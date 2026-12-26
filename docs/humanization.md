@@ -82,6 +82,8 @@ howlwriter humanize notes.md --mode email --instruction "Move the deadline to th
   facts: what stays in the text stays true, and nothing is added that the text does not say.
 - The check of the meaning knows the instruction. A passage that had to go is no error, a
   changed figure still is. Numbers that are gone are still listed, so look at them.
+- What the instruction needs and the text does not hold, such as a name or a date, is left out
+  and named under "Warnings" in the report.
 - It needs a model. With `--deterministic` it is an error and is not ignored.
 - For a new text, put such wishes into the outline as a `style_note`.
 

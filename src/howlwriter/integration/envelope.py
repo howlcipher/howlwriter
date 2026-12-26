@@ -21,6 +21,8 @@ _BODY_KEY = re.compile(r"^body_markdown:\s*[|>]?[-+]?\s*$", re.MULTILINE)
 #: The opening fence of the reply's YAML block.
 _OPENING_FENCE = re.compile(r"^```(?:ya?ml)?[ \t]*$", re.MULTILINE)
 _NEXT_KEY = re.compile(r"^(?:%s)\s*:" % "|".join(_ENVELOPE_KEYS), re.MULTILINE)
+_LIST_START = re.compile(r"\w+[ \t]*:[ \t]*\n[ \t]*-[ \t]")
+_LIST_ENTRY = re.compile(r"^[ \t]*-[ \t]+(?:claim:[ \t]*)?(\S.*)$", re.MULTILINE)
 
 
 def unfenced(text: str) -> str:
@@ -72,12 +74,17 @@ def salvage(raw: str) -> dict[str, Any]:
     if body_key is None:
         return {}
     rest = text[body_key.end():]
-    # A key line only ends the body when everything from there on is an envelope mapping.
+    # A key line only ends the body when everything from there on is an envelope mapping, or lists of which
+    # one is broken. Else a broken list would become a part of the draft.
     body_text, tail = rest, None
     for candidate in _NEXT_KEY.finditer(rest):
+        after = rest[candidate.start():]
         try:
-            parsed = yaml.safe_load(rest[candidate.start():])
+            parsed = yaml.safe_load(after)
         except yaml.YAMLError:
+            if _LIST_START.match(after) and _looks_like_yaml(after):
+                body_text, tail = rest[: candidate.start()], _read_apart(after)
+                break
             continue
         if isinstance(parsed, dict) and parsed and all(k in _ENVELOPE_KEYS for k in parsed):
             body_text, tail = rest[: candidate.start()], parsed
@@ -86,13 +93,48 @@ def salvage(raw: str) -> dict[str, Any]:
         # Nothing parsed as a whole. Still end the body at the first key line when everything
         # after it at least looks like YAML (so a broken tail does not leak into the draft).
         for candidate in _NEXT_KEY.finditer(rest):
-            if all(_STRUCTURAL_LINE.match(ln) for ln in rest[candidate.start():].splitlines()):
+            if _looks_like_yaml(rest[candidate.start():]):
                 body_text = rest[: candidate.start()]
                 break
     recovered: dict[str, Any] = {"body_markdown": _outdent(body_text.strip("\n").splitlines())}
     if tail:
         recovered.update(tail)
     return recovered
+
+
+def _looks_like_yaml(text: str) -> bool:
+    return all(_STRUCTURAL_LINE.match(line) for line in text.splitlines())
+
+
+def _read_apart(tail: str) -> dict[str, Any]:
+    """Every key on its own, and the writer's remarks line by line if their list is broken.
+
+    One quotation mark in a sentence is enough to break it. Without its entries it looks as if the writer had
+    added nothing and noticed nothing.
+    """
+    found: dict[str, Any] = {}
+    starts = [match.start() for match in _NEXT_KEY.finditer(tail)]
+    for start, end in zip(starts, [*starts[1:], len(tail)]):
+        block = tail[start:end]
+        key = block.partition(":")[0].strip()
+        try:
+            found[key] = yaml.safe_load(block)[key]
+        except yaml.YAMLError:
+            entries = [entry.strip().strip("\"'") for entry in _LIST_ENTRY.findall(block)]
+            if key == "added_claims":
+                found[key] = [{"claim": entry} for entry in entries]
+            elif key in ("gaps", "warnings"):
+                found[key] = entries
+    return found
+
+
+def remarks(structured: dict[str, Any], key: str) -> list[str]:
+    """The sentences of a list like `warnings`. YAML reads one with a colon and no quotes as a mapping."""
+    entries = structured.get(key)
+    return [
+        ", ".join(f"{name}: {value}" for name, value in entry.items()) if isinstance(entry, dict) else str(entry)
+        for entry in entries if entry
+    ] if isinstance(entries, list) else []
 
 
 def writer_envelope(result: Any) -> dict[str, Any]:

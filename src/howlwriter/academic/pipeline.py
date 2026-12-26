@@ -54,6 +54,7 @@ from howlwriter.outline.claims import (
     CONNECTIVE_PROSE,
     LOGICAL_EXPANSION,
     classify_addition,
+    facts_to_check,
     review_additions,
 )
 from howlwriter.outline.coverage import (
@@ -465,6 +466,7 @@ def _run_academic_pipeline(
         )
         draft_doc = draft_res.document
         writer_provider = draft_res.provider
+        provenance.warnings.extend(draft_res.warnings)
         writer_stated_claims = _normalize_claim_entries(draft_res.claims_stated)
         writer_added_claims = _normalize_claim_entries(draft_res.added_claims)
         provenance.added_claims = _model_added_claims(
@@ -530,6 +532,7 @@ def _run_academic_pipeline(
                 ),
             )
             candidate_doc = corr_res.document
+            provenance.warnings.extend(corr_res.warnings)
             violations = preserved_violations(outline, candidate_doc.text)
             if violations:
                 _record_preserve_rejection(
@@ -660,6 +663,7 @@ def _run_academic_pipeline(
             realization=realization,
         )
         candidate_doc = humanize_res.document
+        provenance.warnings.extend(humanize_res.warnings)
         violations = preserved_violations(outline, candidate_doc.text)
         structure_changed = bool(
             realization
@@ -1119,6 +1123,9 @@ def _run_academic_pipeline(
         source_origin_counts=origin_counts or None,
         materials_summary=material_scan.ledger.counts() if material_scan else None,
         research_diagnostics=research_summary if researcher.diagnostics else None,
+        warnings=list(provenance.warnings),
+        gaps=list(provenance.gaps),
+        facts_to_check=facts_to_check(claim_review, supported_additions),
     )
     from howlwriter.evaluation.personal import attach_voice_match
 

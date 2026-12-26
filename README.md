@@ -343,12 +343,13 @@ howlwriter paper --outline paper.yaml --provenance-level full
 
 Outline mode reports, deterministically and without asking the model, whether
 your verbatim passages survived, whether every required point is represented,
-and whether your ordering held. `--provenance` writes a local, gitignored record
+and whether your ordering held. The report ends with what you have to look at:
+warnings, what only you can add, and every fact that the model added. `--provenance` writes a local, gitignored record
 of every model call including the exact prompt HowlWriter sent. See
 [docs/outline-authorship.md](docs/outline-authorship.md) and
 [docs/provenance.md](docs/provenance.md).
 
-`howlwriter writer <prompt>` drafts prose from notes using the configured Writer role. `--mode` names the kind of text (`linkedin`, `technical`, `email`, `academic` and others); without it the writer goes by the prompt alone, and `--sources` makes it an academic text. `howlwriter research <query>` retrieves scholarly sources. When no model providers are wired in, model-only roles exit with a clear `ModelRoleNotConfiguredError` message rather than doing nothing silently. See [docs/academic-paper.md](docs/academic-paper.md) for details on academic workflows.
+`howlwriter writer <prompt>` drafts prose from notes using the configured Writer role. `--mode` names the kind of text (`linkedin`, `technical`, `email`, `academic` and others); without it the writer goes by the prompt alone, and `--sources` makes it an academic text. The text goes to stdout or `--out`. What the author has to look at goes to stderr: facts that the model added, details that only the author knows, and the writer's own warnings. `howlwriter research <query>` retrieves scholarly sources. When no model providers are wired in, model-only roles exit with a clear `ModelRoleNotConfiguredError` message rather than doing nothing silently. See [docs/academic-paper.md](docs/academic-paper.md) for details on academic workflows.
 
 ### Empirical Benchmarking & Evaluation
 

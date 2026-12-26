@@ -126,6 +126,12 @@ class WritingReport(DataClassSerializationMixin):
     research_diagnostics: dict[str, Any] | None = None
     local_outputs: list[dict[str, Any]] = field(default_factory=list)
     publication_results: list[dict[str, Any]] = field(default_factory=list)
+    #: What the models noticed about the text and what was done with their work.
+    warnings: list[str] = field(default_factory=list)
+    #: What the text needs and only the author knows.
+    gaps: list[str] = field(default_factory=list)
+    #: Statements that came from the model, not from the author or a source.
+    facts_to_check: list[str] = field(default_factory=list)
 
     def render_text(self) -> str:
         report_title = (
@@ -514,6 +520,15 @@ class WritingReport(DataClassSerializationMixin):
                     lines.append(f"    URL: {pub.get('url')}")
                 if pub.get("artifact_id"):
                     lines.append(f"    ID:  {pub.get('artifact_id')}")
+
+        # All of them: a list that is cut off would hide a fact that nobody checked.
+        for title, remarks in (
+            ("Warnings:", self.warnings),
+            ("Only you can add:", self.gaps),
+            ("Check these facts, which the model added:", self.facts_to_check),
+        ):
+            if remarks:
+                lines += ["", title, *(f"  - {' '.join(remark.split())}" for remark in remarks)]
 
         lines.append("")
         lines.append(f"STATUS: {self.status}")

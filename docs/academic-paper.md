@@ -22,6 +22,8 @@ howlwriter paper assignment.yaml --out paper.md
    APA 7 in-text citations and reference list entries are generated deterministically from the same `Source` objects.
 5. **No Fake Readiness**:
    If body words fall below the minimum, or exceed an explicit **hard** length ceiling (`length_constraints.max_words`/`max_pages`), required outline sections are missing, or unsupported/contradicted claims exist, the document is flagged with status `NEEDS_REVIEW` instead of `READY`. Falling outside the *soft* preferred target range (`target_words`/`word_tolerance_percent`, or `target_page_min`/`target_page_max`) while still under any hard ceiling is reported as word-count status `TARGET_MISS` -- a quality signal that triggers a tightening/expansion correction attempt, but does not by itself force `NEEDS_REVIEW`. Only a below-minimum or hard-ceiling breach (`HARD_LIMIT_FAILURE`) is a length-driven blocker; see `academic/length.py`'s `evaluate_word_count_bounds`.
+6. **The Writer's Own Doubts Are Reported**:
+   The report ends with the writer's warnings, such as a point that no source covers or a source that contradicts another, and with every statement that no source supports.
 
 ---
 

@@ -21,7 +21,7 @@ from howlwriter.domain.document import Document
 from howlwriter.domain.modes import WritingMode
 from howlwriter.domain.serialization import DataClassSerializationMixin
 from howlwriter.domain.source import Source
-from howlwriter.integration.envelope import writer_envelope
+from howlwriter.integration.envelope import remarks, writer_envelope
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import WritingRole
 
@@ -269,9 +269,6 @@ warnings: []
             if isinstance(structured.get("added_claims"), list)
             else []
         )
-        warnings = [
-            str(w) for w in structured.get("warnings", []) if isinstance(w, str)
-        ]
 
         doc = Document.parse(body, title=spec.title, mode=WritingMode.ACADEMIC)
         words = count_body_words(body)
@@ -285,7 +282,7 @@ warnings: []
             provider=result.provider,
             model=result.model,
             duration_seconds=result.duration_seconds,
-            warnings=warnings,
+            warnings=remarks(structured, "warnings"),
             metadata=result.metadata,
         )
 
@@ -406,6 +403,6 @@ warnings: []
             provider=result.provider,
             model=result.model,
             duration_seconds=result.duration_seconds,
-            warnings=structured.get("warnings", []),
+            warnings=remarks(structured, "warnings"),
             metadata=result.metadata,
         )

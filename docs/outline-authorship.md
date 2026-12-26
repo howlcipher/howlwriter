@@ -104,8 +104,9 @@ conversations, family events, education, timelines or metrics, and may not
 invent opinions and attribute them to you.
 
 Where developing a point would need a personal specific you did not supply, the
-writer reports a gap instead of filling it. Those gaps appear in the manifest.
-A convincing fabricated anecdote is the worst possible output: indistinguishable
+writer reports a gap instead of filling it. The report lists those gaps under
+"Only you can add", then every fact that the writer added from its own
+knowledge. Check them: HowlWriter has no evidence for them. A convincing fabricated anecdote is the worst possible output: indistinguishable
 from the real thing, and not something you can stand behind.
 
 ## Academic outlines

@@ -20,7 +20,7 @@ from typing import Any
 from howlwriter.domain.document import Document
 from howlwriter.domain.modes import WritingMode, parse_mode
 from howlwriter.domain.outline import Outline
-from howlwriter.integration.envelope import writer_envelope
+from howlwriter.integration.envelope import remarks, writer_envelope
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import WritingRole
 from howlwriter.outline.freedom import FreedomAssessment, assess_freedom
@@ -110,17 +110,17 @@ class OutlineWriter:
             )
 
         added = structured.get("added_claims")
-        gaps = structured.get("gaps")
-        warnings = structured.get("warnings")
 
         return OutlineDraftResult(
             document=Document.parse(
                 body, title=outline.title or outline.topic, mode=mode
             ),
             raw_output=result.raw_output or "",
-            added_claims=[c for c in added if isinstance(c, dict)] if isinstance(added, list) else [],
-            gaps=[str(g) for g in gaps] if isinstance(gaps, list) else [],
-            warnings=[str(w) for w in warnings] if isinstance(warnings, list) else [],
+            added_claims=[
+                entry if isinstance(entry, dict) else {"claim": str(entry)} for entry in added if entry
+            ] if isinstance(added, list) else [],
+            gaps=remarks(structured, "gaps"),
+            warnings=remarks(structured, "warnings"),
             provider=result.provider,
             model=result.model,
             duration_seconds=result.duration_seconds,
