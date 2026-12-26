@@ -2,6 +2,8 @@
 
 from datetime import date
 
+import pytest
+
 from howlwriter.academic.citations import AcademicCitationManager
 from howlwriter.domain.document import Document
 from howlwriter.domain.source import Source, SourceType
@@ -232,6 +234,30 @@ def test_parenthetical_asides_are_not_mistaken_for_citations():
     )
 
     assert analysis.unmatched_in_text_citations == []
+
+
+@pytest.mark.parametrize("aside", [
+    "December 2021", "December 2021, Java 8", "March 9, 2023", "Friday, March 5th, 2021", "Sept. 2021",
+    "March–June 2021", "April and May 2020", "Q3 2024", "Late 2019", "As of May 2024", "Summer 2020 release",
+    "In 2021, the agency revised it.", "From 2019 to 2021, by a third", "The 2021 report was wrong.",
+])
+def test_a_date_in_parentheses_is_no_citation(aside):
+    """A paper with "(December 2021)" was told to remove a citation, and an assignment package was blocked."""
+    analysis = AcademicCitationManager().analyze_and_build_references(
+        Document.parse(f"The flaw was found ({aside}) by a team."), [])
+
+    assert analysis.unmatched_in_text_citations == []
+
+
+@pytest.mark.parametrize("citation", [
+    "May, 2020", "May & Lee, 2020", "June et al., 2021", "March of Dimes, 2019", "Winters, 2020", "The Guardian, 2021",
+    "In Defense of Harbours, 2020", "Mayer 2020", "May, 2020, p. 12",
+])
+def test_an_author_whose_name_looks_like_a_date_is_still_a_citation(citation):
+    analysis = AcademicCitationManager().analyze_and_build_references(
+        Document.parse(f"The flaw was found ({citation})."), [])
+
+    assert analysis.unmatched_in_text_citations == [citation]
 
 
 def test_academic_citations_resolve_same_year_suffix_and_undated_source():

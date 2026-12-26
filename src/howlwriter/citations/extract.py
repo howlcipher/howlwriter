@@ -48,6 +48,14 @@ _NON_CITATION_LEADS = (
     "see", "e.g", "i.e", "cf", "figure", "fig", "table", "section", "chapter",
     "appendix", "eq", "equation", "note", "compare", "as of", "since", "until",
 )
+# What stands before the year of a date: "(December 2021)", "(In 2021, it changed.)". A comma after
+# the month makes it a name: "(May, 2020)".
+_NO_NAME = re.compile(
+    r"(?i:(?:(?:after|and|around|as|at|before|between|by|circa|during|early|from|in|late|mid|of|on|since|the|to|"
+    r"until|spring|summer|autumn|fall|winter|q[1-4]|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|"
+    r"july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)day,?|\d{1,2}(?:st|nd|rd|th)?,?)(?:[.\s–-]+|$))+)"
+)
 
 
 @dataclass
@@ -107,6 +115,8 @@ def _read_segment(segment: str) -> tuple[str, list[str]]:
             return "", []
         likely = [at for at in outside if re.match(_LIKELY, segment[at:])]
         start = (likely or outside or found)[0]
+        if _NO_NAME.fullmatch(segment[:start].lstrip("“‘\"'")):
+            return "", []
     return segment[:start].strip().rstrip(",").strip(), _years(segment[start:])
 
 
