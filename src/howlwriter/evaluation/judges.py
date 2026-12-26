@@ -64,6 +64,18 @@ Output your evaluation strictly in JSON matching this format:
 """
 
 
+def _seats(
+    cand_1: CandidateOutput, cand_2: CandidateOutput, seed: int | None,
+) -> tuple[CandidateOutput, CandidateOutput]:
+    """Candidate A and Candidate B. Seeds in a row alternate.
+
+    A judge who prefers the text that it reads first then helps no system. A draw once put
+    HowlWriter first in 7 of the 11 tasks of the core suite.
+    """
+    first = random.random() < 0.5 if seed is None else seed % 2 == 0
+    return (cand_1, cand_2) if first else (cand_2, cand_1)
+
+
 @runtime_checkable
 class BenchmarkJudge(Protocol):
     """Protocol for pairwise evaluation judges."""
@@ -102,8 +114,7 @@ class DeterministicJudge:
         qual_eval = WritingQualitySignalsEvaluator()
 
         # Randomize which is A and which is B to test blinding and position tracking
-        rng = random.Random(seed)
-        cand_a, cand_b = (cand_1, cand_2) if rng.random() < 0.5 else (cand_2, cand_1)
+        cand_a, cand_b = _seats(cand_1, cand_2, seed)
 
         score_a_req = req_eval.evaluate(case, cand_a).score
         score_b_req = req_eval.evaluate(case, cand_b).score
@@ -172,8 +183,7 @@ class ModelJudge:
         *,
         seed: int | None = None,
     ) -> PairwiseComparison:
-        rng = random.Random(seed)
-        cand_a, cand_b = (cand_1, cand_2) if rng.random() < 0.5 else (cand_2, cand_1)
+        cand_a, cand_b = _seats(cand_1, cand_2, seed)
 
         req_text = json.dumps(case.requirements or {}, indent=2)
         prompt = JUDGE_PROMPT_TEMPLATE.format(

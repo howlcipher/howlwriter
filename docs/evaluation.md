@@ -111,7 +111,7 @@ Measures the depth and integrity of pipeline verification stages:
 Subjective dimensions (clarity, coherence, naturalness, conciseness) are judged via pairwise blinded comparisons:
 - **Randomized Position**: Candidate A and Candidate B are assigned randomly (50/50) to prevent position bias.
 - **Blinded Evaluation**: Candidate system identities are stripped. The judge sees the task with its text to edit and its sources, the requirements, Candidate A and Candidate B.
-- **Position Bias Tracking**: The system monitors position win rates to detect judge bias toward A or B.
+- **Position Bias Tracking**: HowlWriter is Candidate A in every second comparison. The system monitors position win rates to detect judge bias toward A or B.
 - **Provider Independence**: The judge uses `WritingRole.FINAL_REVIEWER` with `avoid_provider` set to the candidate's provider. Independence is audited and recorded as `INDEPENDENT`, `SAME_PROVIDER`, or `INDEPENDENCE_NOT_VERIFIABLE`.
 - **No Answer Is No Tie**: If the judge's call fails, or its answer names no winner, the comparison is `INCONCLUSIVE`. It counts for neither side.
 - **Deterministic Judge**: `--deterministic-only` judges by fixed rules, without a model. Prepared texts are always judged this way.

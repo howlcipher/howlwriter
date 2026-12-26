@@ -33,6 +33,27 @@ def test_a_system_that_failed_has_no_scores(model):
     assert all("timed out" in failure["reason"] for failure in failures)
 
 
+def test_the_judge_reads_howlwriter_first_in_every_second_comparison(model):
+    """A judge who prefers the first text would otherwise help one system."""
+    stand_in = model(writer="Text.", humanizer="Text.", final_reviewer='{"winner": "A", "meaning_preserved": true}')
+    cases = [BenchmarkCase(id=f"task-{n}", task="Explain the tides.", mode="technical") for n in range(4)]
+
+    result = BenchmarkRunner().run_suite(
+        BenchmarkSuite(name="four", cases=cases), ["raw_model", "strong_prompt", "howlwriter_full"], repeat=2)
+
+    assert "final_reviewer" in stand_in.roles
+    first = {(p.case_id, c.repetition_index, p.candidate_a_system if p.candidate_a_system != "howlwriter_full"
+              else p.candidate_b_system): p.position_order[0] == "howlwriter_full"
+             for c in result.case_results for p in c.pairwise_comparisons}
+    assert len(first) == 16
+    for (case, repetition, other), howlwriter_first in first.items():
+        third = "raw_model" if other == "strong_prompt" else "strong_prompt"
+        assert first[case, 1 - repetition, other] is not howlwriter_first
+        assert first[case, repetition, third] is not howlwriter_first
+    for other in ("raw_model", "strong_prompt"):
+        assert sum(first[f"task-{n}", 0, other] for n in range(4)) == 2
+
+
 def test_a_comparison_needs_both_figures(model):
     model(writer=TEXT, humanizer=TEXT, final_reviewer='{"meaning_preserved": true}')
     systems = ["strong_prompt", "howlwriter_full"]

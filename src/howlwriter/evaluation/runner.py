@@ -72,7 +72,7 @@ class BenchmarkRunner:
         metric_failures: list[dict[str, Any]] = []
 
         for rep in range(repeat):
-            for case in suite.cases:
+            for number, case in enumerate(suite.cases):
                 cand_outputs: dict[str, CandidateOutput] = {}
                 metric_scores: dict[str, dict[str, MetricScore]] = {}
 
@@ -108,13 +108,13 @@ class BenchmarkRunner:
                 pairwise_comps: list[PairwiseComparison] = []
                 primary_hw = "howlwriter_full" if "howlwriter_full" in cand_outputs else None
                 if primary_hw and cand_outputs[primary_hw].success:
-                    for comp_sys in ("strong_prompt", "raw_model", "howlwriter_minimal"):
+                    for n, comp_sys in enumerate(("strong_prompt", "raw_model", "howlwriter_minimal")):
                         if comp_sys in cand_outputs and cand_outputs[comp_sys].success:
                             comp = self.judge.judge(
                                 case=case,
                                 cand_1=cand_outputs[primary_hw],
                                 cand_2=cand_outputs[comp_sys],
-                                seed=seed + rep + len(case_results),
+                                seed=seed + rep + number + n,
                             )
                             pairwise_comps.append(comp)
 
