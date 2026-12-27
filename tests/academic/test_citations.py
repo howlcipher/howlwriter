@@ -273,3 +273,20 @@ def test_academic_citations_resolve_same_year_suffix_and_undated_source():
     assert not analysis.unmatched_in_text_citations
     assert "(2024b). Zebra report." in analysis.references_section_text
     assert "Atlas report" not in analysis.references_section_text
+
+
+@pytest.mark.parametrize("citation, years, near", [
+    ("Lee, 2024", [None], "S001 fits, but has no date"),
+    ("Lee, 2024", [2023], "S001 fits except for the year, which is 2023"),
+    ("Lee, 2024", [2023, None], "S001 fits except for the year, which is 2023; S002 fits, but has no date"),
+    ("Kim, 2024", [2023], None),
+    ("S009", [2023], None),
+])
+def test_a_citation_that_misses_only_the_year_says_so(citation, years, near):
+    sources = [Source(f"S00{number}", "Restores", ["Lee, Ana"], publication_date=year and date(year, 1, 1))
+               for number, year in enumerate(years, 1)]
+    analysis = AcademicCitationManager().analyze_and_build_references(
+        Document.parse(f"A plan that nobody tried out is a guess ({citation})."), sources)
+
+    assert analysis.unmatched_in_text_citations == [citation]
+    assert analysis.near_misses == ({citation: near} if near else {})

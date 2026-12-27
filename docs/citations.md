@@ -13,6 +13,40 @@ text has no asterisks.
 The rest of HowlWriter (academic papers, assignment packages, the web app)
 uses APA 7.
 
+## The source file
+
+`howlwriter research "tides" --out sources.json` writes one, and you can write one by hand. It is a
+list of works:
+
+```json
+[
+  {
+    "id": "S001",
+    "title": "Tides of the Northern Coast",
+    "authors": ["Quill, Ada", "Harbour Agency"],
+    "publication_date": "2014-05",
+    "source_type": "journal_article",
+    "container_title": "Journal of Coasts",
+    "volume": "12",
+    "issue": "3",
+    "pages": "44-58",
+    "doi": "10.5555/tides",
+    "retrieved_text": "The part of the work that supports what you write."
+  }
+]
+```
+
+Only `id` is required. A date is a year, a month or a day (`2014`, `2014-05`, `2014-05-31`). The other
+fields are `publisher`, `url`, `access_date`, and what research records about a work, such as
+`evidence_depth`. `source_type` is `website`, `journal_article`, `book`, `news_article`, `report`,
+`dataset`, `interview` or `other`. The claims of a paper are checked against `retrieved_text`.
+`authors` can also be one text, `"Quill, Ada; Harbour Agency"`.
+
+A field under another name, such as `published_date` or `year`, is not read. The commands name it on
+stderr, because the work has no date then and a citation with a year does not fit it. A value that
+cannot be read, such as the date `May 2014` or an author with the fields `family` and `given`, is an
+error that names the work.
+
 ## The styles
 
 In-text and narrative forms are computed from the whole list, in file order,

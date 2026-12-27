@@ -95,6 +95,10 @@ CASES = {
     "a citation without a source": (
         {"text": "A plan that nobody tried out is a guess (Lee, 2024; Kim, 2021)."},
         {"Citations fit none of the collected sources": "Kim, 2021"}),
+    "a citation of another year": (
+        {"text": "A plan that nobody tried out is a guess (Lee, 2024; Lee, 2019)."},
+        {"Citations fit none of the collected sources":
+         "Lee, 2019: S001 fits except for the year, which is 2024"}),
     "the edit lost a citation": (
         {"text": f"{TEXT} {LONG}", "edited": f"{TEXT} {LONG.replace(' (Lee, 2024)', '')}",
          "read": f"{TEXT} {LONG}"},

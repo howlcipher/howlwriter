@@ -236,6 +236,14 @@ def test_web_evaluate_and_compare(client):
     assert comparison["verdict"] == "SUBSTANCE_PRESERVED"
 
 
+def test_web_compare_refuses_a_requirement_that_it_would_not_check(client):
+    answer = client.post("/api/voice-intel/compare", json={
+        "original": "Two tides.", "revised": "Two tides.", "requirements": {"maximum_words": 1}})
+
+    assert answer.status_code == 400
+    assert "unknown field maximum_words, known are min_words, max_words" in answer.json()["detail"]
+
+
 def test_web_unknown_identity_is_404(client):
     assert client.get("/api/voice-intel/nobody/status").status_code == 404
     assert client.get("/api/voice-intel/BAD..NAME/status").status_code in (400, 404)

@@ -6,6 +6,13 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* A file that people write by hand is read as it is meant, or HowlWriter says what it cannot follow. An assignment, an outline, a submission package or the requirements of an evaluation with an unknown field is refused before a model is called, and the message says where the field belongs or which ones are known. It was dropped without a word: with `max_words` outside `length_constraints` a paper above that limit was `READY`, and `max_word` in a package gave `READY_FOR_HUMAN_REVIEW` without a length check. Notes of your own belong under `metadata`.
+* `assignment check` checks a reply against its post however the role is written. With `peer-reply` or `academic_peer_reply` the check was left out and the package was ready. A role that HowlWriter does not know is refused. For the new role `other` the report says that no genre conventions were checked; it claimed that the text keeps them.
+* One item without a dash is a list of one. `required_topics: cloud` and `required_terms: cloud` looked for the letters of the word, which every text has. A requirement with a colon in it, which YAML reads as a field, is a requirement and no longer ends the run after the first model call.
+* A mistake in a YAML file is reported with its line. It was always "line 1 column 1". A missing file is called missing.
+* The commands that read sources or records name the fields that they do not know, such as `published_date`, and the entries that have them. An author with the fields `family` and `given` gave a wrong reference, and the year `"2020"` in a record contradicted the year 2020. `docs/citations.md` describes the source file, `docs/reliability.md` the package.
+* The report says why a citation does not fit a collected source by the same author, for example that the source has no date.
+* The web API refuses a part of an assignment that it would ignore, such as `length_constraints`, with HTTP 422.
 * A paper that is not `READY` says why. The report of `howlwriter paper` lists below the status which checks hold the paper back and what each of them found, and the web page shows the same list. Before, a paper with a failed consistency review, a requirement that was left out or sources that nothing cites was `NEEDS_REVIEW` on the page without any reason.
 * The web page calls a quotation that no source contains what it is, not missing metadata of the reference list. What holds nothing back, such as a warning of the writer, is a note there. In the answer of the job, `review_reasons` has a list of `findings` instead of an `explanation`.
 * The report lists the remarks of a consistency review that passed. It gave only their number.

@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import json
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from howlwriter.domain.reading import read_instructions
 from howlwriter.domain.serialization import DataClassSerializationMixin
 
 
@@ -321,30 +319,7 @@ def validate_assignment_spec(spec: AssignmentSpec) -> list[str]:
 
 def load_assignment_spec(source: str | Path | dict[str, Any]) -> AssignmentSpec:
     """Loads and validates an AssignmentSpec from a YAML/JSON file path, string, or dict."""
-    if isinstance(source, dict):
-        raw_data = dict(source)
-    else:
-        text = str(source)
-        if "\n" not in text:
-            try:
-                p = Path(source)
-                if p.is_file():
-                    text = p.read_text(encoding="utf-8")
-            except (OSError, ValueError):
-                pass
-
-        try:
-            raw_data = yaml.safe_load(text)
-        except Exception:
-            try:
-                raw_data = json.loads(text)
-            except Exception as exc:
-                raise ValueError(f"Failed to parse assignment spec YAML/JSON: {exc}")
-
-    if not isinstance(raw_data, dict):
-        raise ValueError(
-            f"Assignment spec must be a mapping/dict, got {type(raw_data).__name__}"
-        )
+    raw_data = read_instructions(source, AssignmentSpec, "assignment spec")
 
     # Parse source_requirements nested dict
     sr_data = raw_data.get("source_requirements")
@@ -371,6 +346,6 @@ def load_assignment_spec(source: str | Path | dict[str, Any]) -> AssignmentSpec:
     spec = AssignmentSpec.from_dict(raw_data)
     errors = validate_assignment_spec(spec)
     if errors:
-        raise ValueError(f"Invalid assignment spec: {'; '.join(errors)}")
+        raise ValueError(f"invalid assignment spec: {'; '.join(errors)}")
 
     return spec

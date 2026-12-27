@@ -26,7 +26,8 @@ are often thin or date a revision by its update year. Records you supply with
 the fields (`provider`, `authority`, `year`, `year_source`, `identifier`, `dates`,
 `status`, `authors`, `title`, `other_titles`, `doi`, `edition`, `version`). A record that omits `authority` is
 treated as a registry record, so a hand-written file cannot outrank Crossref by
-accident. `year_source` is a label you assert; nothing extracts it from a document.
+accident. `year_source` is a label you assert; nothing extracts it from a document. A field in them that
+HowlWriter does not know is named on stderr and left out.
 
 | State | Meaning |
 | --- | --- |
@@ -157,12 +158,37 @@ grounding was checked against that summary.
 howlwriter assignment check package.yaml --records records.json --json
 ```
 
-Evaluates every deliverable against one spec (see `tests/assignment` for the
-format): required deliverables and word limits, required topics, genre
-conventions, leaked workflow text, in-text citations against the reference list,
-metadata verification, reply grounding, meaning preservation against an original,
-and cross-document consistency (one work cited with one year, distinct editions
+Evaluates every deliverable against one spec: required deliverables and word limits,
+required topics, genre conventions, leaked workflow text, in-text citations against the
+reference list, metadata verification, reply grounding, meaning preservation against an
+original, and cross-document consistency (one work cited with one year, distinct editions
 kept apart).
+
+```yaml
+title: Restoring backups
+sources: sources.json               # see docs/citations.md
+expected_deliverables: 2
+deliverables:
+  - path: main.md
+    role: discussion                # or peer_reply, paper, other
+    min_words: 250
+    max_words: 400
+    require_citations: true
+    required_topics:
+      - restore tests
+      - name: third-party risk      # found by any of these words
+        any_of: [third-party, vendor]
+  - path: reply.md
+    role: peer_reply
+    source_post:                    # what the reply answers: a path, or the text itself
+      author: Casey Rowe
+      path: post.md
+```
+
+A field or a role that HowlWriter does not know is refused, because the check it asks for would not run.
+A deliverable can also name its `id`, an `original` whose meaning it has to keep, and the
+`writer_provider` and `reviewer_provider` that worked on it. The package can name the `identity` whose
+voice is compared. The role `other` has no genre conventions, which `unavailable_checks` says.
 
 | State | Meaning |
 | --- | --- |

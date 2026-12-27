@@ -26,6 +26,7 @@ import unicodedata
 from typing import Any, Protocol
 
 from howlwriter.citations.common import _ORG_WORDS, _is_organizational, plain_letters
+from howlwriter.domain.reading import read_fields, say_unknown
 from howlwriter.domain.serialization import DataClassSerializationMixin
 from howlwriter.domain.source import Source
 from howlwriter.research.integrity import (
@@ -678,8 +679,16 @@ class RecordFileProvider:
 
     def __init__(self, path: str | Path, name: str | None = None) -> None:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
-        records = raw["records"] if isinstance(raw, dict) else raw
-        self._records = [_record_from_dict(r) for r in records]
+        records = raw.get("records") if isinstance(raw, dict) else raw
+        if not isinstance(records, list):
+            raise ValueError(f"{path}: a file of records is a JSON list, or has the field records with one")
+        self._records, unknown = [], {}
+        for entry in records:
+            record, problems = _read_record(entry)
+            self._records.append(record)
+            for problem in problems:
+                unknown.setdefault(problem, []).append(f"the record of {_record_name(entry)}")
+        say_unknown(unknown)
         self.name = name or "records-file"
 
     def fetch(self, source: Source) -> CanonicalRecord | None:
@@ -693,25 +702,19 @@ class RecordFileProvider:
         return None
 
 
-def _record_from_dict(entry: dict) -> CanonicalRecord:
-    authors = [CanonicalAuthor(**a) for a in entry.get("authors", [])]
-    return CanonicalRecord(
-        provider=entry.get("provider", "records-file"),
-        authority=entry.get("authority", AUTHORITY_REGISTRY),
-        title=entry.get("title", ""),
-        authors=authors,
-        year=entry.get("year"),
-        year_source=entry.get("year_source", ""),
-        identifier=entry.get("identifier", ""),
-        dates=dict(entry.get("dates", {})),
-        status=entry.get("status", ""),
-        edition=entry.get("edition", ""),
-        version=entry.get("version", ""),
-        other_titles=list(entry.get("other_titles", [])),
-        doi=entry.get("doi", ""),
-        url=entry.get("url", ""),
-        note=entry.get("note", ""),
-    )
+def _record_name(entry: dict) -> str:
+    return str(entry.get("doi") or entry.get("url") or entry.get("title") or "a work without a title")
+
+
+def _read_record(entry: Any) -> tuple[CanonicalRecord, list[str]]:
+    """A record from an entry of a file, and the fields there that HowlWriter does not know."""
+    if not isinstance(entry, dict):
+        raise ValueError(f"A record needs fields such as doi and title, and this is none: {entry!r:.80}")
+    read = read_fields({"provider": "records-file", **entry}, CanonicalRecord)
+    if read.unusable:
+        raise ValueError(f"The record of {_record_name(entry)}: {'; '.join(read.unusable)}")
+    authors = [CanonicalAuthor(**author) for author in read.fields.pop("authors", [])]
+    return CanonicalRecord(**read.fields, authors=authors), read.unknown
 
 
 class _RegistryProvider:

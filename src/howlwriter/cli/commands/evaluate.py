@@ -23,8 +23,6 @@ import os
 from pathlib import Path
 import sys
 
-import yaml
-
 from howlwriter.cli.documents import find_documents, is_one_file, printable, unreadable
 from howlwriter.domain.genres import is_short_form_academic
 from howlwriter.evaluation.personal import compare_texts, evaluate_text
@@ -318,10 +316,7 @@ def run(args: argparse.Namespace) -> int:
         return _run_several(args, options)
     text = _read(args.paths[0])
     if args.compare:
-        requirements = None
-        if args.requirements:
-            requirements = yaml.safe_load(Path(args.requirements).read_text(encoding="utf-8")) or {}
-        report = compare_texts(text, _read(args.compare), requirements=requirements, **options)
+        report = compare_texts(text, _read(args.compare), requirements=args.requirements, **options)
         print(
             json.dumps(report, indent=2)
             if args.json

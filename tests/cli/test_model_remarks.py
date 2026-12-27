@@ -39,8 +39,8 @@ def files(tmp_path):
         "OUTLINE": json.dumps({"topic": "Restores", "nodes": [{"kind": "claim", "text": "A plan nobody tried is a guess"}]}),
         "SPEC": json.dumps({"topic": "Restores", "target_words": 10, "source_requirements": {"minimum_sources": 1}}),
         "SOURCES": json.dumps([{
-            "id": "S001", "title": "Restores in Practice", "authors": ["Lee, Ana"], "published_date": "2024-05-01",
-            "retrieved_text": "A plan that nobody tried out is a guess.",
+            "id": "S001", "title": "Restores in Practice", "authors": ["Lee, Ana"],
+            "publication_date": "2024-05-01", "retrieved_text": "A plan that nobody tried out is a guess.",
         }]),
     }
     for name, text in texts.items():

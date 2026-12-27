@@ -58,6 +58,8 @@ is still to be written:
       - kind: voice_seed      # register evidence for THIS piece
         text: I keep seeing this framed as an advantage when it is just a new baseline.
 
+A field that HowlWriter does not know is refused. Notes of your own belong under `metadata`.
+
 Collapsing these into one "content" type is how a rough note becomes an
 authoritative-sounding claim. `preserve` may not be rewritten. `claim` may be
 rephrased but not contradicted. `idea` invites expansion. A `voice_seed` shapes

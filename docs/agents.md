@@ -190,7 +190,8 @@ HowlPlane and `howl doctor` use it to check the commands they run.
 `/api/humanize` and `/api/howl` take an `instruction`, such as "shorten to 90
 words", and return what the checks and the models found. A step that fails
 gives its reason in `detail`: HTTP 400 for input that it cannot use, such as a
-text that is too long, and 502 when a model did not answer. The
+text that is too long, 422 with the name of the field for a part of an assignment
+that the page does not support, and 502 when a model did not answer. The
 owner-only actions above need the page or `X-HowlWriter-Owner-Confirmed: 1`.
 The API only answers requests addressed to `127.0.0.1` or `localhost`, and it
 refuses cross-origin writes (a request with a foreign `Origin` header gets 403

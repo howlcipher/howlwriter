@@ -12,7 +12,9 @@ import enum
 import re
 from dataclasses import dataclass, field
 from datetime import date
+from typing import Any
 
+from howlwriter.domain.reading import read_fields, say_unknown
 from howlwriter.domain.serialization import DataClassSerializationMixin
 
 
@@ -180,30 +182,59 @@ def _recorded_date(value: object) -> date | None:
     return date.fromisoformat(text) if text else None
 
 
-def source_from_dict(entry: dict) -> Source:
-    """Builds a Source from a plain JSON-decoded dict, parsing its date
-    fields. Shared by every CLI command that reads a sources.json file, so
-    the parsing rules live in exactly one place."""
-    entry = dict(entry)
-    for name in ("id", "title", "publisher", "url", "doi", "container_title", "volume", "issue", "pages"):
-        if isinstance(entry.get(name), (int, float)):
-            entry[name] = str(entry[name])
-    entry["title"] = entry.get("title") or ""
+def _read_source(data: dict) -> tuple[Source, list[str]]:
+    """A source from an entry of a file, and the fields there that HowlWriter does not know."""
+    if not isinstance(data, dict):
+        raise ValueError(f"A source needs fields such as id and title, and this is none: {data!r:.80}")
+    authors = data.get("authors") or []
+    if isinstance(authors, str):
+        authors = [name.strip() for name in authors.split(";")]
+    read = read_fields({**data, "title": data.get("title") or "", "authors": authors}, Source)
+    entry, problems = read.fields, read.unusable
+    kinds = ", ".join(kind.value for kind in SourceType)
     if not entry.get("id"):
         raise ValueError(f"A source has no id: {entry['title'] or 'it has no title either'}")
-    authors = entry.get("authors") or []
-    entry["authors"] = [str(a) for a in ([authors] if isinstance(authors, str) else authors) if a]
-    for name in ("publication_date", "access_date"):
-        entry[name] = _recorded_date(entry.get(name))
-    if entry.get("source_type"):
-        entry["source_type"] = SourceType(entry["source_type"])
-    if entry.get("freshness") and isinstance(entry["freshness"], dict):
-        f_data = dict(entry["freshness"])
-        entry["freshness"] = SourceFreshness.from_dict(f_data)
+    for name, parse, meant in (
+        ("publication_date", _recorded_date, "a date such as 2024, 2024-05 or 2024-05-01"),
+        ("access_date", _recorded_date, "a date such as 2024-05-01"),
+        ("source_type", lambda kind: SourceType(kind or "other"), kinds),
+    ):
+        try:
+            entry[name] = parse(entry.get(name))
+        except ValueError:
+            problems.append(f"{name}: {entry[name]!r} is not {meant}")
+    if problems:
+        raise ValueError(f"Source {entry['id']}: {'; '.join(problems)}")
+    entry["authors"] = [name for name in entry["authors"] if name]
+    if entry.get("freshness"):
+        entry["freshness"] = SourceFreshness.from_dict(entry["freshness"])
     if entry.get("authority"):
-        if isinstance(entry["authority"], str):
-            try:
-                entry["authority"] = SourceAuthority(entry["authority"])
-            except ValueError:
-                entry["authority"] = SourceAuthority.UNKNOWN
-    return Source.from_dict(entry)
+        try:
+            entry["authority"] = SourceAuthority(entry["authority"])
+        except ValueError:
+            entry["authority"] = SourceAuthority.UNKNOWN
+    return Source.from_dict(entry), read.unknown
+
+
+def source_from_dict(entry: dict) -> Source:
+    """Builds a Source from an entry of a source file."""
+    return _read_source(entry)[0]
+
+
+def read_sources(data: Any) -> list[Source]:
+    """The sources in the content of a source file: a list, or `sources` with one.
+
+    Every command that reads such a file uses this. What HowlWriter does not know there is named: without
+    its date a source fits no citation with a year, and nobody would know why.
+    """
+    entries = data.get("sources") if isinstance(data, dict) else data
+    if not isinstance(entries, list):
+        raise ValueError("a source file is a JSON list of sources, or has the field sources with one")
+    sources, unknown = [], {}
+    for entry in entries:
+        source, problems = _read_source(entry)
+        sources.append(source)
+        for problem in problems:
+            unknown.setdefault(problem, []).append(source.id)
+    say_unknown(unknown)
+    return sources

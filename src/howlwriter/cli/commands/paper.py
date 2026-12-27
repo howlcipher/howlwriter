@@ -202,7 +202,7 @@ def run(args: argparse.Namespace) -> int:
         try:
             outline = load_outline(args.outline)
         except Exception as exc:
-            print(f"error: invalid outline '{args.outline}': {exc}", file=sys.stderr)
+            print(f"error: {exc}", file=sys.stderr)
             return 1
 
     if not args.assignment and outline is None:
@@ -217,7 +217,7 @@ def run(args: argparse.Namespace) -> int:
         try:
             spec = load_assignment_spec(args.assignment)
         except Exception as exc:
-            print(f"error: invalid assignment spec '{args.assignment}': {exc}", file=sys.stderr)
+            print(f"error: {exc}", file=sys.stderr)
             return 1
     else:
         spec = AssignmentSpec(title=outline.title or outline.topic, topic=outline.topic)

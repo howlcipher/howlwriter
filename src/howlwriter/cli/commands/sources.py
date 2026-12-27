@@ -9,7 +9,7 @@ import re
 import sys
 
 from howlwriter.domain.provenance import ProvenanceGraph
-from howlwriter.domain.source import Source, SourceType, source_from_dict
+from howlwriter.domain.source import Source, SourceType, read_sources
 from howlwriter.research.integrity import SourceIntegrityVerifier
 
 
@@ -49,13 +49,13 @@ def extract_sources_from_path(path: Path) -> list[Source]:
     if path.suffix.lower() == ".json":
         try:
             data = json.loads(text)
-            if isinstance(data, list):
-                return [source_from_dict(e) for e in data if isinstance(e, dict)]
-            if isinstance(data, dict):
-                if "sources" in data and isinstance(data["sources"], list):
-                    return [source_from_dict(e) for e in data["sources"] if isinstance(e, dict)]
-        except Exception:
-            pass
+        except json.JSONDecodeError:
+            data = None
+        entries = data.get("sources") if isinstance(data, dict) else data
+        entries = [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+        # A list without ids is no list of sources: its links are found below.
+        if entries and all(e.get("id") for e in entries):
+            return read_sources(entries)
 
     # 2. Markdown or plain text with URLs and DOIs
     sources: list[Source] = []
