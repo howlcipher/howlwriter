@@ -48,6 +48,14 @@ def test_suite_definitions():
     assert len(core_suite.cases) >= 10
     assert core_suite.name == "core"
 
+    # A new comparison needs tasks that HowlWriter was not improved with.
+    second = get_benchmark_suite("core_2")
+    assert second.name == "core_2"
+    assert len(core_suite.cases) == len(second.cases) == 11
+    assert {c.category for c in core_suite.cases} == {c.category for c in second.cases} == {
+        c.category for c in load_all_cases()}
+    assert not {c.id for c in core_suite.cases} & {c.id for c in second.cases}
+
     academic_suite = get_benchmark_suite("academic")
     assert len(academic_suite.cases) >= 3
 
