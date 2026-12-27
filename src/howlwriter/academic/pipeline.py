@@ -923,11 +923,7 @@ def _run_academic_pipeline(
         hold("OUTLINE", "Requirements are not covered",
              [item.requirement for item in coverage_res.requirement_results if item.status != "PASS"])
     if authorship_coverage is not None and authorship_coverage.status == "FAIL":
-        hold("OUTLINE", "The text does not follow the outline", [
-            *(f"{point.status.lower()}: {point.text}" for point in authorship_coverage.findings
-              if point.status != "PRESENT"),
-            *(finding.detail for finding in authorship_coverage.order_findings),
-        ])
+        hold("OUTLINE", "The text does not follow the outline", authorship_coverage.problems)
     cited, minimum = len(citation_analysis.used_sources), spec.source_requirements.minimum_sources
     if cited < minimum:
         hold("RESEARCH_SUFFICIENCY", "Too few sources are cited",
@@ -979,8 +975,7 @@ def _run_academic_pipeline(
              "blocked" if any(f["severity"] == "BLOCKING" for f in doubtful) else "warning")
     if meaning_det.status != "PASS" or (semantic_res is not None and semantic_res.verdict == "FAIL"):
         hold("SEMANTIC_REVIEW", "The review of the meaning did not pass",
-             findings_to_check(meaning_det, semantic_res)
-             or filter(None, [semantic_res and semantic_res.rationale]))
+             findings_to_check(meaning_det, semantic_res))
     if consistency_res is not None and consistency_res.verdict == "FAIL":
         hold("SEMANTIC_REVIEW", "The review of the consistency did not pass",
              [f.description for f in consistency_res.findings if f.severity != "info"]

@@ -153,6 +153,14 @@ class CoverageReport:
             if f.status in (ALTERED, MISSING) and f.kind == NodeKind.PRESERVE.value
         ]
 
+    @property
+    def problems(self) -> list[str]:
+        """What is missing, altered or in the wrong place."""
+        return [
+            *(f"{point.status.lower()}: {point.text}" for point in self.findings if point.status != PRESENT),
+            *(finding.detail for finding in self.order_findings),
+        ]
+
     def to_dict(self) -> dict:
         return {
             "status": self.status,

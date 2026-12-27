@@ -6,6 +6,7 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* `howl` and `humanize` say below the status what holds a text back, as `paper` does: the meaning, a banned word, the length or a point of the outline. When a reviewer gave the reason only in its summary, or called it a note on style, the report said `FAIL` or `PASS_WITH_WARNINGS` and nothing else, and the web page said that no reason was given.
 * An excluded folder is not read when its entry in `identity.yaml` has a slip. `additional: Diary` without a dash, `exclusion:`, `folders:` or a second `exclusions:` further down excluded nothing, and an empty file removed every exclusion, all without a word. One item without a dash is a list of one now, and with anything else that HowlWriter does not understand in that file nothing is scanned. A correction in `overrides.yaml` under an unknown name is an error.
 * `voice_examples: off` in a config file keeps passages of your own writing from every model. YAML reads `off` as false, so that a local model was shown them anyway. `voice_examples: on` was ignored in the same way and shows them to remote models too now, as documented. `yes`, `no`, `on` and `off` are read as they stand there in every file.
 * A config file is read as it is meant. `banned_words: leverage` banned the letters of the word, `apply_safe_rewrites: 'no'` counted as yes, and `replace:` in place of `replacement:` was dropped. A setting that nothing uses yet, such as `allowed_sources`, and a pattern that no check looks for are named.

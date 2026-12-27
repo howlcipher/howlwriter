@@ -69,6 +69,17 @@ def test_what_the_models_found_reaches_the_page(model, path):
 
 
 @pytest.mark.parametrize("path", ["humanize", "howl"])
+def test_a_verdict_comes_with_the_summary_of_the_reviewer(model, path):
+    model(humanizer=EDITED.replace("60", "90"),
+          final_reviewer="verdict: PASS_WITH_WARNINGS\ndifferences: []\nrationale: It sounds firmer.")
+
+    data = client.post(f"/api/{path}", json={"text": DRAFT}).json()
+
+    report = data if path == "humanize" else data["report"]
+    assert (data["status"], report["meaning_findings"]) == ("NEEDS_REVIEW", ["It sounds firmer."])
+
+
+@pytest.mark.parametrize("path", ["humanize", "howl"])
 def test_an_instruction_reaches_the_editor_and_the_reviewer(model, path):
     stand_in = model(humanizer=EDITED, final_reviewer="verdict: PASS")
 

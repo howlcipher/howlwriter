@@ -29,6 +29,7 @@ from howlwriter.linting.rules import AI_STYLE_BANNED_WORD
 from howlwriter.review.meaning import (
     MeaningPreservationReviewer,
     RealModelMeaningReviewer,
+    edit_reasons,
     findings_to_check,
 )
 from howlwriter.voice.selection import add_selection_arguments, apply_selection
@@ -256,23 +257,13 @@ def run(args: argparse.Namespace) -> int:
         )
         ai_style_count = len(lint_after) - banned_word_count
 
-        if semantic_res is not None and semantic_res.verdict == "FAIL":
-            status = "NEEDS_REVIEW"
-        elif (
-            meaning_res.status != "PASS"
-            or (
-                semantic_res is not None
-                and semantic_res.verdict == "PASS_WITH_WARNINGS"
-            )
-            or (humanizer_provider is not None and banned_word_count > 0)
-        ):
-            status = "NEEDS_REVIEW"
-        else:
-            status = "READY"
+        reasons = edit_reasons(meaning_res, semantic_res, lint_after, by_model=humanizer_provider is not None)
+        status = "NEEDS_REVIEW" if reasons else "READY"
 
         total_duration = round(time.time() - start_time, 2)
         report = WritingReport(
             status=status,
+            reasons=reasons,
             run_id=active_run_id,
             mode=str(document.mode.value) if document.mode else None,
             humanizer_provider=humanize_res.provider,

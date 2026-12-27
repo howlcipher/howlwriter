@@ -183,6 +183,7 @@ def test_reordering_a_fixed_argument_fails():
     assert report.order_satisfied is False
     assert report.status == FAIL
     assert report.order_findings
+    assert report.problems == [finding.detail for finding in report.order_findings]
 
 
 def test_ordering_is_not_checked_when_the_outline_leaves_it_free():

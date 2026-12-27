@@ -22,6 +22,62 @@ def test_the_report_names_what_changed(tmp_path, model, capsys, command):
     main([command, str(source), "--out", str(tmp_path / "out.md")])
 
     report = capsys.readouterr().out
-    assert "FLAGGED" in report and "NEEDS_REVIEW" in report
+    assert "FLAGGED" in report and "STATUS: NEEDS_REVIEW\n  The meaning may have changed\n" in report
     assert '"45,000" appeared 1x in the original' in report and "    - The price is missing.\n" in report
     assert "The sentence is shorter." not in report
+
+
+TEXT = "The restore took 40 minutes. We tried it twice."
+
+
+def _edit(text):
+    return f"```yaml\nresulting_text: |\n  {text}\nchanges_made: []\n```"
+
+
+@pytest.mark.parametrize("command", ["howl", "humanize"])
+@pytest.mark.parametrize("edited, review, why", [
+    (TEXT, "verdict: PASS_WITH_WARNINGS\ndifferences: []\nrationale: The first sentence sounds firmer.",
+     "  The meaning may have changed\n    - The first sentence sounds firmer.\n"),
+    (TEXT, "verdict: FAIL\ndifferences: []\nrationale: The second attempt is missing.",
+     "  The meaning may have changed\n    - The second attempt is missing.\n"),
+    (TEXT, "verdict: PASS_WITH_WARNINGS\ndifferences:\n"
+           "  - {kind: BENIGN_STYLE_CHANGE, description: Shorter sentences., severity: info}",
+     "  The meaning may have changed\n    - Shorter sentences.\n"),
+    (TEXT, "verdict: PASS_WITH_WARNINGS\ndifferences: []",
+     "  The meaning may have changed\n"
+     "    - The review by claude says PASS_WITH_WARNINGS and gives no reason.\n"),
+    (TEXT.replace("40", "14"), "verdict: PASS_WITH_WARNINGS\ndifferences: []\nrationale: It is faster now.",
+     '  The meaning may have changed\n    - "40" appeared 1x in the original vs 0x in the revision.\n'
+     '    - "14" appears 1x in the revision vs 0x in the original.\n    - It is faster now.\n'),
+    (TEXT.replace("40", "14"), "verdict: PASS",
+     '  The meaning may have changed\n    - "40" appeared 1x in the original vs 0x in the revision.\n'
+     '    - "14" appears 1x in the revision vs 0x in the original.\n'),
+    (TEXT + " Let us delve deeper and delve again.", "verdict: PASS\ndifferences: []",
+     "  Banned words are left in the text\n    - delve\n"),
+])
+def test_the_status_comes_with_what_holds_the_text_back(
+    tmp_path, model, capsys, command, edited, review, why
+):
+    model(humanizer=_edit(edited), final_reviewer=review)
+    source = tmp_path / "text.md"
+    source.write_text(TEXT, encoding="utf-8")
+
+    assert main([command, str(source), "--out", str(tmp_path / "out.md")]) == 0
+
+    assert capsys.readouterr().out.partition("STATUS: NEEDS_REVIEW\n")[2] == why
+
+
+@pytest.mark.parametrize("command", ["howl", "humanize"])
+@pytest.mark.parametrize("remarks", [
+    "", "\ndifferences:\n  - {kind: UNCERTAIN, description: The rhythm differs., severity: warning}",
+])
+def test_remarks_of_a_review_that_passed_hold_nothing_back(tmp_path, model, capsys, command, remarks):
+    model(humanizer=_edit(TEXT), final_reviewer="verdict: PASS\nrationale: All is there." + remarks)
+    source = tmp_path / "text.md"
+    source.write_text(TEXT, encoding="utf-8")
+
+    main([command, str(source), "--out", str(tmp_path / "out.md")])
+
+    report = capsys.readouterr().out
+    assert ("    - The rhythm differs.\n" in report) is bool(remarks) and "All is there." not in report
+    assert report.endswith("STATUS: READY\n")

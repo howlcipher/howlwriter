@@ -48,7 +48,7 @@ from howlwriter.domain.generation_provenance import (
     sha256_text,
 )
 from howlwriter.domain.outline import Outline
-from howlwriter.domain.report import ChangeRecord, WritingReport
+from howlwriter.domain.report import ChangeRecord, Reason, WritingReport
 from howlwriter.editing.editor import PassthroughEditor
 from howlwriter.facts.extraction import HeuristicClaimExtractor
 from howlwriter.humanize.rewriter import (
@@ -79,6 +79,7 @@ from howlwriter.review.meaning import (
     MeaningPreservationReviewer,
     RealModelMeaningReviewer,
     SemanticMeaningResult,
+    edit_reasons,
     findings_to_check,
 )
 from howlwriter.voice.selection import provenance_record, require_loaded
@@ -503,33 +504,24 @@ def _run(
             resolved_max_words = min(max_words, resolved_max_words or max_words)
         if resolved_max_words is not None:
             actual_words = count_body_words(final_document.text)
-            wc_status, _ = evaluate_word_count_bounds(
+            wc_status, wc_reason = evaluate_word_count_bounds(
                 actual_words, min_words or 0, resolved_max_words, target_words or resolved_max_words
             )
 
-        # Determine final readiness status
-        if (
-            semantic_meaning_result is not None
-            and semantic_meaning_result.verdict == "FAIL"
-        ):
-            status = "NEEDS_REVIEW"
-        elif (
-            meaning_result.status != "PASS"
-            or (
-                semantic_meaning_result is not None
-                and semantic_meaning_result.verdict == "PASS_WITH_WARNINGS"
-            )
-            or (humanizer_provider is not None and banned_word_count > 0)
-            or (wc_status is not None and wc_status != "PASS")
-            or (coverage_report is not None and coverage_report.status == "FAIL")
-        ):
-            status = "NEEDS_REVIEW"
-        else:
-            status = "READY"
+        # Each check that holds the text back is a reason, and the reasons decide the status.
+        reasons = edit_reasons(
+            meaning_result, semantic_meaning_result, lint_matches, by_model=humanizer_provider is not None)
+        if wc_status not in (None, "PASS"):
+            reasons.append(Reason("WORD_COUNT", "The length is outside the limits", [wc_reason]))
+        if coverage_report is not None and coverage_report.status == "FAIL":
+            reasons.append(
+                Reason("OUTLINE", "The text does not follow the outline", coverage_report.problems))
+        status = "NEEDS_REVIEW" if reasons else "READY"
 
         total_duration = round(time.time() - start_time, 2)
         report = WritingReport(
             status=status,
+            reasons=reasons,
             run_id=active_run_id,
             mode=str(original_document.mode.value) if original_document.mode else None,
             humanizer_provider=humanizer_provider,

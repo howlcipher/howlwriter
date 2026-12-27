@@ -119,6 +119,8 @@ def test_a_writer_that_drops_a_required_point_is_caught():
     assert result.coverage.status == "FAIL"
     assert result.report.status == "NEEDS_REVIEW"
     assert any(f.node_id == "required_point_1" for f in result.coverage.missing)
+    [reason] = [reason for reason in result.report.reasons if reason.category == "OUTLINE"]
+    assert reason.findings == ["missing: proprietary data and distribution"]
 
 
 def test_a_writer_that_paraphrases_verbatim_text_is_caught():

@@ -13,6 +13,7 @@ independent reviewer guarantee.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
@@ -21,10 +22,12 @@ from typing import Any, Literal, Protocol
 from howlwriter.domain.document import Document
 from howlwriter.domain.generation_provenance import ReviewerFallbackRecord
 from howlwriter.domain.markdown import code_blocks
+from howlwriter.domain.report import Reason
 from howlwriter.domain.serialization import DataClassSerializationMixin
 from howlwriter.integration.envelope import review_envelope
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import NotConfiguredRole, WritingRole
+from howlwriter.linting.rules import AI_STYLE_BANNED_WORD, RuleMatch
 
 Status = Literal["PASS", "FLAGGED"]
 SemanticVerdict = Literal["PASS", "PASS_WITH_WARNINGS", "FAIL"]
@@ -449,14 +452,40 @@ class SemanticMeaningResult(DataClassSerializationMixin):
 def findings_to_check(
     deterministic: MeaningPreservationResult, semantic: SemanticMeaningResult | None
 ) -> list[str]:
-    """What the author should look at. Notes on style alone are left out."""
-    found = list(deterministic.diffs)
+    """What the author should look at. Notes on style are left out, unless the verdict rests on them."""
+    found = [diff.description for diff in deterministic.diffs]
     if semantic is not None:
-        found += [
-            diff for diff in semantic.differences
+        remarks = [
+            diff.description for diff in semantic.differences
             if diff.severity != "info" and diff.kind.upper() != "BENIGN_STYLE_CHANGE"
         ]
-    return list(dict.fromkeys(diff.description for diff in found if diff.description))
+        if semantic.verdict != "PASS" and not any(remarks):
+            remarks = [semantic.rationale.strip()]
+            if not any(remarks):
+                remarks = [diff.description for diff in semantic.differences]
+            if not any(remarks):
+                remarks = [f"The review by {semantic.provider or 'a model'} says {semantic.verdict} "
+                           "and gives no reason."]
+        found += remarks
+    return list(dict.fromkeys(filter(None, found)))
+
+
+def edit_reasons(
+    deterministic: MeaningPreservationResult,
+    semantic: SemanticMeaningResult | None,
+    lint: Iterable[RuleMatch],
+    *,
+    by_model: bool,
+) -> list[Reason]:
+    """Why an edited text is not READY. `howl`, `humanize` and the web page decide by these rules."""
+    reasons = []
+    if deterministic.status != "PASS" or (semantic is not None and semantic.verdict != "PASS"):
+        reasons.append(Reason("SEMANTIC_REVIEW", "The meaning may have changed",
+                              findings_to_check(deterministic, semantic)))
+    banned = [match.matched_text for match in lint if match.rule_code == AI_STYLE_BANNED_WORD]
+    if by_model and banned:
+        reasons.append(Reason("OTHER", "Banned words are left in the text", list(dict.fromkeys(banned))))
+    return reasons
 
 
 class ModelMeaningReviewer(Protocol):
