@@ -116,12 +116,13 @@ def resolve_length_bounds(spec: "AssignmentSpec") -> ResolvedLengthBounds:
 
     The length that the author sets, as `target_page_min` and `target_page_max` or as `target_words`, is the
     aim. `max_words`, `max_pages` and the sentences of the assignment ("3 to 5 pages", "at least 1500 words")
-    limit it. If no length is set, the paper aims at the length that a sentence names or at
-    DEFAULT_TARGET_WORDS, and at what the limits allow if that is something else.
+    limit it. If no length is set, the paper aims at the length that a sentence names, a little above a
+    minimum, or at DEFAULT_TARGET_WORDS, and at what the limits allow if that is something else.
 
-    Where the set length and the limits exclude each other, `contradiction` says so, and
-    validate_assignment_spec refuses the assignment before a model is called. "Write a 1500-word essay" is
-    no limit: a length that is set counts instead, and `other_aims` has the sentence.
+    Where the set length and the limits exclude each other, or two sentences name different lengths and
+    none is set, `contradiction` says so, and validate_assignment_spec refuses the assignment before a model
+    is called. "Write a 1500-word essay" is no limit: a length that is set counts instead, and `other_aims`
+    has the sentence.
     """
     lc = spec.length_constraints
     words_per_page = lc.words_per_page or DEFAULT_WORDS_PER_PAGE
@@ -138,8 +139,8 @@ def resolve_length_bounds(spec: "AssignmentSpec") -> ResolvedLengthBounds:
     aims, aim_margin = in_words(lambda limit: limit.low if limit.is_aim else None)
     lows, low_margin = in_words(lambda limit: None if limit.is_aim else limit.low)
     highs, high_margin = in_words(lambda limit: limit.high)
-    floor = round(max(lows.values(), default=0) * (1 - low_margin))
-    ceiling = min(highs.values(), default=math.inf)
+    low, ceiling = max(lows.values(), default=0), min(highs.values(), default=math.inf)
+    floor = round(low * (1 - low_margin))
     stated_max = math.inf if ceiling == math.inf else round(ceiling * (1 + high_margin))
     hard = min(
         math.inf if lc.max_words is None else lc.max_words,
@@ -158,9 +159,9 @@ def resolve_length_bounds(spec: "AssignmentSpec") -> ResolvedLengthBounds:
         target_words = spec.target_words or round(next(iter(aims.values()), DEFAULT_TARGET_WORDS))
         ceiling = min(ceiling, hard)
         is_range = 0 < floor <= ceiling < math.inf
-        if not spec.target_words and not floor <= target_words <= ceiling:
-            between = floor + (ceiling - floor) * 0.4 if is_range else floor * 1.1 or ceiling * 0.9
-            target_words = round(between)
+        if not spec.target_words and (floor and not aims or not floor <= target_words <= ceiling):
+            between = low + (ceiling - low) * 0.4 if is_range else low * 1.1 or ceiling * 0.9
+            target_words = round(min(between, ceiling))
         min_words, max_words = calculate_word_tolerance(target_words, spec.word_tolerance_percent)
         if not spec.target_words and is_range:
             min_words, max_words = floor, round(ceiling)
@@ -176,6 +177,11 @@ def resolve_length_bounds(spec: "AssignmentSpec") -> ResolvedLengthBounds:
         contradiction += ". Change one of them" + (
             f", or length_constraints.words_per_page if a page does not have {words_per_page:g} words"
             if any(limit.unit == "pages" for limit in stated) else "")
+    elif source == "words" and not spec.target_words and any(
+            abs(aim - other) > other * about for aim in aims.values() for other in aims.values()):
+        said = " and ".join(f'"{text}"' for text in aims)
+        contradiction = (
+            f"the assignment names different lengths: {said}. Set target_words to the one that counts")
     elif min_words > max_words:
         contradiction = (
             "length_constraints produce a contradictory range: the resolved minimum "

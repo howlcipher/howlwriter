@@ -103,7 +103,7 @@ def run(args: argparse.Namespace) -> int:
     spec = AssignmentSpec(topic=args.prompt, target_words=args.target_words)
     length = resolve_length_bounds(spec)
     if length.contradiction:
-        print(f"error: {length.contradiction}", file=sys.stderr)
+        print(f"error: {length.contradiction.replace('target_words', '--target-words')}", file=sys.stderr)
         return 1
     if args.target_words is None and not length.stated:
         spec.target_words = 500

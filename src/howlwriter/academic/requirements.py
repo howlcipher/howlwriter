@@ -57,7 +57,9 @@ _OTHER_LIMIT_RE = re.compile(
     r"(?:pages?|words?|paragraphs?|sentences?|quot(?:es?|ations?)|examples?|(?:sub)?headings?|classmates?|"
     r"peers|footnotes?|slides?)\b|"
     r"(?:sources?|citations?|references?|articles?|figures?|tables?|charts?|graphs?|images?|diagrams?|"
-    r"visuals?|sections?|questions?)\b(?! of\b))",
+    r"visuals?|sections?|questions?)\b(?! of\b))|\bpages? \d|"
+    r"\b(?:at least|at most|maximum|minimum|no more than|no fewer than)\b.*"
+    r"(?:\b(?:characters?|days?|drafts?|hours?|minutes?|once|times|twice|weeks?)\b|%|\bpercent\b)",
     re.IGNORECASE,
 )
 _STYLE_RE = re.compile(
@@ -78,10 +80,10 @@ def classify_requirement(text: str) -> RequirementKind:
         return "length" if any(limit.unit in ("words", "pages") for limit in limits) else "sources"
     if says_how_to_cite(text):
         return "citation"
-    if says_how_it_looks(text):
-        return "unchecked"
     if _PROHIBITION_RE.search(text):
         return "prohibition"
+    if says_how_it_looks(text):
+        return "unchecked"
     if _STYLE_RE.search(text):
         return "style"
     return "unchecked" if _OTHER_LIMIT_RE.search(text) else "positive"

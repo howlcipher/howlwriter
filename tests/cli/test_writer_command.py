@@ -59,6 +59,7 @@ def test_each_kind_of_text_gets_its_own_rules(drafted, mode):
     ("Why plans fail", [], 500),
     ("Write a 300-word post about plans that fail", [], 300),
     ("Explain why plans fail. The report must be at most 200 words.", [], 180),
+    ("In 200 words or less, explain why plans fail", [], 180),
     ("Write a 300-word post about plans that fail", ["--target-words", "120"], 120),
 ])
 def test_the_length_in_the_prompt_counts_unless_an_option_names_another(drafted, prompt, options, words):
@@ -79,6 +80,16 @@ def test_an_option_that_the_prompt_excludes_is_refused(drafted, capsys):
 
     assert stand_in.requests == []
     assert "at least 300 words\", but its length is set to 100 words" in capsys.readouterr().err
+
+
+def test_a_prompt_with_two_lengths_needs_the_option(drafted, capsys):
+    stand_in = drafted("A plan that nobody tried out is a guess.")
+    prompt = "Write a 300-word memo about tides. Write a 1500-word essay about storms."
+
+    assert main(["writer", "--", prompt]) == 1
+    assert stand_in.requests == [] and "Set --target-words to the one that counts" in capsys.readouterr().err
+
+    assert main(["writer", "--target-words", "300", "--", prompt]) == 0
 
 
 def test_without_a_mode_the_writer_goes_by_the_prompt(drafted):

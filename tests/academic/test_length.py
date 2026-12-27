@@ -176,23 +176,31 @@ def test_resolve_length_bounds_page_range_aims_below_midpoint():
 @pytest.mark.parametrize("settings, sentences, expected", [
     ({}, [], (1800, 2000, 2200, None)),
     # nothing is set: the sentence decides
-    ({}, ["The paper must be 3 to 5 pages"], (742, 995, 1375, 1513)),
+    ({}, ["The paper must be 3 to 5 pages"], (742, 1045, 1375, 1513)),
     ({}, ["At least 3000 words"], (3000, 3300, 3630, None)),
+    ({}, ["At least 500 words"], (500, 550, 605, None)),
+    ({}, ["At least 10 pages"], (2722, 3025, 3328, None)),
     ({}, ["At most 1200 words"], (972, 1080, 1188, 1200)),
     ({}, ["Write approximately 1500 words"], (1350, 1500, 1650, None)),
     ({}, ["At least 1500 words", "Maximum 10 pages"], (1500, 2000, 2750, 3025)),
     # words count before pages, which are an estimate
     ({}, ["Write 1500 words (about 5 pages)"], (1350, 1500, 1650, None)),
-    ({}, ["Length: 3-5 pages", "Word count: 1500-2500"], (1500, 2000, 2500, 2500)),
+    ({}, ["Length: 3-5 pages", "Word count: 1500-2500"], (1500, 1900, 2500, 2500)),
     ({"length_constraints": LengthConstraints(words_per_page=500)}, ["3 to 5 pages"],
-     (1350, 2000, 2500, 2750)),
+     (1350, 1900, 2500, 2750)),
     # the author sets a length: the sentence limits it
     ({"target_words": 1500}, ["The paper must be 3 to 5 pages"], (1350, 1500, 1513, 1513)),
     ({"target_words": 1500}, ["At least 1500 words"], (1500, 1500, 1650, None)),
-    ({}, ["5 pages minimum, 7 pages maximum"], (1238, 1513, 1925, 2118)),
+    ({}, ["5 pages minimum, 7 pages maximum"], (1238, 1595, 1925, 2118)),
+    ({"length_constraints": LengthConstraints(max_words=1300)}, ["At least 5 pages"],
+     (1238, 1300, 1300, 1300)),
     # an aim is no limit
     ({"target_words": 1000}, ["Write approximately 1500 words"], (900, 1000, 1100, None)),
     ({}, ["Write approximately 1500 words", "At most 1200 words"], (972, 1080, 1188, 1200)),
+    ({}, ["Write approximately 1500 words", "At least 1200 words"], (1350, 1500, 1650, None)),
+    ({}, ["Write a 1500-word essay about storms", "The essay has about 1600 words"],
+     (1350, 1500, 1650, None)),
+    ({}, ["At least 5 pages", "At most 1300 words"], (1238, 1300, 1300, 1300)),
     ({"length_constraints": LengthConstraints(max_words=1200)}, [], (972, 1080, 1188, 1200)),
     ({"length_constraints": LengthConstraints(target_page_min=6, target_page_max=9)}, ["6 to 9 pages"],
      (1650, 1980, 2475, 2722)),
@@ -205,6 +213,16 @@ def test_the_sentences_of_the_assignment_limit_the_length(settings, sentences, e
 
     assert (bounds.min_words, bounds.target_words, bounds.max_words, bounds.hard_max_words) == expected
     assert bounds.contradiction == ""
+
+
+@pytest.mark.parametrize("settings, target", [
+    ({"target_words": 1500}, 1500),
+    ({"length_constraints": LengthConstraints(target_page_min=5, target_page_max=6)}, 1485)])
+def test_two_named_lengths_are_no_problem_if_the_author_sets_one(settings, target):
+    sentences = ["Write a 1500-word essay about storms", "Write a 300-word memo about tides"]
+    bounds = resolve_length_bounds(AssignmentSpec(title="Test", requirements=sentences, **settings))
+
+    assert (bounds.target_words, bounds.contradiction, bounds.other_aims) == (target, "", sentences[1:])
 
 
 @pytest.mark.parametrize("target, sentence, followed", [
@@ -224,7 +242,12 @@ def test_a_named_length_at_which_the_paper_does_not_aim_is_known(target, sentenc
      "but its length is set to 1980 words"),
     ({"length_constraints": LengthConstraints(max_words=1200)}, ["At least 1500 words"],
      "but allows at most 1200 words"),
+    ({"target_words": 1600, "length_constraints": LengthConstraints(max_words=1200)},
+     ["At least 1500 words"], "but allows at most 1200 words"),
     ({}, ["At least 2500 words", "At most 2000 words"], "but allows at most 2000 words"),
+    # which of the two is the paper?
+    ({}, ["Write a 300-word memo about tides", "Write a 1500-word essay about storms"],
+     "names different lengths"),
 ])
 def test_an_assignment_that_excludes_every_length_is_refused(settings, sentences, problem):
     spec = AssignmentSpec(title="Test", requirements=sentences, **settings)
