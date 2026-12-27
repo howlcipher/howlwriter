@@ -9,6 +9,37 @@ from howlwriter.evaluation.models import BenchmarkCase, BenchmarkSuite
 
 DATASET_PATH = Path(__file__).resolve().parent / "dataset" / "cases.yaml"
 
+#: One task for each of the 11 categories. `core` was the first run, and HowlWriter was changed with its
+#: tasks in view. `core_2` has the second task of each category, chosen by number and not by content.
+_CORE = {
+    "core": (
+        "academic_privacy_001",
+        "tech_raft_paxos_001",
+        "doc_webhook_security_001",
+        "arg_monolith_microservices_001",
+        "prof_postmortem_001",
+        "social_career_transition_001",
+        "edit_vendor_proposal_001",
+        "voice_outage_story_001",
+        "synth_password_standards_001",
+        "fact_log4shell_cve_001",
+        "outline_security_audit_001",
+    ),
+    "core_2": (
+        "academic_crypto_002",
+        "tech_memory_ordering_002",
+        "doc_db_pool_tuning_002",
+        "arg_open_weights_002",
+        "prof_exec_risk_002",
+        "social_tech_debt_002",
+        "edit_deslop_marketing_002",
+        "voice_founder_note_002",
+        "synth_ai_copyright_002",
+        "fact_gdpr_fines_002",
+        "outline_disaster_recovery_002",
+    ),
+}
+
 
 def load_all_cases(yaml_path: Path | str | None = None) -> list[BenchmarkCase]:
     """Loads and validates all benchmark cases from YAML."""
@@ -36,30 +67,15 @@ def get_benchmark_suite(name: str = "core", cases_path: Path | str | None = None
     if suite_name == "all":
         return BenchmarkSuite(
             name="all",
-            description="Complete suite of 35 diverse benchmark cases across all 11 categories.",
+            description=f"All {len(all_cases)} benchmark cases across all 11 categories.",
             cases=all_cases,
         )
 
-    if suite_name == "core":
-        # Exactly one high-leverage case per category (11 cases)
-        core_ids = {
-            "academic_privacy_001",
-            "tech_raft_paxos_001",
-            "doc_webhook_security_001",
-            "arg_monolith_microservices_001",
-            "prof_postmortem_001",
-            "social_career_transition_001",
-            "edit_vendor_proposal_001",
-            "voice_outage_story_001",
-            "synth_password_standards_001",
-            "fact_log4shell_cve_001",
-            "outline_security_audit_001",
-        }
-        cases = [c for c in all_cases if c.id in core_ids]
+    if suite_name in _CORE:
         return BenchmarkSuite(
-            name="core",
-            description="Core suite of 11 representative benchmark cases spanning all 11 evaluation categories.",
-            cases=cases,
+            name=suite_name,
+            description="One benchmark case for each of the 11 categories.",
+            cases=[c for c in all_cases if c.id in _CORE[suite_name]],
         )
 
     if suite_name == "academic":

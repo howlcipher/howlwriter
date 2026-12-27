@@ -63,7 +63,11 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
 
 
 def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--suite", default="core", help="Suite to run: core, all, academic, technical, rewrite, professional.")
+    parser.add_argument(
+        "--suite", default="core",
+        help="Suite to run: core, core_2 (other tasks of the same kinds), all, academic, technical, "
+             "rewrite, professional.",
+    )
     parser.add_argument("--case", dest="case_id", help="Execute a single case by ID.")
     parser.add_argument(
         "--baseline",
