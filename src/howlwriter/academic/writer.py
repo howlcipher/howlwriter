@@ -114,6 +114,10 @@ class ModelAcademicWriter:
             "   or source ID, and do not state statistics, percentages, or study findings. Write from\n"
             "   general knowledge and qualify any claim that would need a source."
         )
+        if source_context_lines and spec.source_requirements.prefer_primary_sources:
+            citation_rule += (
+                "\n   Prefer primary sources: where a law, a standard, a study or an official document\n"
+                "   supports a point and a report about it does too, cite the original.")
 
         reqs_str = _format_requirements(spec.requirements)
 

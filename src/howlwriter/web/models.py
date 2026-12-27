@@ -161,8 +161,8 @@ class HowlPipelineResponse(BaseModel):
 class SourceRequirementsDto(BaseModel, extra="forbid"):
     minimum_sources: int = 4
     maximum_sources: Optional[int] = None
-    prefer_primary_sources: bool = True
-    scholarly_or_authoritative: bool = True
+    prefer_primary_sources: bool = False
+    scholarly_or_authoritative: bool = False
     allowed_types: list[str] = Field(default_factory=list)
 
 

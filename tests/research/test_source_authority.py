@@ -1,10 +1,9 @@
-"""Tests for semantic source authority classification and topic-sensitive priority."""
+"""Tests for the classification of what kind of authority a source has."""
+
+import pytest
 
 from howlwriter.domain.source import Source, SourceAuthority, SourceType, source_from_dict
-from howlwriter.research.authority import (
-    classify_source_authority,
-    detect_topic_preferred_authorities,
-)
+from howlwriter.research.authority import classify_source_authority
 
 
 def test_classify_primary_law():
@@ -80,16 +79,30 @@ def test_classify_scholarly():
     assert classify_source_authority(s_arxiv) == SourceAuthority.SCHOLARLY
 
 
-def test_detect_topic_preferred_authorities():
-    topic_law = "EU GDPR compliance requirements and cross-border data transfer mandates"
-    auths_law = detect_topic_preferred_authorities(topic_law)
-    assert SourceAuthority.PRIMARY_LAW in auths_law
-    assert SourceAuthority.GOVERNMENT in auths_law
+@pytest.mark.parametrize("publisher, authority", [
+    ("NIST", "STANDARD"), ("ISO/IEC", "STANDARD"), ("Internet Engineering Task Force", "STANDARD"),
+    ("Environmental Protection Agency", "GOVERNMENT"), ("CISA", "GOVERNMENT"),
+    ("European Union Agency for Cybersecurity", "GOVERNMENT"), ("U.S. Department of Commerce", "GOVERNMENT"),
+    ("The MITRE Corporation", "VENDOR_PRIMARY"),
+    # "nist", "iso" and "cisa" stand inside other words, and not every agency or department is one of a state.
+    ("Feminist Press", "UNKNOWN"), ("The Advisory Board", "UNKNOWN"), ("Narcisa Books", "UNKNOWN"),
+    ("Isotope Press", "UNKNOWN"), ("Xinhua News Agency", "UNKNOWN"), ("Acme Marketing Agency", "UNKNOWN"),
+    ("Department of Computer Science, Example University", "UNKNOWN"),
+])
+def test_a_publisher_is_known_by_whole_words(publisher, authority):
+    assert classify_source_authority(Source("S1", "Restores", ["Lee, Ana"], publisher=publisher)) == authority
 
-    topic_nist = "Implementing the NIST CSF 2.0 and Zero Trust Architecture across enterprise systems"
-    auths_nist = detect_topic_preferred_authorities(topic_nist)
-    assert SourceAuthority.STANDARD in auths_nist
-    assert SourceAuthority.SCHOLARLY in auths_nist
+
+@pytest.mark.parametrize("url, authority", [
+    ("https://nist.gov", "STANDARD"), ("https://eur-lex.europa.eu/eli/reg/2016/679", "PRIMARY_LAW"),
+    ("https://digital-strategy.ec.europa.eu/en/x", "GOVERNMENT"),
+    ("https://www.gov.uk/guidance/x", "GOVERNMENT"), ("https://www.cyber.gov.au/x", "GOVERNMENT"),
+    ("https://attack.mitre.org/techniques/T1003/", "VENDOR_PRIMARY"),
+    ("https://kubernetes.io/docs/concepts/", "VENDOR_PRIMARY"), ("https://kubernetes.io/blog/x", "UNKNOWN"),
+    ("https://nist.gov.example/x", "UNKNOWN"), ("https://notw3.org/x", "UNKNOWN"),
+])
+def test_a_page_is_known_by_its_host_and_path(url, authority):
+    assert classify_source_authority(Source("S1", "Restores", ["Lee, Ana"], url=url)) == authority
 
 
 def test_source_authority_serialization_and_property():

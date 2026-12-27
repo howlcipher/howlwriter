@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from howlwriter.academic.spec import AssignmentSpec
+from howlwriter.academic.spec import AssignmentSpec, SourceRequirements
 from howlwriter.academic.writer import ModelAcademicWriter
 from howlwriter.domain.document import Document
 from howlwriter.domain.source import Source, SourceType
@@ -182,3 +182,14 @@ def test_a_correction_of_the_length_adds_no_sections():
         Document.parse("Text."), AssignmentSpec(topic="Outages"), [], "EXPAND", 1, custom_backend=backend)
 
     assert "REQUIRED OUTLINE:\n- none given: keep the sections of the draft\n" in backend.executed_calls[0]["prompt"]
+
+
+@pytest.mark.parametrize("asked, with_source, told", [
+    (True, True, True), (False, True, False), (True, False, False)])
+def test_the_writer_knows_that_the_assignment_prefers_primary_sources(model, asked, with_source, told):
+    stand_in = model(writer="```yaml\nbody_markdown: |\n  A plan is a guess.\n```")
+    spec = AssignmentSpec(
+        "Restores", "Restores", source_requirements=SourceRequirements(prefer_primary_sources=asked))
+    ModelAcademicWriter().draft_paper(spec, [Source("S001", "Restores", ["Lee, Ana"])] if with_source else [])
+
+    assert ("Prefer primary sources" in stand_in.requests[0].prompt) == told

@@ -10,7 +10,7 @@ HowlWriter treats source verification and citation integrity as first-class, ver
 2. **Strict SSRF Defenses:** Automated source verification must never be used as a vector for Server-Side Request Forgery against local infrastructure, intranet services, or cloud instance metadata endpoints.
 3. **Bounded Network Retrieval:** Probes must never download unbounded response bodies (ISOs, archives, multi-gigabyte videos) merely to verify reachability or titles.
 4. **Honest Verification Semantics:** If a document is a binary PDF, reachability is validated while metadata is honestly reported as uninspected (`METADATA_UNKNOWN`), never claiming title verification when none took place.
-5. **Semantic Authority Hierarchy:** Sources are classified by legal, regulatory, scholarly, or industry authority, allowing assignments to require primary-law or standard-level grounding where needed.
+5. **Semantic Authority Hierarchy:** Sources are classified by legal, regulatory, scholarly, or industry authority, so that an assignment can ask for scholarly or authoritative sources only.
 
 ---
 
@@ -118,15 +118,15 @@ class SourceAuthority(str, enum.Enum):
     UNKNOWN = "UNKNOWN"
 ```
 
-### Context-Sensitive Topic Prioritization
+### What counts as scholarly or authoritative
 
-Assignments often demand distinct tiers of authority depending on subject matter:
-- **Legal & Regulatory Topics:** Prioritizes `PRIMARY_LAW` and `GOVERNMENT` (e.g., GDPR, HIPAA).
-- **Security & Compliance Topics:** Prioritizes `STANDARD` and `GOVERNMENT` (e.g., NIST CSF, CISA BOD).
-- **Academic & Scientific Topics:** Prioritizes `SCHOLARLY` (peer-reviewed articles).
-- **Software & Cloud Topics:** Accepts `VENDOR_PRIMARY` (official developer documentation).
+An assignment with `scholarly_or_authoritative: true` accepts `PRIMARY_LAW`, `GOVERNMENT`, `STANDARD`, `SCHOLARLY` and `VENDOR_PRIMARY`. A paper that cites anything else is `NEEDS_REVIEW`, and the report names the source.
 
-The classifier detects topic requirements via `detect_topic_preferred_authorities()` and flags when an assignment lacks appropriate primary grounding.
+HowlWriter goes by the domain, then by the DOI, the publisher and the `source_type`. It knows a short list of domains and publishers, so a good source can be `UNKNOWN`. An `authority` in the sources file comes first:
+
+```json
+{"id": "S003", "title": "OWASP Top 10", "authors": ["OWASP Foundation"], "url": "https://owasp.org/Top10/", "authority": "STANDARD"}
+```
 
 ---
 
