@@ -26,7 +26,7 @@ meaning, numbers, units, citations, or qualifications however it scores.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import re
 from typing import Any
@@ -45,6 +45,7 @@ from howlwriter.voice.identity import classify, privacy
 from howlwriter.voice.identity.profiles import load_calibration
 from howlwriter.domain.genres import base_mode_name, is_short_form_academic
 from howlwriter.domain.markdown import count_body_words, split_short_form_document
+from howlwriter.domain.reading import read_instructions
 from howlwriter.voice.identity.store import IdentityStore
 
 REPORT_VERSION = "personal-evaluation/v1"
@@ -321,6 +322,16 @@ def _citations(text: str) -> list[str]:
     return sorted(m.group(0) for m in _CITATION.finditer(text))
 
 
+@dataclass
+class Requirements:
+    """What a file of requirements can say."""
+
+    min_words: int | None = None
+    max_words: int | None = None
+    required_terms: list[str] = field(default_factory=list)
+    required_sections: list[str] = field(default_factory=list)
+
+
 def _requirements(text: str, requirements: dict[str, Any] | None, *, short_form: bool = False) -> dict[str, Any]:
     if not requirements:
         return {
@@ -383,13 +394,19 @@ def compare_texts(
     original: str,
     revised: str,
     *,
-    requirements: dict[str, Any] | None = None,
+    requirements: str | Path | dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """Evaluate a revision against its original, with integrity checks."""
+    """Evaluate a revision against its original, with integrity checks.
+
+    `requirements` is a file with the fields of `Requirements`, or these fields.
+    """
     from howlwriter.domain.document import Document
     from howlwriter.native.fidelity import compare as fidelity_compare
     from howlwriter.review.meaning import MeaningPreservationReviewer
+
+    if requirements is not None:
+        requirements = read_instructions(requirements, Requirements, "requirements")
 
     # The profile is resolved once, on the original, so both versions are
     # compared with the same reference.

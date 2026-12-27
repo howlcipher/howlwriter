@@ -36,8 +36,6 @@ from pathlib import Path
 import re
 from typing import Any
 
-import yaml
-
 from howlwriter.academic.citations import AcademicCitationManager, CitationAnalysis
 from howlwriter.citations.apa7 import APA7Formatter
 from howlwriter.citations.registry import build_registry
@@ -52,8 +50,9 @@ from howlwriter.citations.verification import (
 from howlwriter.domain.document import Document
 from howlwriter.domain.genres import AcademicGenre, check_genre_conformance, is_short_form_academic, parse_genre
 from howlwriter.domain.markdown import count_body_words, split_short_form_document
+from howlwriter.domain.reading import load_mapping, read_instructions
 from howlwriter.domain.serialization import DataClassSerializationMixin
-from howlwriter.domain.source import Source, source_from_dict
+from howlwriter.domain.source import Source, read_sources
 from howlwriter.replies.grounding import GroundingState, SourcePost, check_reply
 from howlwriter.research.integrity import normalize_doi
 from howlwriter.review.leakage import detect_leakage
@@ -96,7 +95,17 @@ _ROLE_GENRE = {
     "discussion": AcademicGenre.DISCUSSION,
     "peer_reply": AcademicGenre.PEER_REPLY,
     "paper": AcademicGenre.RESEARCH_PAPER,
+    "other": None,  # any other kind of text, which has no conventions here
 }
+
+
+def _role_genre(role: str) -> AcademicGenre | None:
+    """The genre of a role. A role can have hyphens and capitals, or be the name of a genre."""
+    name = role.strip().lower().replace("-", "_").replace(" ", "_")
+    genre = _ROLE_GENRE.get(name) or parse_genre(name)
+    if genre is None and name not in _ROLE_GENRE:
+        raise ValueError(f"deliverables.role: {role!r} is not {', '.join(_ROLE_GENRE)}")
+    return genre
 
 
 @dataclass
@@ -131,6 +140,50 @@ class PackageReport(DataClassSerializationMixin):
     verification_records: list[VerificationRecord] = field(default_factory=list)
 
 
+@dataclass
+class _Topic:
+    name: str = ""
+    any_of: list[str] = field(default_factory=list)  # the words that show it, instead of its name
+
+
+@dataclass
+class _Post:
+    """The post that a reply answers: a file, or its text."""
+
+    path: str = ""
+    text: str = ""
+    author: str = ""
+
+
+@dataclass
+class _Deliverable:
+    path: str
+    id: str = ""
+    role: str = "discussion"
+    min_words: int | None = None
+    max_words: int | None = None
+    required_topics: list[str | _Topic] = field(default_factory=list)
+    require_citations: bool = False
+    source_post: _Post | None = None
+    original: str = ""  # an earlier version, whose meaning this one has to keep
+    writer_provider: str = ""
+    reviewer_provider: str = ""
+
+
+@dataclass
+class _Package:
+    """What a package file can say."""
+
+    deliverables: list[_Deliverable]
+    title: str = ""
+    sources: str = ""
+    expected_deliverables: int | None = None
+    require_citation_verification: bool | None = None
+    identity: str = ""
+    require_voice_match: bool = False
+    require_naturalness: bool = False
+
+
 def _state_for(findings: list[PackageFinding]) -> PackageState:
     levels = {f.level for f in findings}
     for level, state in _PRECEDENCE:
@@ -147,14 +200,18 @@ def load_package_spec(path: str | Path) -> dict[str, Any]:
     spec_path = Path(path)
     if spec_path.stat().st_size > MAX_SPEC_BYTES:
         raise ValueError(f"package spec is larger than {MAX_SPEC_BYTES} bytes")
-    raw = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict) or not isinstance(raw.get("deliverables"), list) or not raw["deliverables"]:
+    raw = load_mapping(spec_path, "package spec")
+    if not isinstance(raw.get("deliverables"), list) or not raw["deliverables"]:
         raise ValueError("package spec needs a non-empty 'deliverables' list")
     for index, entry in enumerate(raw["deliverables"], 1):
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
             raise ValueError(f"deliverable {index} must be a mapping with a 'path'")
-    raw["_base"] = str(spec_path.resolve().parent)
-    return raw
+    raw.pop("_base", None)  # It is set below, also for a spec that was loaded and saved again.
+    spec = read_instructions(raw, _Package, "package spec")
+    for entry in spec["deliverables"]:
+        _role_genre(entry.get("role", "discussion"))
+    spec["_base"] = str(spec_path.resolve().parent)
+    return spec
 
 
 def _resolve(base: str, value: str) -> Path:
@@ -292,8 +349,7 @@ def check_package(
     if spec.get("sources"):
         import json
 
-        raw = json.loads(_read(_resolve(base, spec["sources"])))
-        sources = [source_from_dict(e) for e in (raw["sources"] if isinstance(raw, dict) else raw)]
+        sources = read_sources(json.loads(_read(_resolve(base, spec["sources"]))))
     require_citations = bool(spec.get("require_citation_verification", bool(sources)))
 
     entries = spec["deliverables"]
@@ -304,7 +360,7 @@ def check_package(
     for index, entry in enumerate(entries, 1):
         did = entry.get("id") or f"deliverable-{index}"
         role = entry.get("role", "discussion")
-        genre = _ROLE_GENRE.get(role) or parse_genre(role)
+        genre = _role_genre(role)
         path = _resolve(base, entry["path"]) if entry.get("path") else None
         findings: list[PackageFinding] = []
         report = DeliverableReport(did, role, str(path or ""), PackageState.INCOMPLETE)
@@ -362,7 +418,7 @@ def check_package(
                     "list cannot be checked." if has_citations else
                     "Citations are required but no sources file was supplied.", did))
 
-        if role == "peer_reply":
+        if genre is AcademicGenre.PEER_REPLY:
             post_spec = entry.get("source_post") or {}
             post_text = ""
             if post_spec.get("path"):
@@ -434,13 +490,16 @@ def check_package(
                 ["Phrase presence only; it does not judge how well a topic is argued."])
         _record(records, did, "workflow-commentary leakage", "howlwriter.review.leakage", findings, ("LEAK_",),
                 "no leaked process commentary found", ["Pattern based; novel phrasings can pass."])
-        _record(records, did, "genre conventions", "howlwriter.domain.genres", findings, ("GENRE_",),
-                f"conforms to {genre.value if genre else 'no genre'}")
+        if genre:
+            _record(records, did, "genre conventions", "howlwriter.domain.genres", findings, ("GENRE_",),
+                    f"conforms to {genre.value}")
+        else:
+            unavailable.append(f"{did}: genre conventions (its role is {role})")
         if sources or entry.get("require_citations"):
             _record(records, did, "in-text citations and reference list", "howlwriter.assignment.package", findings,
                     ("CITATION_REQUIRED", "CITATION_UNRESOLVED", "NO_SOURCES", "REFERENCE_"),
                     "every in-text citation resolves and the reference list matches the cited sources")
-        if role == "peer_reply" and "reply_grounding" in report.scores:
+        if "reply_grounding" in report.scores:
             _record(records, did, "reply grounding", "howlwriter.replies.grounding", findings, ("REPLY_",),
                     f"grounding state {report.scores['reply_grounding']}",
                     ["Lexical comparison with the post; it cannot prove a paraphrase faithful."])

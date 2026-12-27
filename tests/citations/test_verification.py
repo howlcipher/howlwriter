@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 
 import json
+import re
 
 import pytest
 
@@ -472,3 +473,44 @@ class TestNothingToVerify:
         path.write_text("[]")
         assert main(["citations", "verify", str(path), "--offline"]) == 1
         assert "nothing to verify" in capsys.readouterr().err
+
+
+class TestRecordsWrittenByHand:
+    RECORD = {
+        "doi": "10.5555/tides", "title": "Tides", "year": 2020,
+        "authors": [{"family": "Quill", "given": "Ada"}],
+    }
+
+    def _read(self, tmp_path, content):
+        path = tmp_path / "records.json"
+        path.write_text(json.dumps(content), encoding="utf-8")
+        return RecordFileProvider(path)
+
+    def test_a_year_as_text_is_the_same_year(self, tmp_path):
+        """It was reported as a contradiction, which blocks a package."""
+        provider = self._read(tmp_path, [{**self.RECORD, "year": "2020"}])
+        source = _src("S1", "Tides", ["Quill, Ada"], 2020, doi="10.5555/tides")
+        (result,) = verify_sources([source], [provider])
+
+        assert result.state is CitationState.VERIFIED
+
+    def test_what_is_not_read_is_named(self, tmp_path, caplog):
+        author = {"family": "Quill", "given": "Ada", "sequence": "first"}
+        self._read(tmp_path, {"records": [{**self.RECORD, "authors": [author], "published": "2020"}]})
+
+        assert [record.getMessage().partition(", known")[0] for record in caplog.records] == [
+            "Not read in the record of 10.5555/tides: unknown field authors.sequence",
+            "Not read in the record of 10.5555/tides: unknown field published",
+        ]
+
+    @pytest.mark.parametrize("content, problem", [
+        ([{**RECORD, "authors": ["Quill, Ada"]}],
+         "The record of 10.5555/tides: authors: 'Quill, Ada' is not a group of fields such as family"),
+        ([{**RECORD, "year": "2020-05"}],
+         "The record of 10.5555/tides: year: '2020-05' is not a whole number"),
+        (["10.5555/tides"], "A record needs fields such as doi and title"),
+        ({"works": [RECORD]}, "a file of records is a JSON list"),
+    ])
+    def test_what_cannot_be_read_is_said(self, tmp_path, content, problem):
+        with pytest.raises(ValueError, match=re.escape(problem)):
+            self._read(tmp_path, content)

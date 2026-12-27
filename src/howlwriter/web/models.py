@@ -158,7 +158,7 @@ class HowlPipelineResponse(BaseModel):
 
 
 # Academic Assignment Models
-class SourceRequirementsDto(BaseModel):
+class SourceRequirementsDto(BaseModel, extra="forbid"):
     minimum_sources: int = 4
     maximum_sources: Optional[int] = None
     prefer_primary_sources: bool = True
@@ -166,7 +166,9 @@ class SourceRequirementsDto(BaseModel):
     allowed_types: list[str] = Field(default_factory=list)
 
 
-class AssignmentSpecDto(BaseModel):
+class AssignmentSpecDto(BaseModel, extra="forbid"):
+    """What the page can ask for. More of an assignment is refused, because it would not be followed."""
+
     title: str = ""
     topic: str = ""
     type: str = "academic"

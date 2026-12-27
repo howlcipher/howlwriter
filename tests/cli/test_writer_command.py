@@ -30,7 +30,7 @@ def sources(tmp_path):
     path = tmp_path / "sources.json"
     path.write_text(json.dumps([{
         "id": "S001", "title": "Rollback Plans in Practice", "authors": ["Lee, Ana"],
-        "published_date": "2024-05-01", "retrieved_text": "Teams with a rehearsed rollback recover sooner.",
+        "publication_date": "2024-05-01", "retrieved_text": "Teams with a rehearsed rollback recover sooner.",
     }]), encoding="utf-8")
     return str(path)
 

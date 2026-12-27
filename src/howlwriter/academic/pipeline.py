@@ -94,7 +94,7 @@ from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import WritingRole
 from howlwriter.linting.engine import LintEngine
 from howlwriter.linting.rules import AI_STYLE_BANNED_WORD, RuleMatch
-from howlwriter.citations.revalidation import REFERENCE_MISSING, citation_delta
+from howlwriter.citations.revalidation import citation_delta
 from howlwriter.citations.verification import (
     CitationState,
     RecordFileProvider,
@@ -936,10 +936,11 @@ def _run_academic_pipeline(
     # fabricated or orphaned. Either way the paper is not ready.
     unmatched = citation_analysis.unmatched_in_text_citations
     if unmatched:
-        hold("CITATIONS", "Citations fit none of the collected sources", unmatched, "critical")
-    # A citation without a source has no reference entry either, which is said once.
-    changed = [change for change in citation_changes
-               if change.code != REFERENCE_MISSING or change.before not in unmatched]
+        near = citation_analysis.near_misses
+        hold("CITATIONS", "Citations fit none of the collected sources",
+             [f"{raw}: {near[raw]}" if raw in near else raw for raw in unmatched], "critical")
+    # A citation without a source fits no reference entry either, which is said once.
+    changed = [change for change in citation_changes if change.before not in unmatched]
     if changed:
         hold("CITATIONS", "Citations changed in the edit or do not fit the reference list",
              [change.message for change in changed])

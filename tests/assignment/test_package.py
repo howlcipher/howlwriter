@@ -452,3 +452,43 @@ def test_reference_identifier_matches_whole_value(tmp_path, field, expected, pri
     report = check_package(spec, providers=[])
     assert ("REFERENCE_IDENTIFIER_DIFFERS" in _codes(report)) == differs
     assert report.state is (PackageState.NEEDS_REVISION if differs else PackageState.READY_FOR_HUMAN_REVIEW)
+
+
+@pytest.mark.parametrize("role", ["peer_reply", "peer-reply", "Peer Reply", "academic_peer_reply"])
+def test_a_reply_is_checked_against_its_post_however_its_role_is_written(tmp_path, role):
+    spec = _package(tmp_path, with_post=False)
+    spec["deliverables"][1]["role"] = role
+
+    assert "PEER_POST_MISSING" in _codes(check_package(spec, providers=_providers(tmp_path)))
+
+
+def test_a_text_without_conventions_is_not_said_to_keep_them(tmp_path):
+    spec = _package(tmp_path)
+    spec["deliverables"][0]["role"] = "other"
+    report = check_package(spec, providers=_providers(tmp_path))
+
+    assert report.state is PackageState.READY_FOR_HUMAN_REVIEW, _codes(report)
+    assert "main: genre conventions (its role is other)" in report.unavailable_checks
+    assert "genre conventions" not in {r.check for r in report.verification_records if r.scope == "main"}
+
+
+@pytest.mark.parametrize("deliverable, problem", [
+    ({"max_word": 10}, "unknown field deliverables.max_word, known are path, id, role, min_words,"),
+    ({"max_words": "ten"}, "deliverables.max_words: 'ten' is not a whole number"),
+    ({"source_post": "post.md"}, "deliverables.source_post: 'post.md' is not a group of fields such as path"),
+    ({"role": "peer_replay"}, "deliverables.role: 'peer_replay' is not discussion, peer_reply, paper, other"),
+])
+def test_a_check_that_would_not_run_is_refused(tmp_path, capsys, deliverable, problem):
+    _write(tmp_path, "main.md", MAIN)
+    _write(tmp_path, "package.yaml", json.dumps({"deliverables": [{"path": "main.md", **deliverable}]}))
+
+    assert main(["assignment", "check", str(tmp_path / "package.yaml"), "--offline"]) == 1
+    assert problem in capsys.readouterr().err
+
+
+def test_a_topic_without_a_dash_is_a_topic(tmp_path):
+    """Its letters were looked for one by one, and every text has them."""
+    _write(tmp_path, "main.md", MAIN)
+    _write(tmp_path, "package.yaml", "deliverables:\n  - path: main.md\n    required_topics: orchards\n")
+
+    assert "TOPIC_NOT_COVERED" in _codes(check_package(load_package_spec(tmp_path / "package.yaml")))

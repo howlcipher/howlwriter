@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from howlwriter.citations.styles import CitationStyle, get_formatter
-from howlwriter.domain.source import source_from_dict
+from howlwriter.domain.source import read_sources
 
 
 def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
@@ -27,7 +27,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
 def run(args: argparse.Namespace) -> int:
     formatter = get_formatter(CitationStyle(args.style))
     raw = json.loads(Path(args.sources_path).read_text(encoding="utf-8"))
-    sources = [source_from_dict(entry) for entry in raw]
+    sources = read_sources(raw)
 
     result = formatter.reference_page(sources, markdown=args.markdown)
     if args.out:

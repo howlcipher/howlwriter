@@ -196,7 +196,8 @@ title: Portability Outline
 nodes:
   - id: n1
     kind: heading
-    title: First section
+    text: First section
 """
     outline = load_outline(outline_yaml)
     assert outline.title == "Portability Outline"
+    assert [node.text for node in outline.nodes] == ["First section"]

@@ -22,7 +22,7 @@ from howlwriter.citations.verification import (
     verify_sources,
     worst_state,
 )
-from howlwriter.domain.source import source_from_dict
+from howlwriter.domain.source import read_sources
 from howlwriter.research.integrity import SourceIntegrityVerifier
 
 EXIT_NOT_VERIFIED = 3
@@ -50,9 +50,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
 
 def run_verify(args: argparse.Namespace) -> int:
     try:
-        raw = json.loads(Path(args.sources_path).read_text(encoding="utf-8"))
-        entries = raw["sources"] if isinstance(raw, dict) else raw
-        sources = [source_from_dict(e) for e in entries]
+        sources = read_sources(json.loads(Path(args.sources_path).read_text(encoding="utf-8")))
         providers: list = [RecordFileProvider(path, name=Path(path).name) for path in args.records]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"error: {exc}", file=sys.stderr)

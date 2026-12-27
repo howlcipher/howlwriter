@@ -11,7 +11,7 @@ from pathlib import Path
 
 from howlwriter.citations.apa7 import CitationResult
 from howlwriter.citations.styles import CitationStyle, get_formatter
-from howlwriter.domain.source import Source, source_from_dict
+from howlwriter.domain.source import Source, read_sources
 
 
 def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
@@ -31,7 +31,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentPa
 
 def _load_sources(path: str) -> list[Source]:
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    return [source_from_dict(entry) for entry in raw]
+    return read_sources(raw)
 
 
 def _print_warnings(result: CitationResult) -> None:

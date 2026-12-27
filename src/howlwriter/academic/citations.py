@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import re
 
 from howlwriter.citations.apa7 import APA7Formatter, CitationWarning, _short_title, citation_years
@@ -115,6 +115,8 @@ class CitationAnalysis(DataClassSerializationMixin):
     used_sources: list[Source] = field(default_factory=list)
     unused_sources: list[Source] = field(default_factory=list)
     unmatched_in_text_citations: list[str] = field(default_factory=list)
+    #: The collected source that some of them would fit, and why they do not.
+    near_misses: dict[str, str] = field(default_factory=dict)
     warnings: list[CitationWarning] = field(default_factory=list)
     references_section_text: str = ""
 
@@ -180,6 +182,15 @@ class AcademicCitationManager:
         # that cannot be traced to a source object. Deduplicate by the raw
         # citation text so a claim repeated three times is reported once.
         unmatched = list(dict.fromkeys(c.raw for c, positions in zip(extracted, resolved) if not positions))
+        near_misses = {}
+        for citation, positions in zip(extracted, resolved):
+            if positions or citation.source_id is not None:
+                continue
+            other_years = _resolve(replace(citation, year=None), eligible_sources, years, labels)
+            if near := [eligible_sources[i].id for i in other_years]:
+                near_misses[citation.raw] = "; ".join(
+                    f"{near_id} fits, but has no date" if years[near_id].startswith("n.d.")
+                    else f"{near_id} fits except for the year, which is {years[near_id]}" for near_id in near)
 
         for raw in unmatched:
             all_warnings.append(
@@ -190,6 +201,7 @@ class AcademicCitationManager:
                         f"In-text citation \u201c{raw}\u201d does not resolve to any "
                         "collected source. It must be removed or backed by a real "
                         "source; it cannot appear in the References page."
+                        + (f" {near_misses[raw]}." if raw in near_misses else "")
                     ),
                 )
             )
@@ -199,6 +211,7 @@ class AcademicCitationManager:
             used_sources=used_sources,
             unused_sources=unused_sources,
             unmatched_in_text_citations=unmatched,
+            near_misses=near_misses,
             warnings=all_warnings,
             references_section_text=references_markdown,
         )

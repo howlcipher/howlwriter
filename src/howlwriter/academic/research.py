@@ -30,7 +30,7 @@ from howlwriter.domain.source import (
     Source,
     SourceFreshness,
     SourceType,
-    source_from_dict,
+    read_sources,
 )
 from howlwriter.research.authority import classify_source_authority
 
@@ -489,10 +489,7 @@ class AcademicResearcher:
 
 def load_sources_file(path: str | Path) -> list[Source]:
     """Loads a list of Source objects from a JSON file."""
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, list):
-        raise ValueError(f"Sources file must contain a JSON list, got {type(data).__name__}")
-    return [source_from_dict(item) for item in data]
+    return read_sources(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
 def save_sources_file(path: str | Path, sources: list[Source]) -> None:

@@ -497,7 +497,8 @@ citations with any author form, including multi-word organisations, "n.d."
 and numeric `[n]` styles, compared as multisets so dropping one of several
 occurrences is detected), and stated
 requirements (`min_words`, `max_words`, `required_terms`,
-`required_sections`). Any integrity problem makes the verdict
+`required_sections`; any other field is refused, because it would not be
+checked). Any integrity problem makes the verdict
 `REVISION_CHANGES_SUBSTANCE` (exit code 3) whatever the scores say.
 Evaluation never rewrites; keeping the original is always a valid outcome.
 

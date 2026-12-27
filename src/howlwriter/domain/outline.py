@@ -29,12 +29,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import enum
-import json
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from howlwriter.domain.reading import read_instructions
 from howlwriter.domain.serialization import DataClassSerializationMixin
 
 #: Bumped when the outline format changes in a way older files cannot satisfy.
@@ -506,34 +504,8 @@ def validate_outline(outline: Outline) -> list[str]:
 
 
 def load_outline(source: str | Path | dict[str, Any]) -> Outline:
-    """Load an outline from a YAML or JSON file, string, or dict.
-
-    YAML is tried first and JSON second, matching `load_assignment_spec`, since
-    every JSON document is also valid YAML and the reverse is not true.
-    """
-    if isinstance(source, dict):
-        raw: Any = dict(source)
-    else:
-        text = str(source)
-        if "\n" not in text:
-            try:
-                p = Path(source)
-                if p.is_file():
-                    text = p.read_text(encoding="utf-8")
-            except (OSError, ValueError):
-                pass
-        try:
-            raw = yaml.safe_load(text)
-        except Exception:
-            try:
-                raw = json.loads(text)
-            except Exception as exc:
-                raise ValueError(f"failed to parse outline YAML/JSON: {exc}") from exc
-
-    if not isinstance(raw, dict):
-        raise ValueError("outline must be a mapping at the top level")
-
-    outline = Outline.from_dict(raw)
+    """Load an outline from a YAML or JSON file, string, or dict."""
+    outline = Outline.from_dict(read_instructions(source, Outline, "outline"))
     _assign_ids(outline)
     errors = validate_outline(outline)
     if errors:

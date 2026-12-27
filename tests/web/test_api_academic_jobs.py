@@ -35,6 +35,18 @@ def test_validate_spec_endpoint():
     assert "Quantum Error Correction" in data["yaml_preview"]
 
 
+@pytest.mark.parametrize("more", [
+    {"length_constraints": {"max_words": 500}}, {"source_requirements": {"minimum": 2}},
+])
+@pytest.mark.parametrize("action", ["validate", "generate"])
+def test_a_part_of_an_assignment_that_would_not_be_followed_is_refused(action, more):
+    res = client.post(f"/api/academic/{action}", json={"spec": {"topic": "Tides", **more}})
+
+    [problem] = res.json()["detail"]
+    assert (res.status_code, problem["type"]) == (422, "extra_forbidden")
+    assert problem["loc"][2] in more
+
+
 def generated_paper() -> dict:
     """The result of a job in deterministic mode, for test speed & isolation."""
     spec_data = {
