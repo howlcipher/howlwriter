@@ -12,8 +12,22 @@ allowed to perform on its own. Not over-engineered beyond that.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from howlwriter.domain.serialization import DataClassSerializationMixin
+
+#: Fields that the spec names and that nothing uses yet. Who sets one in a file is told.
+WITHOUT_EFFECT = (
+    "citation_style",
+    "research_depth",
+    "allowed_sources",
+    "preferred_sources",
+    "fact_checking_strength",
+    "editing_strength",
+    "minimum_source_quality",
+    "provider_preferences",
+    "review_requirements",
+)
 
 
 @dataclass
@@ -51,4 +65,4 @@ class HowlWriterConfig(DataClassSerializationMixin):
     apply_safe_rewrites: bool = False
     #: Short passages of the person's own writing shown to the model as a
     #: style pattern: "auto" = local models only, "on" = remote too, "off".
-    voice_examples: str = "auto"
+    voice_examples: Literal["auto", "on", "off"] = "auto"

@@ -1,4 +1,4 @@
-"""Reads files that people write by hand: assignments, outlines, packages, sources and records.
+"""Reads files that people write by hand: assignments, outlines, packages, sources, records and settings.
 
 A slip that can only mean one thing is read as it is meant. Everything else is said before the work
 starts, because a limit that nobody checks looks like a limit that was kept.
@@ -13,10 +13,25 @@ import json
 import logging
 import math
 from pathlib import Path
+import re
 from types import NoneType, UnionType
-from typing import Any, Union, get_args, get_origin, get_type_hints
+from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 import yaml
+
+
+class _Loader(yaml.SafeLoader):
+    """Keeps yes, no, on and off as they stand there: `voice_examples: on` names a setting."""
+
+
+_BOOL = "tag:yaml.org,2002:bool"
+_Loader.yaml_implicit_resolvers = {
+    first: [resolver for resolver in resolvers if resolver[0] != _BOOL]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+_Loader.add_implicit_resolver(_BOOL, re.compile("^(true|True|TRUE|false|False|FALSE)$"), list("tTfF"))
+
+_YES_AND_NO = {"true": True, "yes": True, "on": True, "false": False, "no": False, "off": False}
 
 
 @dataclasses.dataclass
@@ -90,7 +105,7 @@ def read_fields(data: dict[str, Any], cls: type, *, from_yaml: bool = False) -> 
             if isinstance(value, dict):
                 return group(value, base, f"{path}.")
             meant = f"a group of fields such as {next(iter(_fields(base)))}"
-        elif base is list:
+        elif base in (list, tuple):
             # One thing without a dash in front of it is a list of one.
             items = value if isinstance(value, list) else [value]
             return [field(item, get_args(kind)[0], path) for item in items if item is not None]
@@ -102,13 +117,25 @@ def read_fields(data: dict[str, Any], cls: type, *, from_yaml: bool = False) -> 
             if isinstance(value, (str, int, float, date)) and not isinstance(value, bool):
                 return str(value)
             meant = "text"
+        elif base is Literal:
+            if (word := str(value).lower()) in get_args(kind):
+                return word
+            meant = " or ".join(get_args(kind))
+        elif base is bool:
+            if (word := str(value).lower()) in _YES_AND_NO:
+                return _YES_AND_NO[word]
+            meant = "true or false"
         elif base in (int, float):
             try:
                 return _number(value, base)
             except (TypeError, ValueError):
                 meant = "a whole number" if base is int else "a number"
-        elif base in (bool, dict) and not isinstance(value, base):
-            meant = "true or false" if base is bool else "a group of fields"
+        elif base is dict and not isinstance(value, dict):
+            meant = "a group of fields"
+        elif base is dict and any(_groups(kind)):
+            # A group for each name, such as the profiles of a voice.
+            of = get_args(kind)[1]
+            return {name: field(item or {}, of, f"{path}.{name}") for name, item in value.items()}
         else:
             return value  # Its own reader knows the values, such as the kinds of an outline.
         unusable.append(f"{path}: {value!r:.80} is not {meant}")
@@ -131,7 +158,45 @@ def say_unknown(entries: dict[str, list[str]]) -> None:
         logging.getLogger(__name__).warning("Not read in %s: %s", ", ".join(names), problem)
 
 
-def load_mapping(source: str | Path | dict[str, Any], what: str) -> dict[str, Any]:
+def _repeated(node: yaml.Node | None) -> Iterator[str]:
+    """The fields that stand twice in the same group, and where."""
+    nodes, seen = [node], set()
+    while nodes:
+        node = nodes.pop()
+        if id(node) in seen:
+            continue  # YAML can name a part and use it in several places.
+        seen.add(id(node))
+        if isinstance(node, yaml.SequenceNode):
+            nodes += node.value
+        elif isinstance(node, yaml.MappingNode):
+            lines: dict[str, int] = {}
+            for name, value in node.value:
+                nodes.append(value)
+                if isinstance(name, yaml.ScalarNode):
+                    line = name.start_mark.line + 1
+                    if name.value in lines:
+                        yield f"{name.value} stands in line {lines[name.value]} and again in line {line}"
+                    lines[name.value] = line
+
+
+def parse(text: str, name: str) -> Any:
+    """What a YAML or JSON text says. YAML would read only the last of two fields with the same name."""
+    try:
+        data = yaml.load(text, _Loader)
+        repeated = list(_repeated(yaml.compose(text, _Loader)))
+    except yaml.YAMLError as error:
+        try:
+            return json.loads(text)  # JSON can be indented with tabs, YAML cannot.
+        except ValueError:
+            raise ValueError(f"{name} is not valid YAML or JSON: {error}") from None
+    if repeated:
+        raise ValueError(f"{name}: {'; '.join(repeated)}")
+    return data
+
+
+def load_mapping(
+    source: str | Path | dict[str, Any], what: str, *, may_be_empty: bool = False
+) -> dict[str, Any]:
     """The fields of a YAML or JSON file, of such a text, or of a dict."""
     if isinstance(source, dict):
         return source
@@ -143,13 +208,9 @@ def load_mapping(source: str | Path | dict[str, Any], what: str) -> dict[str, An
             pass  # A text can be too long for the name of a file.
     if file:
         text = file.read_text(encoding="utf-8")
-    try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as error:
-        try:
-            data = json.loads(text)  # JSON can be indented with tabs, YAML cannot.
-        except ValueError:
-            raise ValueError(f"{file or what} is neither YAML nor JSON: {error}") from None
+    data = parse(text, str(file or what))
+    if data is None and may_be_empty:
+        return {}
     if isinstance(data, str) and not file and "\n" not in text:
         raise FileNotFoundError(f"no such file: {source}")
     if not isinstance(data, dict):

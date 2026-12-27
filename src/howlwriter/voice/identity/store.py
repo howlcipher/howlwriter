@@ -35,6 +35,7 @@ from typing import Any
 import yaml
 
 from howlwriter.domain.locking import file_lock
+from howlwriter.domain.reading import load_mapping, read_instructions
 from howlwriter.voice.identity import privacy
 from howlwriter.voice.identity.classify import AUTHORSHIP_STATES
 from howlwriter.voice.identity.exclusions import WILLIAM_REQUIRED_EXCLUSIONS, ExclusionPolicy
@@ -95,8 +96,8 @@ def validate_identity(name: str) -> str:
 class ProfileSpec:
     """One context profile of an identity."""
 
-    voice: str
-    context: str
+    voice: str = ""  # without it, the identity and the name of the profile
+    context: str = ""  # without it, the name of the profile
     categories: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -288,9 +289,9 @@ class IdentityStore:
         path = self.directory / CONFIG_FILE
         if not path.is_file():
             return IdentityConfig.default(self.identity)
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        data.setdefault("identity", self.identity)
-        return IdentityConfig.from_dict(data)
+        # A folder whose exclusion has a slip in it must not be read.
+        data = {"identity": self.identity, **load_mapping(path, str(path))}
+        return IdentityConfig.from_dict(read_instructions(data, IdentityConfig, str(path)))
 
     def save_config(self, config: IdentityConfig) -> None:
         header = (

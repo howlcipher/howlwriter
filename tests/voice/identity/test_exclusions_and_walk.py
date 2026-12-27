@@ -13,7 +13,8 @@ from howlwriter.voice.identity.exclusions import (
     ExclusionPolicy,
     normalize_component,
 )
-from howlwriter.voice.identity.scanner import walk
+from howlwriter.voice.identity.scanner import scan, walk
+from howlwriter.voice.identity.store import CONFIG_FILE, IdentityConfig, IdentityStore, ProfileSpec
 
 POLICY = ExclusionPolicy(required=WILLIAM_REQUIRED_EXCLUSIONS)
 
@@ -145,3 +146,83 @@ def test_policy_round_trips():
     policy = ExclusionPolicy(required=("a",), additional=("b",), prune_noise=False)
     again = ExclusionPolicy.from_dict(policy.to_dict())
     assert again.excludes("A") and again.excludes("B") and not again.is_noise(".git")
+
+
+@pytest.fixture
+def ada(env):
+    """The store of someone whose settings a test writes: ada("sources: ...")."""
+    store = IdentityStore("ada")
+    store.directory.mkdir(parents=True)
+
+    def with_settings(settings: str) -> IdentityStore:
+        (store.directory / CONFIG_FILE).write_text(settings, encoding="utf-8")
+        return store
+
+    return with_settings
+
+
+@pytest.fixture
+def root(tmp_path):
+    """A drive with a diary."""
+    for name in ("Diary/monday.md", "essay.md"):
+        path = tmp_path / "root" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("The tide turned early today. " * 60, encoding="utf-8")
+    return str(tmp_path / "root")
+
+
+def _found(store) -> set[str]:
+    return {entry["relative_path"] for entry in store.load_inventory()["entries"].values()}
+
+
+@pytest.mark.parametrize("excluded", ["\n    - Diary", " Diary"])
+def test_an_excluded_folder_is_not_read_without_a_dash_either(ada, root, excluded):
+    store = ada(f"exclusions:\n  additional:{excluded}\n")
+    scan("ada", sources=[root])
+
+    assert _found(store) == {"essay.md"}
+
+
+@pytest.mark.parametrize("settings, problem", [
+    ("exclusion:\n  additional: [Diary]\n", "unknown field exclusion, known are identity,"),
+    ("exclusions:\n  folders: [Diary]\n", "unknown field exclusions.folders, known are required,"),
+    ("exclusions: [Diary]\n", "exclusions: \\['Diary'\\] is not a group of fields such as required"),
+    ("exclusions:\n  additional: [Diary]\nexclusions:\n  additional: [Letters]\n",
+     "exclusions stands in line 1 and again in line 3"),
+    ("exclusions:\n  additional: [Diary\n", "is not valid YAML or JSON"),
+    ("", "must be a mapping"),
+])
+def test_nothing_is_read_while_the_settings_have_a_slip(ada, root, settings, problem):
+    store = ada(settings)
+    with pytest.raises(ValueError, match=problem):
+        scan("ada", sources=[root])
+
+    assert _found(store) == set()
+
+
+def test_the_other_settings_are_read_as_they_are_meant(ada):
+    config = ada(
+        "sources: /mnt/drive\naliases: Ada Quill\nmax_workers: '2'\nauto_accept_pre_llm_bylined: 'no'\n"
+        "profiles:\n  labs:\n    categories: academic_lab\n  letters:\n").load_config()
+
+    assert (config.sources, config.aliases, config.max_workers) == (["/mnt/drive"], ["Ada Quill"], 2)
+    assert config.auto_accept_pre_llm_bylined is False
+    assert config.profiles["labs"].categories == ["academic_lab"]
+    assert config.profiles["letters"] == ProfileSpec(voice="ada-letters", context="letters")
+
+
+@pytest.mark.parametrize("settings, problem", [
+    ("auto_accept_pre_llm_bylined: old\n", "auto_accept_pre_llm_bylined: 'old' is not true or false"),
+    ("profiles:\n  labs:\n    catagories: [academic_lab]\n", "unknown field profiles.labs.catagories, known"),
+])
+def test_a_setting_that_cannot_be_followed_is_named(ada, settings, problem):
+    with pytest.raises(ValueError, match=problem):
+        ada(settings).load_config()
+
+
+def test_the_settings_that_howlwriter_writes_can_be_read(env):
+    for name in ("william", "ada"):
+        store = IdentityStore(name)
+        config = IdentityConfig.default(name)
+        store.save_config(config)
+        assert store.load_config() == config

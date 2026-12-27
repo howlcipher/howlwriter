@@ -38,6 +38,7 @@ from typing import Any
 import yaml
 
 from howlwriter.domain.io import atomic_write_text
+from howlwriter.domain.reading import load_mapping, read_instructions
 from howlwriter.domain.voice import StructuralVector, VoiceOverrides, VoiceProfile
 from howlwriter.voice.corpus.features import DocumentFeatures
 
@@ -287,18 +288,10 @@ class VoiceStore:
         path = self.directory / OVERRIDES_FILE
         if not path.is_file():
             return VoiceOverrides()
-        try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        except yaml.YAMLError as error:
-            raise ValueError(f"{path} is not valid YAML: {error}") from error
-        if not isinstance(data, dict):
-            raise ValueError(f"{path} must contain a YAML mapping")
-        return VoiceOverrides(
-            preserve=[str(x) for x in (data.get("preserve") or [])],
-            avoid=[str(x) for x in (data.get("avoid") or [])],
-            traits={str(k): str(v) for k, v in (data.get("traits") or {}).items()},
-            notes=str(data.get("notes") or ""),
-        )
+        data = load_mapping(path, str(path), may_be_empty=True)
+        read = read_instructions(data, VoiceOverrides, str(path))
+        read["traits"] = {str(k): str(v) for k, v in read.get("traits", {}).items()}
+        return VoiceOverrides(**read)
 
     def load_build(self) -> BuildRecord:
         path = self.directory / BUILD_FILE

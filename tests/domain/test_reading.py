@@ -62,11 +62,46 @@ def test_an_instruction_that_cannot_be_followed_is_refused(load, data, problem):
     ("requirements:", "requirements", []),
     ("outline:\n  - 2020", "outline", ["2020"]),
     ("title: 1984", "title", "1984"),
+    ("title: No", "title", "No"),
     ("target_words: '500'", "target_words", 500),
     ("metadata:\n  course: Seas 101", "metadata", {"course": "Seas 101"}),
 ])
 def test_a_slip_that_can_only_mean_one_thing_is_read_as_it_is_meant(line, field, meant):
     assert getattr(load_assignment_spec(f"topic: Tides\n{line}\n"), field) == meant
+
+
+@pytest.mark.parametrize("written, meant", [("yes", True), ("TRUE", True), ("off", False), ("'no'", False)])
+def test_yes_and_no_are_read_as_they_are_meant(written, meant):
+    spec = load_assignment_spec(f"topic: Tides\noutput: {{local: {{overwrite: {written}}}}}\n")
+
+    assert spec.output.local.overwrite is meant
+
+
+@pytest.mark.parametrize("text, problem", [
+    ("requirements:\n  - Explain the ebb\ntarget_words: 90\nrequirements:\n  - Explain the flow\n",
+     "requirements stands in line 1 and again in line 4"),
+    ("source_requirements: {minimum_sources: 2, minimum_sources: 1}\n",
+     "minimum_sources stands in line 1 and again in line 1"),
+    ("sections:\n  - id: s1\n    title: Ebb\n    title: Flow\n",
+     "title stands in line 3 and again in line 4"),
+])
+def test_a_field_that_stands_twice_is_said(text, problem):
+    with pytest.raises(ValueError, match=problem):
+        load_assignment_spec(text)
+
+
+def test_a_part_that_yaml_uses_twice_stands_there_once():
+    outline = load_outline(
+        "nodes:\n  - &first {kind: claim, text: Two tides}\n  - *first\n  - <<: *first\n    text: Two ebbs\n")
+
+    assert [node.text for node in outline.nodes] == ["Two tides", "Two tides", "Two ebbs"]
+
+
+def test_a_repeated_field_in_such_a_part_is_said_once():
+    with pytest.raises(ValueError) as error:
+        load_outline("nodes:\n  - &first {kind: claim, text: Two tides, text: Two ebbs}\n  - *first\n")
+
+    assert str(error.value) == "outline: text stands in line 2 and again in line 2"
 
 
 def test_what_howlwriter_writes_can_be_read_again():

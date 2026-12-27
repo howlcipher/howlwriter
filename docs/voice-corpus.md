@@ -531,6 +531,8 @@ traits:
   directness: high
 ```
 
+Another field than these three and `notes` is an error, so that no correction is lost.
+
 ---
 
 ## The local web UI

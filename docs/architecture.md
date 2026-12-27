@@ -85,7 +85,10 @@ fields it actually sets, so a project config that only touches
 `banned_words` never clobbers a mode's `citation_style`. The schema
 (`config/schema.py`) is deliberately limited to the fields the spec names,
 plus one MVP-specific field, `apply_safe_rewrites`, that gates the one
-rewrite the humanizer performs on its own.
+rewrite the humanizer performs on its own. Nothing uses the fields in
+`WITHOUT_EFFECT` yet, such as `allowed_sources`. Whoever sets one in a file is
+told, and a test keeps that list true. See [docs/humanization.md](humanization.md)
+for an example of such a file.
 
 ## The model-backed-role seam
 

@@ -257,11 +257,11 @@ def test_the_web_server_never_prompts_on_its_terminal(monkeypatch):
     assert pc.PROCESS_DEFAULTS["interactive"] is False
 
 
-def test_humanizer_shows_style_examples_to_local_models_only_unless_turned_on(tmp_path, backends):
+@pytest.fixture
+def own_passage(tmp_path):
+    """A voice with one passage of its author: the path of its profile, and the passage."""
     import json as _json
 
-    from howlwriter.config.defaults import default_config
-    from howlwriter.humanize.rewriter import _style_examples
     from howlwriter.voice import exemplars
 
     voice_dir = tmp_path / "voice"
@@ -270,8 +270,36 @@ def test_humanizer_shows_style_examples_to_local_models_only_unless_turned_on(tm
     passage = "I checked the capture twice. The handshake was there the second time; the certificate was not."
     bank = {"paragraphs": [{"doc": "a", "weight": 1.0, "words": 18, "text": passage}]}
     (voice_dir / exemplars.EXEMPLARS_FILE).write_text(_json.dumps(bank), encoding="utf-8")
+    return str(voice_dir / "profile.json"), passage
+
+
+@pytest.mark.parametrize("written, shown", [
+    ("auto", ["local"]), ("on", ["local", "claude"]), ("off", []), ("Off", []),
+])
+def test_a_config_file_says_which_models_see_own_passages(tmp_path, backends, own_passage, written, shown):
+    from howlwriter.config.loader import ConfigLoader
+    from howlwriter.humanize.rewriter import _style_examples
+
+    profile, passage = own_passage
+    file = tmp_path / "config.yaml"
+    file.write_text(f"voice_profile: {profile}\nvoice_examples: {written}\n", encoding="utf-8")
+    config = ConfigLoader().load(project_config_path=file)
+    bridge = _bridge()
+    seen = []
+    for provider in ("local", "claude"):
+        bridge.use_provider(provider)
+        if passage in _style_examples(config, bridge, WritingRole.HUMANIZER, "capture handshake", None):
+            seen.append(provider)
+
+    assert seen == shown
+
+
+def test_humanizer_shows_style_examples_to_local_models_only_unless_turned_on(backends, own_passage):
+    from howlwriter.config.defaults import default_config
+    from howlwriter.humanize.rewriter import _style_examples
+
     config = default_config()
-    config.voice_profile = str(voice_dir / "profile.json")
+    config.voice_profile, passage = own_passage
     bridge = _bridge()
     bridge.use_provider("local")
     assert passage in _style_examples(config, bridge, WritingRole.HUMANIZER, "capture handshake", None)
