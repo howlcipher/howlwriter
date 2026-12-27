@@ -43,12 +43,14 @@ class Model:
 def model():
     """model(writer="Text.") answers that role with the text, a list one call after the other.
 
-    A call for any other role fails.
+    A call for any other role fails. The role `without` has no model.
     """
 
-    def configure(tokens: int | None = None, **answers: str | list[str]) -> Model:
+    def configure(tokens: int | None = None, without: str = "", **answers: str | list[str]) -> Model:
         registry = RoleBindingRegistry()
         for role in WritingRole:
+            if role.value == without:
+                continue
             registry.register_binding(RoleBinding(domain="writing", role=role.value, provider="claude"))
         stand_in = Model(answers, tokens)
         set_howlplane_bridge(HowlPlaneWritingBridge(dispatcher=stand_in, registry=registry))

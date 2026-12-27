@@ -68,6 +68,35 @@ def test_the_status_comes_with_what_holds_the_text_back(
 
 
 @pytest.mark.parametrize("command", ["howl", "humanize"])
+@pytest.mark.parametrize("edited, ready", [
+    (TEXT.replace("We tried", "We should have tried"), False),
+    (TEXT, True),
+])
+def test_a_text_that_only_a_model_changed_is_not_ready(tmp_path, model, capsys, command, edited, ready):
+    """The fixed rules find no change here, and the text was READY although nobody had compared it."""
+    model(humanizer=_edit(edited), without="final_reviewer")
+    source = tmp_path / "text.md"
+    source.write_text(TEXT + "\n", encoding="utf-8")
+
+    main([command, str(source), "--out", str(tmp_path / "out.md")])
+
+    report = capsys.readouterr().out
+    assert report.endswith("STATUS: READY\n") is ready
+    assert ("STATUS: NEEDS_REVIEW\n  No second model checked what a model changed\n" in report) is not ready
+
+
+@pytest.mark.parametrize("command", ["howl", "humanize"])
+def test_a_review_by_the_writing_provider_is_called_weak(tmp_path, model, capsys, command):
+    model(humanizer=_edit(TEXT), final_reviewer="verdict: PASS")
+    source = tmp_path / "text.md"
+    source.write_text(TEXT, encoding="utf-8")
+
+    main([command, str(source), "--out", str(tmp_path / "out.md")])
+
+    assert "  Semantic Review:     PASS (the provider that wrote the text, so a weak check)\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", ["howl", "humanize"])
 @pytest.mark.parametrize("remarks", [
     "", "\ndifferences:\n  - {kind: UNCERTAIN, description: The rhythm differs., severity: warning}",
 ])

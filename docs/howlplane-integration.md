@@ -140,6 +140,8 @@ bound, HowlWriter asks which model to use before anything is sent:
 A review step that must be independent of the writer (`avoid_provider`) asks
 separately. It never switches to a model the person did not pick: with no
 reviewer chosen, the same model reviews and the result says `SAME_PROVIDER`.
+A reviewer that was named, with `--review-provider` or its variable, does every
+step of the role `final_reviewer`, also if that role is bound to another model.
 
 Project drafts keep their own gate for sending project evidence: an
 interactive or web confirmation authorizes that one run; `--provider` alone

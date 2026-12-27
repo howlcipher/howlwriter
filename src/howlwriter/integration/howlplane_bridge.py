@@ -195,7 +195,7 @@ class HowlPlaneWritingBridge:
             return True
         if self.no_model or provider_choice.REQUEST_NO_MODEL.get():
             return False
-        chosen = provider_choice.REQUEST_PROVIDER.get() or self.session_provider
+        chosen = self._named_provider(role)
         if chosen:
             # A chosen model that cannot run is an error, not a reason to fall
             # back to a rule-based step the person did not ask for.
@@ -222,13 +222,20 @@ class HowlPlaneWritingBridge:
             self.remote_confirmed.add(provider)
         return provider
 
+    def _named_provider(self, role: WritingRole) -> str | None:
+        """The model the person named for `role`. The one for reviews counts also without another."""
+        reviewer = provider_choice.REQUEST_REVIEW_PROVIDER.get() or self.review_provider
+        if role is WritingRole.FINAL_REVIEWER and reviewer:
+            return reviewer
+        return provider_choice.REQUEST_PROVIDER.get() or self.session_provider
+
     def chosen_provider(self, role: WritingRole, avoid_provider: str | None = None) -> str | None:
         """The model the person chose for this call, asking if needed.
 
         None means a HowlPlane role binding applies (unchanged behaviour).
         Raises ModelRoleNotConfiguredError when nothing is bound or chosen.
         """
-        provider = provider_choice.REQUEST_PROVIDER.get() or self.session_provider
+        provider = self._named_provider(role)
         if provider is None:
             if self._bound_provider(role) is not None:
                 return None
@@ -300,7 +307,7 @@ class HowlPlaneWritingBridge:
     ) -> Any:
         """Invokes a WritingRole through HowlPlane."""
         if not self.is_available() and custom_backend is None:
-            chosen = provider_choice.REQUEST_PROVIDER.get() or self.session_provider
+            chosen = self._named_provider(role)
             if chosen:
                 raise HowlPlaneUnavailableError(role, chosen)
             raise ModelRoleNotConfiguredError(role)

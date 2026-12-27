@@ -478,7 +478,9 @@ class WritingReport(DataClassSerializationMixin):
         if self.semantic_meaning_status is not None:
             lines.append("Meaning Preservation:")
             lines.append(f"  Deterministic:       {self.meaning_preservation}")
-            lines.append(f"  Semantic Review:     {self.semantic_meaning_status}")
+            by_the_writer = " (the provider that wrote the text, so a weak check)"
+            lines.append(f"  Semantic Review:     {self.semantic_meaning_status}"
+                         f"{by_the_writer if self.reviewer_independence == 'SAME_PROVIDER' else ''}")
         elif self.meaning_preservation != "NOT_EVALUATED":
             lines.append(f"{'Meaning preservation':<28}{self.meaning_preservation}")
         lines += _bullets(self.beside_the_reasons(self.meaning_findings), _MAX_RENDERED_WARNINGS)

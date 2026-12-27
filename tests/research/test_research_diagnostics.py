@@ -1,9 +1,14 @@
+import ast
 import io
 import json
+from pathlib import Path
 import socket
 import urllib.error
 import urllib.request
 
+import pytest
+
+import howlwriter
 from howlwriter.academic.research import (
     AcademicResearcher,
     fetch_arxiv_sources,
@@ -23,6 +28,31 @@ class _Resp(io.BytesIO):
 
 def _patch(monkeypatch, fn):
     monkeypatch.setattr(urllib.request, "urlopen", fn)
+
+
+@pytest.mark.parametrize("fetch", [fetch_arxiv_sources, fetch_crossref_sources])
+def test_the_databases_learn_nothing_about_the_person(monkeypatch, fetch):
+    """Every search at Crossref named an account and an address that does not exist."""
+    sent = []
+    _patch(monkeypatch, lambda request, **k: sent.append(request) or _Resp(b"{}"))
+
+    fetch("zero trust")
+
+    assert [request.header_items() for request in sent] == [
+        [("User-agent", f"HowlWriter/{howlwriter.__version__}")]]
+
+
+def test_no_client_sends_an_address():
+    named = [
+        ast.unparse(value)
+        for path in Path(howlwriter.__file__).parent.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(node, ast.Dict)
+        for key, value in zip(node.keys, node.values)
+        if isinstance(key, ast.Constant) and str(key.value).lower() in ("user-agent", "from")
+    ]
+
+    assert len(named) >= 4
+    assert [client for client in named if "@" in client or "mailto" in client] == []
 
 
 def test_crossref_empty_result_is_not_a_failure(monkeypatch):

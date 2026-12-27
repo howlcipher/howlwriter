@@ -6,6 +6,10 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* A text that a model changed is not `READY` before a model compared it with the original. With a model for the role `humanizer` alone, "Every team must test it, unless the site is closed" could become "Every team should test it if the site is closed": the fixed rules found nothing, and the status was `READY`. The report of `howl`, `humanize` and `paper` says now that no second model checked the text.
+* A paper is held back when the reviewer of the meaning is not sure, as other texts are. `PASS_WITH_WARNINGS` was enough for `READY`.
+* `howlwriter --review-provider codex howl draft.md` uses that reviewer. The option counted only together with `--provider`: with roles bound in HowlPlane it was ignored, and the text was reviewed by the model that wrote it or by none. In `paper` it now also counts for the review of the consistency. The report calls a review by the provider that wrote the text a weak check.
+* Searches at Crossref no longer name a person. Each request gave a contact address with the name of an account and a domain for examples, which does not exist. HowlWriter names only itself and its version.
 * Rules about the writing do not hold a paper back. "Avoid jargon", "Contractions are not allowed", "Proofread your paper" and "Strong introduction and conclusion" counted as missing content, because the text of a paper does not have these words. The report names them. Of a sentence that asks for content, only that is looked for: "Describe phishing" was missing in a paper without the word "describe", and "policies" in one with "policy".
 * The length of a part is not the length of the paper. "Explain how backups fail. Write an abstract. At most 250 words." in `topic` gave the whole paper 250 words, and with `target_words: 1500` the assignment was refused. The report names such a sentence now.
 * A pasted assignment is read sentence by sentence. "It must cite at least five sources" after another sentence, "Length: 8-10 double-spaced pages" and "Explain the tides (500 words)" were neither used nor named.
