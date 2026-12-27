@@ -15,7 +15,7 @@ from howlwriter.integration.model_role import WritingRole
 
 
 class Model:
-    def __init__(self, answers: dict[str, str], tokens: int | None) -> None:
+    def __init__(self, answers: dict[str, str | list[str]], tokens: int | None) -> None:
         self.answers, self.tokens, self.requests = answers, tokens, []
 
     @property
@@ -25,6 +25,8 @@ class Model:
     def execute(self, request, custom_backend=None):
         self.requests.append(request)
         text = self.answers.get(request.role)
+        if isinstance(text, list):
+            text = text.pop(0)
         # As HowlPlane says it: a review is independent if it avoided another provider.
         independence = {None: "NOT_REVIEWED", "claude": "SAME_PROVIDER"}
         return RoleExecutionResult(
@@ -39,9 +41,12 @@ class Model:
 
 @pytest.fixture
 def model():
-    """model(writer="Text.") answers that role with the text. A call for any other role fails."""
+    """model(writer="Text.") answers that role with the text, a list one call after the other.
 
-    def configure(tokens: int | None = None, **answers: str) -> Model:
+    A call for any other role fails.
+    """
+
+    def configure(tokens: int | None = None, **answers: str | list[str]) -> Model:
         registry = RoleBindingRegistry()
         for role in WritingRole:
             registry.register_binding(RoleBinding(domain="writing", role=role.value, provider="claude"))

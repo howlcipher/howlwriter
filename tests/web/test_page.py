@@ -1,5 +1,6 @@
 """The page in a real browser, with a stand-in for the model."""
 
+from datetime import date
 import socket
 import threading
 
@@ -7,8 +8,10 @@ from howlplane.control_plane.role_binding import RoleBindingRegistry
 import pytest
 import uvicorn
 
+from howlwriter.domain.source import Source
 from howlwriter.integration.howlplane_bridge import HowlPlaneWritingBridge, set_howlplane_bridge
 from howlwriter.web.app import create_app
+from howlwriter.web.routes import academic
 
 sync_api = pytest.importorskip("playwright.sync_api")
 expect = sync_api.expect
@@ -133,6 +136,30 @@ def test_red_pen_shows_a_claim_without_a_source(page):
     page.get_by_role("button", name="[RED PEN]").click()
 
     expect(page.get_by_text("Unverified claim stated without a hedge or a source.")).to_be_visible()
+
+
+def test_a_paper_that_is_not_ready_says_why(page, model, monkeypatch):
+    """A paper with a failed consistency review was once "NEEDS_REVIEW" without any reason."""
+    text = "A plan that nobody tried out is a guess (Lee, 2024)."
+    source = Source("S001", "Restores in practice", ["Lee, Ana"], publication_date=date(2024, 5, 1),
+                    retrieved_text="A plan that nobody tried out is a guess.")
+    model(writer=f"```yaml\nbody_markdown: |\n  {text}\n```",
+          humanizer=f"```yaml\nresulting_text: |\n  {text}\nchanges_made: []\n```",
+          final_reviewer=["verdict: PASS", "verdict: FAIL\nfindings:\n  - kind: LABEL_MISMATCH\n"
+                          "    severity: blocker\n    description: Step two comes before step one.\n"])
+    run = academic.run_academic_pipeline
+    monkeypatch.setattr(academic, "run_academic_pipeline", lambda **options: run(**{
+        **options, "existing_sources": [source], "verify_sources": False, "assignment": {
+            "topic": "Restores", "target_words": 10, "source_requirements": {"minimum_sources": 1}}}))
+    page.get_by_role("button", name="ACADEMIC").click()
+    page.get_by_role("button", name="[START ACADEMIC PAPER PIPELINE]").click()
+
+    reasons = page.get_by_test_id("review-reasons")
+    expect(reasons).to_contain_text("WHY IT IS NOT READY (1)")
+    expect(reasons).to_contain_text("The review of the consistency did not pass")
+    expect(reasons).to_contain_text("Step two comes before step one.")
+    expect(page.get_by_text("STATUS: NEEDS_REVIEW")).to_be_visible()
+    expect(page.get_by_text("SOURCES: 1 CITED / 1 REQUIRED")).to_be_visible()
 
 
 def test_a_failed_step_says_why_and_keeps_the_text(page, model):

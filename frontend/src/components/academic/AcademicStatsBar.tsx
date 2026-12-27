@@ -19,7 +19,7 @@ export const AcademicStatsBar: React.FC<AcademicStatsBarProps> = ({
   const isReady = result.status === 'READY';
   const wordPass = result.word_count_status === 'PASS';
   const outlinePass = result.outline_status === 'PASS';
-  const isSourceDeficient = result.sources_retrieved < result.sources_required;
+  const isSourceDeficient = result.sources_used < result.sources_required;
 
   return (
     <div
@@ -43,7 +43,7 @@ export const AcademicStatsBar: React.FC<AcademicStatsBarProps> = ({
             MEANING: {result.meaning_preservation}
           </span>
           <span className={`chip ${isSourceDeficient ? 'chip-fail' : 'chip-pass'}`}>
-            SOURCES: {result.sources_retrieved} GATHERED / {result.sources_required} REQ ({isSourceDeficient ? 'DEFICIENT' : 'SUFFICIENT'})
+            SOURCES: {result.sources_used} CITED / {result.sources_required} REQUIRED
           </span>
           <span className={`chip ${isIndependent(result.reviewer_independence) ? 'chip-pass' : 'chip-amber'}`}>
             INDEPENDENCE: {result.reviewer_independence || 'NOT_REVIEWED'}
@@ -59,7 +59,7 @@ export const AcademicStatsBar: React.FC<AcademicStatsBarProps> = ({
               style={{ fontSize: '0.75rem' }}
             >
               <AlertTriangle size={12} />
-              <span>[QUALITY BREAKDOWN ({result.review_reasons.length})]</span>
+              <span>[REASONS AND NOTES ({result.review_reasons.length})]</span>
             </button>
           )}
           <button type="button" className="btn-tech" onClick={onReset} style={{ fontSize: '0.75rem' }}>
@@ -79,7 +79,7 @@ export const AcademicStatsBar: React.FC<AcademicStatsBarProps> = ({
           </span>
           <span>•</span>
           <span>
-            <strong>CITED:</strong> {result.sources_used} sources cited in text
+            <strong>COLLECTED:</strong> {result.sources_retrieved} sources
           </span>
           <span>•</span>
           <span>

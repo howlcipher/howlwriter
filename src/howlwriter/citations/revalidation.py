@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import re
+from textwrap import shorten
 
 from howlwriter.citations.apa7 import _short_title
 from howlwriter.citations.common import PARTICLES
@@ -203,8 +204,8 @@ def citation_delta(before: str, after: str) -> CitationDelta:
             lost = keys - a_sent[best]
             if lost and not (a_sent[best] and {k[0] for k in a_sent[best]} >= {k[0] for k in lost}):
                 changes.append(CitationChange(
-                    CITATION_STRIPPED_FROM_CLAIM,
-                    "A claim was kept but its citation was dropped.", "error", sentence[:140], best[:140]))
+                    CITATION_STRIPPED_FROM_CLAIM, "A claim was kept but its citation was dropped: "
+                    f'"{shorten(best, 140, placeholder="...")}"', "error", sentence[:140], best[:140]))
         else:
             changes.append(CitationChange(
                 CLAIM_REMOVED, "A cited claim no longer appears; check nothing it supported depends on it.",
@@ -218,7 +219,9 @@ def citation_delta(before: str, after: str) -> CitationDelta:
     for entry in refs_after:
         if entry.lead and entry.lead not in cited_leads and not cites_by_id:
             changes.append(CitationChange(
-                REFERENCE_ORPHANED, "A reference is listed that nothing in the text cites.", "warning", "", entry.raw[:140]))
+                REFERENCE_ORPHANED,
+                f"A reference is listed that nothing in the text cites: "
+                f"{shorten(entry.raw, 140, placeholder='...')}", "warning", "", entry.raw[:140]))
     refs_before_all = parse_references(before)
     if refs_before_all and not refs_after and a_cites:
         changes.append(CitationChange(

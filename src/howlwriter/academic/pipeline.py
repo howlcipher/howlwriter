@@ -6,6 +6,7 @@ CONSISTENCY REVIEW -> REFERENCES -> REPORT.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -44,6 +45,7 @@ from howlwriter.academic.research import AcademicResearcher
 from howlwriter.academic.research_diagnostics import summarize as summarize_research
 from howlwriter.academic.ai_disclosure import build_ai_use_statement
 from howlwriter.academic.spec import AssignmentSpec, FormattingSpec, load_assignment_spec
+from howlwriter.domain.claim import VerificationStatus
 from howlwriter.domain.generation_provenance import (
     GenerationProvenance,
     normalize_reviewer_independence,
@@ -79,7 +81,7 @@ from howlwriter.diagnostic.run_record import (
 from howlwriter.domain.document import Document
 from howlwriter.domain.modes import WritingMode
 from howlwriter.domain.provenance import ProvenanceGraph
-from howlwriter.domain.report import WritingReport
+from howlwriter.domain.report import Reason, WritingReport
 from howlwriter.domain.source import (
     DEPTH_METADATA_ONLY,
     ORIGIN_AUTOMATIC_RESEARCH,
@@ -92,7 +94,7 @@ from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import WritingRole
 from howlwriter.linting.engine import LintEngine
 from howlwriter.linting.rules import AI_STYLE_BANNED_WORD, RuleMatch
-from howlwriter.citations.revalidation import citation_delta
+from howlwriter.citations.revalidation import REFERENCE_MISSING, citation_delta
 from howlwriter.citations.verification import (
     CitationState,
     RecordFileProvider,
@@ -857,21 +859,10 @@ def _run_academic_pipeline(
         citation_metadata_summary = [v.to_summary() for v in verifications]
         citation_metadata_state = worst_state(verifications) if verifications else None
 
-    # 10. EVALUATE FINAL READINESS STATUS
-    # Academic criteria for READY:
-    # - Word count within the hard bounds (wc_status in ("PASS", "TARGET_MISS");
-    #   TARGET_MISS -- missing only the soft preferred range while staying
-    #   under any hard ceiling -- is a quality signal, not a blocking one;
-    #   only TOO_SHORT/HARD_LIMIT_FAILURE block readiness. See
-    #   academic/length.py's evaluate_word_count_bounds.)
-    # - Outline conformance (outline_res.status == "PASS")
-    # - Preserved passages and required outline points honored (coverage passes)
-    # - Sources count meets minimum requirement
-    # - No unsupported or contradicted factual claims
-    # - No ungrounded direct quotations
-    # - Semantic review passes (if performed)
-    # - No banned words remaining
-
+    # 10. FINAL READINESS. Each check that holds the paper back is a reason with what it found, and the
+    # reasons decide the status, so that no paper is held back without one. Notes hold nothing back: a
+    # length over the target but under a hard maximum, a review that passes with warnings, and text in a
+    # source that looks like an instruction.
     banned_word_count = sum(
         1 for m in lint_after if m.rule_code == AI_STYLE_BANNED_WORD
     )
@@ -891,38 +882,6 @@ def _run_academic_pipeline(
                     f"Technique detection coverage missing for {m}: no mapped detection telemetry or observability analysis."
                 )
 
-    has_source_deficiency = (
-        len(citation_analysis.used_sources) < spec.source_requirements.minimum_sources
-    )
-    # An in-text citation that resolves to no collected source is either
-    # fabricated or orphaned. Either way the paper is not ready.
-    has_unresolved_citation_deficiency = bool(
-        citation_analysis.unmatched_in_text_citations
-    )
-    has_claim_deficiency = (
-        verif_summary.unsupported_claims > 0
-        or verif_summary.contradicted_claims > 0
-        or bool(verif_summary.quotation_warnings)
-        or bool(verif_summary.identifier_warnings)
-        or any(
-            f.severity in ("NEEDS_REVIEW", "WARNING", "BLOCKED")
-            for f in verif_summary.freshness_findings
-        )
-        or any(
-            (isinstance(f, dict) and f.get("severity") in ("BLOCKING", "WARNING"))
-            or getattr(f, "severity", None) in ("BLOCKING", "WARNING")
-            for f in verif_summary.source_integrity_findings
-        )
-    )
-    has_blocking_deficiency = any(
-        f.severity == "BLOCKED" or getattr(f.severity, "value", "") == "BLOCKED"
-        for f in verif_summary.freshness_findings
-    ) or any(
-        (isinstance(f, dict) and f.get("severity") == "BLOCKING")
-        or getattr(f, "severity", None) == "BLOCKING"
-        for f in verif_summary.source_integrity_findings
-    )
-    has_length_deficiency = wc_status in ("TOO_SHORT", "HARD_LIMIT_FAILURE")
     # Internal workflow commentary in reader-facing prose (provenance notes,
     # status codes, task instructions) holds the paper for human review; the
     # detector reports and never edits, so the author decides what stays.
@@ -945,52 +904,109 @@ def _run_academic_pipeline(
     # draft (humanizing, editing) may have dropped, added or changed one.
     citation_changes = [c for c in citation_delta(draft_doc.text, final_document.text).changes
                         if c.severity != "info"]
-    has_leakage_deficiency = (
-        bool(citation_changes)
-        or bool(leakage_findings) or bool(genre_findings)
-        or (reply_grounding is not None and reply_grounding.state is not GroundingState.GROUNDED)
-    )
-
     authorship_coverage = None
-    has_authorship_deficiency = False
     if outline is not None:
         authorship_coverage = check_coverage(outline, final_document.text)
         provenance.coverage = authorship_coverage.to_dict()
-        has_authorship_deficiency = authorship_coverage.status == "FAIL"
 
-    has_citation_metadata_deficiency = (
-        citation_metadata_state is not None and citation_metadata_state is not CitationState.VERIFIED)
-    if citation_metadata_state is CitationState.MISMATCH:
-        has_blocking_deficiency = True
-    if has_blocking_deficiency:
-        final_status = "BLOCKED"
-    elif (
-        has_length_deficiency
-        or outline_res.status != "PASS"
-        or coverage_res.status != "PASS"
-        or has_authorship_deficiency
-        or has_source_deficiency
-        or has_unresolved_citation_deficiency
-        or has_claim_deficiency
-        or has_citation_metadata_deficiency
-        or has_leakage_deficiency
-        or claim_review.blocks_readiness
-        or has_redundancy_deficiency
-        or (semantic_res is not None and semantic_res.verdict == "FAIL")
-        or (consistency_res is not None and consistency_res.verdict == "FAIL")
-        or (meaning_det.status != "PASS")
-        or (humanizer_provider is not None and banned_word_count > 0)
-    ):
-        final_status = "NEEDS_REVIEW"
-    else:
-        final_status = "READY"
+    reasons: list[Reason] = []
+
+    def hold(category: str, title: str, findings: Iterable[str], severity: str = "warning") -> None:
+        reasons.append(Reason(category, title, list(dict.fromkeys(findings)), severity))
+
+    if wc_status in ("TOO_SHORT", "HARD_LIMIT_FAILURE"):
+        hold("WORD_COUNT", "The length is outside the limits", [wc_reason])
+    if outline_res.status != "PASS":
+        hold("OUTLINE", "Topics of the outline are missing",
+             [topic.topic for topic in outline_res.topic_results if topic.status != "PASS"])
+    if coverage_res.status != "PASS":
+        hold("OUTLINE", "Requirements are not covered",
+             [item.requirement for item in coverage_res.requirement_results if item.status != "PASS"])
+    if authorship_coverage is not None and authorship_coverage.status == "FAIL":
+        hold("OUTLINE", "The text does not follow the outline", [
+            *(f"{point.status.lower()}: {point.text}" for point in authorship_coverage.findings
+              if point.status != "PRESENT"),
+            *(finding.detail for finding in authorship_coverage.order_findings),
+        ])
+    cited, minimum = len(citation_analysis.used_sources), spec.source_requirements.minimum_sources
+    if cited < minimum:
+        hold("RESEARCH_SUFFICIENCY", "Too few sources are cited",
+             [f"Cited: {cited}. Required: {minimum}. Collected: {len(sources)}."], "critical")
+    # An in-text citation that resolves to no collected source is either
+    # fabricated or orphaned. Either way the paper is not ready.
+    unmatched = citation_analysis.unmatched_in_text_citations
+    if unmatched:
+        hold("CITATIONS", "Citations fit none of the collected sources", unmatched, "critical")
+    # A citation without a source has no reference entry either, which is said once.
+    changed = [change for change in citation_changes
+               if change.code != REFERENCE_MISSING or change.before not in unmatched]
+    if changed:
+        hold("CITATIONS", "Citations changed in the edit or do not fit the reference list",
+             [change.message for change in changed])
+    if citation_metadata_state not in (None, CitationState.VERIFIED):
+        hold("CITATIONS", "Records do not confirm the cited works", [
+            f"{work.title}: {finding}"
+            for work in verifications if work.state is not CitationState.VERIFIED
+            for finding in [f.message for f in work.findings if f.severity != "info"]
+            or [f.message for f in work.findings]
+        ], "blocked" if citation_metadata_state is CitationState.MISMATCH else "warning")
+    if verif_summary.unsupported_claims or verif_summary.contradicted_claims:
+        hold("SOURCE_CLAIM_SUPPORT", "Claims without support in the sources", [
+            " ".join([claim.text, *(item.notes for item in provenance_graph.evidence_for_claim(claim.id))])
+            for claim in provenance_graph.claims.values()
+            if claim.verification_status in (VerificationStatus.UNSUPPORTED, VerificationStatus.CONTRADICTED)
+        ], "critical")
+    if claim_review.blocks_readiness:
+        hold("SOURCE_CLAIM_SUPPORT", "The writer added facts without a source",
+             facts_to_check(claim_review, supported_additions), "critical")
+    if verif_summary.quotation_warnings:
+        hold("SOURCE_CLAIM_SUPPORT", "Quotations are in none of the sources",
+             verif_summary.quotation_warnings)
+    if verif_summary.identifier_warnings:
+        hold("SOURCE_CLAIM_SUPPORT", "Exact details are in none of the sources",
+             verif_summary.identifier_warnings)
+    outdated = [f for f in verif_summary.freshness_findings if f.severity != "PASS"]
+    if outdated:
+        hold("SOURCE_CLAIM_SUPPORT", "Sources may be out of date for what they support",
+             [f'{f.source_title or f.source_id}: {f.reason} "{f.claim_text}"' for f in outdated],
+             "blocked" if any(f.severity == "BLOCKED" for f in outdated) else "warning")
+    doubtful = [f for f in verif_summary.source_integrity_findings
+                if f["severity"] in ("BLOCKING", "WARNING")]
+    if doubtful:
+        hold("SOURCE_INTEGRITY", "Sources could not be confirmed",
+             [" ".join([f"{f['source_title']}:", *filter(None, f["diagnostics"])]) for f in doubtful],
+             "blocked" if any(f["severity"] == "BLOCKING" for f in doubtful) else "warning")
+    if meaning_det.status != "PASS" or (semantic_res is not None and semantic_res.verdict == "FAIL"):
+        hold("SEMANTIC_REVIEW", "The review of the meaning did not pass",
+             findings_to_check(meaning_det, semantic_res)
+             or filter(None, [semantic_res and semantic_res.rationale]))
+    if consistency_res is not None and consistency_res.verdict == "FAIL":
+        hold("SEMANTIC_REVIEW", "The review of the consistency did not pass",
+             [f.description for f in consistency_res.findings if f.severity != "info"]
+             or filter(None, [consistency_res.rationale]))
+    if leakage_findings:
+        hold("OTHER", "Working notes are left in the text",
+             [f'{finding.message} "{finding.sentence}"' for finding in leakage_findings])
+    if genre_findings:
+        hold("OTHER", "The text does not fit its kind", [finding.message for finding in genre_findings])
+    if reply_grounding is not None and reply_grounding.state is not GroundingState.GROUNDED:
+        hold("OTHER", "The reply does not rest on the post it answers",
+             [finding.message for finding in reply_grounding.findings if finding.severity != "info"])
+    if has_redundancy_deficiency:
+        hold("OTHER", "The text repeats itself", [finding.description for finding in redundancy_res.findings])
+    if humanizer_provider is not None and banned_word_count:
+        hold("OTHER", "Banned words are left in the text",
+             [match.matched_text for match in lint_after if match.rule_code == AI_STYLE_BANNED_WORD])
+
+    severities, categories = {r.severity for r in reasons}, {r.category for r in reasons}
+    final_status = "BLOCKED" if "blocked" in severities else "NEEDS_REVIEW" if reasons else "READY"
 
     validation("format", not (genre_findings or outline_res.status != "PASS"))
-    if citation_changes or has_unresolved_citation_deficiency or has_citation_metadata_deficiency:
+    if "CITATIONS" in categories:
         validation("citations", False)
     else:
         validation("citations", True if citation_metadata_state is CitationState.VERIFIED else None)
-    validation("fidelity", not (claim_review.blocks_readiness or has_claim_deficiency))
+    validation("fidelity", not categories & {"SOURCE_CLAIM_SUPPORT", "SOURCE_INTEGRITY"})
     validation("meaning", meaning_det.status == "PASS")
 
     total_duration = round(time.time() - start_time, 2)
@@ -1003,7 +1019,7 @@ def _run_academic_pipeline(
     # 10b. REQUIREMENT-BUCKET OBSERVABILITY (prohibition/length/style) --
     # report-only signals, not additional NEEDS_REVIEW gates: the identifier-
     # fabrication prohibition sub-type already gates readiness above via
-    # has_claim_deficiency/identifier_warnings, unchanged.
+    # identifier_warnings, unchanged.
     identifier_prohibitions = [
         r for r in req_buckets.prohibition if is_identifier_fabrication_prohibition(r)
     ]
@@ -1035,6 +1051,7 @@ def _run_academic_pipeline(
 
     report = WritingReport(
         status=final_status,
+        reasons=reasons,
         run_id=active_run_id,
         mode="academic",
         writer_provider=writer_provider,
@@ -1062,6 +1079,7 @@ def _run_academic_pipeline(
         consistency_findings_count=(
             len(consistency_res.findings) if consistency_res else None
         ),
+        consistency_findings=[f.description for f in consistency_res.findings] if consistency_res else [],
         target_words=bounds.target_words,
         min_words=min_words,
         max_words=max_words,

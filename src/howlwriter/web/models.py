@@ -213,9 +213,9 @@ class GeneratePaperRequest(BaseModel):
 # Provenance, Verification, and Source Models
 class ReviewReasonDto(BaseModel):
     category: str  # RESEARCH_SUFFICIENCY, SOURCE_CLAIM_SUPPORT, SEMANTIC_REVIEW, etc.
-    severity: str = "warning"  # info, warning, critical
+    severity: str = "warning"  # blocked, critical, warning, or info for a note that holds nothing back
     title: str
-    explanation: str
+    findings: list[str] = Field(default_factory=list)
 
 
 class SourceDto(BaseModel):
