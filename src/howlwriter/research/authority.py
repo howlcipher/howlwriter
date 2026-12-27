@@ -1,11 +1,12 @@
-"""Semantic source authority classification and context-sensitive research prioritization."""
+"""What kind of authority a source has, and which cited sources do not count as scholarly or authoritative."""
 
 from __future__ import annotations
 
 import re
 import urllib.parse
+from collections.abc import Iterable
 
-from howlwriter.domain.source import Source, SourceAuthority, SourceType
+from howlwriter.domain.source import ORIGIN_ASSIGNMENT_MATERIALS, Source, SourceAuthority, SourceType
 
 
 # Primary law domains and patterns
@@ -27,11 +28,13 @@ _GOVERNMENT_DOMAINS = (
     "sec.gov",
     "hhs.gov",
     "justice.gov",
-    "enisa.europa.eu",
-    "edpb.europa.eu",
+    "europa.eu",
     "ico.org.uk",
     "cnil.fr",
 )
+
+#: cisa.gov, www.gov.uk, cyber.gov.au
+_GOVERNMENT_HOST = re.compile(r"(?:^|\.)(?:gov|mil)(?:\.[a-z]{2})?$")
 
 # Standards bodies
 _STANDARD_DOMAINS = (
@@ -63,8 +66,7 @@ _SCHOLARLY_DOMAINS = (
 
 # Major primary vendor and CVE technical documentation
 _VENDOR_PRIMARY_DOMAINS = (
-    "cve.mitre.org",
-    "nvd.nist.gov",
+    "mitre.org",
     "docs.microsoft.com",
     "learn.microsoft.com",
     "cloud.google.com",
@@ -83,108 +85,84 @@ _NEWS_DOMAINS = (
 )
 
 
+#: In the order in which they are asked: EUR-Lex is law, not only a page of the European Union.
+_DOMAINS = (
+    (SourceAuthority.PRIMARY_LAW, _PRIMARY_LAW_DOMAINS),
+    (SourceAuthority.STANDARD, _STANDARD_DOMAINS),
+    (SourceAuthority.GOVERNMENT, _GOVERNMENT_DOMAINS),
+    (SourceAuthority.SCHOLARLY, _SCHOLARLY_DOMAINS),
+    (SourceAuthority.VENDOR_PRIMARY, _VENDOR_PRIMARY_DOMAINS),
+    (SourceAuthority.NEWS, _NEWS_DOMAINS),
+)
+
+#: Whole words: "nist" is in "Feminist Press" and "iso" in "The Advisory Board". An agency is one of a
+#: state only if its name says for what, because there are news and marketing agencies too.
+_PUBLISHERS = (
+    (SourceAuthority.STANDARD, re.compile(
+        r"\b(?:nist|national institute of standards|iso|ieee standards?|ietf|internet engineering task force|"
+        r"rfc editor|w3c|world wide web consortium)\b")),
+    (SourceAuthority.PRIMARY_LAW, re.compile(
+        r"\b(?:european parliament|european commission|council of the european union|us congress)\b")),
+    (SourceAuthority.GOVERNMENT, re.compile(
+        r"\b(?:cisa|federal trade commission|ministry of|agency (?:for|of)|"
+        r"(?:protection|security|intelligence|emergency management|information systems|research projects|"
+        r"standards|medicines|energy|space|environment) agency|"
+        r"department of (?:agriculture|commerce|defen[cs]e|education|energy|health|homeland security|housing|"
+        r"justice|labor|state|the interior|the treasury|transportation|veterans affairs))\b")),
+    (SourceAuthority.VENDOR_PRIMARY, re.compile(r"\bmitre\b")),
+)
+
+_TYPES = {
+    SourceType.JOURNAL_ARTICLE: SourceAuthority.SCHOLARLY,
+    SourceType.NEWS_ARTICLE: SourceAuthority.NEWS,
+    SourceType.REPORT: SourceAuthority.INDUSTRY,
+    SourceType.BOOK: SourceAuthority.SECONDARY,
+}
+
+#: What the report calls a source that does not count as scholarly or authoritative.
+_OTHER_KINDS = {
+    SourceAuthority.INDUSTRY: "HowlWriter takes it for a report of a company.",
+    SourceAuthority.NEWS: "HowlWriter takes it for a news article.",
+    SourceAuthority.SECONDARY: "HowlWriter takes it for a book or a commentary.",
+    SourceAuthority.COMMUNITY: "HowlWriter takes it for a post in a forum or a private blog.",
+    SourceAuthority.UNKNOWN: "HowlWriter cannot tell what kind of source it is.",
+}
+
+
+def _is_at(url: urllib.parse.ParseResult, place: str) -> bool:
+    """Whether the URL is on this domain, or below this path of it ("kubernetes.io/docs")."""
+    host, (domain, _, path) = (url.hostname or "").lower(), place.partition("/")
+    return (host == domain or host.endswith(f".{domain}")) and url.path.lstrip("/").startswith(path)
+
+
 def classify_source_authority(source: Source) -> SourceAuthority:
-    """Classifies a source's semantic authority using its URL, publisher, type, and title."""
-    # 1. URL Domain Inspection
-    url = source.url or (f"https://doi.org/{source.doi}" if source.doi else "")
-    if url:
-        hostname = (urllib.parse.urlparse(url).hostname or "").lower()
-
-        for d in _PRIMARY_LAW_DOMAINS:
-            if hostname == d or hostname.endswith(f".{d}"):
-                return SourceAuthority.PRIMARY_LAW
-
-        for d in _STANDARD_DOMAINS:
-            if hostname == d or hostname.endswith(f".{d}"):
-                return SourceAuthority.STANDARD
-
-        for d in _GOVERNMENT_DOMAINS:
-            if hostname == d or hostname.endswith(f".{d}"):
-                return SourceAuthority.GOVERNMENT
-
-        if hostname.endswith(".gov") or hostname.endswith(".mil"):
+    """Classifies a source's semantic authority using its URL, DOI, publisher and type."""
+    address = source.url or (f"https://doi.org/{source.doi}" if source.doi else "")
+    if address:
+        url = urllib.parse.urlparse(address)
+        for authority, places in _DOMAINS:
+            if any(_is_at(url, place) for place in places):
+                return authority
+        if _GOVERNMENT_HOST.search((url.hostname or "").lower()):
             return SourceAuthority.GOVERNMENT
-
-        for d in _SCHOLARLY_DOMAINS:
-            if hostname == d or hostname.endswith(f".{d}"):
-                return SourceAuthority.SCHOLARLY
-
-        for d in _VENDOR_PRIMARY_DOMAINS:
-            if hostname == d or hostname.endswith(f".{d}"):
-                return SourceAuthority.VENDOR_PRIMARY
-
-        for d in _NEWS_DOMAINS:
-            if hostname == d or hostname.endswith(f".{d}"):
-                return SourceAuthority.NEWS
-
-    # 2. Scholarly DOI check
     if source.doi:
         return SourceAuthority.SCHOLARLY
-
-    # 3. Publisher and SourceType Inspection
-    pub = (source.publisher or "").lower()
-    if any(k in pub for k in ("nist", "national institute of standards", "iso", "ieee standard")):
-        return SourceAuthority.STANDARD
-    if any(
-        k in pub
-        for k in (
-            "european parliament",
-            "european commission",
-            "council of the european union",
-            "us congress",
-        )
-    ):
-        return SourceAuthority.PRIMARY_LAW
-    if any(k in pub for k in ("department of", "ministry of", "agency", "federal trade commission", "cisa")):
-        return SourceAuthority.GOVERNMENT
-
-    if source.source_type == SourceType.JOURNAL_ARTICLE:
-        return SourceAuthority.SCHOLARLY
-
-    if source.source_type == SourceType.NEWS_ARTICLE:
-        return SourceAuthority.NEWS
-
-    if source.source_type == SourceType.REPORT:
-        return SourceAuthority.INDUSTRY
-
-    if source.source_type == SourceType.BOOK:
-        return SourceAuthority.SECONDARY
-
-    return SourceAuthority.UNKNOWN
+    publisher = (source.publisher or "").lower()
+    for authority, names in _PUBLISHERS:
+        if names.search(publisher):
+            return authority
+    return _TYPES.get(source.source_type, SourceAuthority.UNKNOWN)
 
 
-# Keywords suggesting required primary legal or regulatory grounding
-_LAW_KEYWORDS = re.compile(
-    r"\b(gdpr|ccpa|cpra|hipaa|ferpa|dora|nis2|cyber resilience act|"
-    r"statute|regulation|directive|fine|penalt|compliance mandate)\b",
-    re.IGNORECASE,
-)
+def without_authority(sources: Iterable[Source]) -> list[str]:
+    """Why these sources do not count as scholarly or authoritative, one line for each that does not.
 
-# Keywords suggesting standards grounding
-_STANDARD_KEYWORDS = re.compile(
-    r"\b(nist|csf|sp 800-\d+|iso/iec 2700\d|fips|cis controls|zero trust architecture|rfc \d+)\b",
-    re.IGNORECASE,
-)
-
-
-def detect_topic_preferred_authorities(text: str) -> list[SourceAuthority]:
-    """Detects which source authority tiers are required or preferred for a topic."""
-    authorities: list[SourceAuthority] = []
-
-    if _LAW_KEYWORDS.search(text):
-        authorities.extend([SourceAuthority.PRIMARY_LAW, SourceAuthority.GOVERNMENT])
-
-    if _STANDARD_KEYWORDS.search(text):
-        authorities.append(SourceAuthority.STANDARD)
-
-    # Academic papers always benefit from scholarly sources
-    authorities.append(SourceAuthority.SCHOLARLY)
-
-    # De-duplicate while preserving priority order
-    seen = set()
-    result = []
-    for a in authorities:
-        if a not in seen:
-            seen.add(a)
-            result.append(a)
-    return result
+    Material that came with the assignment is not asked about. A source whose kind HowlWriter cannot
+    tell is named too, and the author can settle that in the sources file.
+    """
+    lines = [f"{source.title}: {_OTHER_KINDS[source.authority]}" for source in sources
+             if source.origin != ORIGIN_ASSIGNMENT_MATERIALS and not source.is_primary_authority]
+    if lines:
+        lines.append("If one of them is scholarly or from an authority, set its `authority` in the sources "
+                     "file to SCHOLARLY, STANDARD, GOVERNMENT, PRIMARY_LAW or VENDOR_PRIMARY.")
+    return lines

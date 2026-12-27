@@ -13,7 +13,7 @@ from howlwriter.academic.pipeline import run_academic_pipeline
 from howlwriter.citations.verification import CanonicalAuthor, CanonicalRecord
 from howlwriter.domain.outline import load_outline
 from howlwriter.domain.report import Reason, WritingReport
-from howlwriter.domain.source import FreshnessStatus, Source, SourceFreshness
+from howlwriter.domain.source import FreshnessStatus, Source, SourceAuthority, SourceFreshness, SourceType
 from howlwriter.research.integrity import SourceIntegrityFinding, SourceIntegrityReport
 
 TEXT = "A plan that nobody tried out is a guess (Lee, 2024)."
@@ -55,7 +55,7 @@ CHECKED = {"verify_sources": True, "citation_providers": [Records()], "integrity
 
 
 def paper(model, text=TEXT, edited=None, added="[]", meaning=PASSED, consistency=PASSED, freshness=None,
-          read="A plan that nobody tried out is a guess.", options=None, **spec):
+          read="A plan that nobody tried out is a guess.", about=None, more=(), options=None, **spec):
     def block(name, body):
         body = textwrap.indent(body, "  ")
         return f"```yaml\n{name}: |\n{body}\nadded_claims: {added}\nchanges_made: []\n```"
@@ -63,12 +63,13 @@ def paper(model, text=TEXT, edited=None, added="[]", meaning=PASSED, consistency
     model(writer=block("body_markdown", text), humanizer=block("resulting_text", edited or text),
           final_reviewer=[meaning, consistency])
     source = Source("S001", "Restores in practice", ["Lee, Ana"], publication_date=date(2024, 5, 1),
-                    doi="10.5555/restores", retrieved_text=read, freshness=freshness or SourceFreshness())
+                    retrieved_text=read, freshness=freshness or SourceFreshness(),
+                    **(about or {"doi": "10.5555/restores"}))
     words = len(text.split())
     return run_academic_pipeline(
         {"topic": "Restores", "target_words": words, "word_tolerance_percent": 50,
          "source_requirements": {"minimum_sources": 1}, **spec},
-        existing_sources=[source], max_length_retries=0, **(options or {})).report
+        existing_sources=[source, *more], max_length_retries=0, **(options or {})).report
 
 
 FAILED = "```yaml\nverdict: FAIL\n{0}:\n  - kind: {1}\n    severity: blocker\n    description: {2}\n```"
@@ -209,3 +210,41 @@ def test_the_report_names_a_finding_once(model):
     shown = paper(model, meaning=FAILED.format("differences", "FACT_CHANGED", finding)).render_text()
 
     assert shown.count(finding) == 1
+
+
+SCHOLARLY_ONLY = {"source_requirements": {"minimum_sources": 1, "scholarly_or_authoritative": True}}
+BLOG = {"url": "https://blog.example/restores", "source_type": SourceType.WEBSITE}
+
+
+@pytest.mark.parametrize("about, finding", [
+    (BLOG, "HowlWriter cannot tell what kind of source it is."),
+    ({"source_type": SourceType.NEWS_ARTICLE}, "a news article"),
+    ({"source_type": SourceType.REPORT}, "a report of a company"),
+    ({"source_type": SourceType.BOOK}, "a book or a commentary"),
+    ({**BLOG, "authority": SourceAuthority.COMMUNITY}, "a private blog"),
+])
+def test_an_assignment_can_ask_for_scholarly_or_authoritative_sources(model, about, finding):
+    """A paper that cited a private blog was READY all the same."""
+    report = paper(model, about=about, **SCHOLARLY_ONLY)
+
+    reason, = report.reasons
+    assert (report.status, reason.title) == (
+        "NEEDS_REVIEW", "Cited sources may not be scholarly or authoritative")
+    named, how_to_settle = reason.findings
+    assert named.startswith("Restores in practice: ") and finding in named
+    assert "`authority` in the sources file" in how_to_settle
+
+
+@pytest.mark.parametrize("given", [
+    {"about": BLOG},
+    {**SCHOLARLY_ONLY},
+    {**SCHOLARLY_ONLY, "about": {"url": "https://csrc.nist.gov/pubs/1"}},
+    {**SCHOLARLY_ONLY, "about": {**BLOG, "authority": SourceAuthority.STANDARD}},
+    {**SCHOLARLY_ONLY, "about": {"origin": "assignment_materials"}},
+    {**SCHOLARLY_ONLY, "more": [Source("S002", "Tapes", ["Kim, Bo"], url="https://blog.example/tapes")]},
+], ids=["nobody asked", "a study", "a standard", "the author says so", "it came with the assignment",
+        "a blog that is not cited"])
+def test_what_an_assignment_allows_is_ready(model, given):
+    report = paper(model, **given)
+
+    assert (report.status, report.reasons) == ("READY", [])

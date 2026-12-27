@@ -223,3 +223,16 @@ def test_formatting_validation_rejects_unreasonable_values():
     bad_margin = base
     bad_margin.formatting = FormattingSpec(margin_left_in=-0.5)
     assert any("margin_left_in" in e for e in validate_assignment_spec(bad_margin))
+
+
+def test_nothing_is_asked_of_the_sources_unless_the_assignment_says_so(caplog):
+    spec = load_assignment_spec({"topic": "Restores", "source_requirements": {"allowed_types": []}})
+
+    asked = spec.source_requirements
+    assert (asked.prefer_primary_sources, asked.scholarly_or_authoritative, caplog.text) == (False, False, "")
+
+
+def test_a_rule_for_the_sources_that_nothing_checks_is_named(caplog):
+    load_assignment_spec({"topic": "Restores", "source_requirements": {"allowed_types": ["book"]}})
+
+    assert "nothing uses it: allowed_types" in caplog.text

@@ -105,6 +105,7 @@ from howlwriter.citations.verification import (
 from howlwriter.domain.genres import check_genre_conformance, parse_genre
 from howlwriter.replies.grounding import GroundingState, SourcePost, check_reply
 from howlwriter.replies.untrusted import scan_untrusted
+from howlwriter.research.authority import without_authority
 from howlwriter.review.leakage import detect_leakage
 from howlwriter.redpen.critic import RedPenEngine, RedPenFinding
 from howlwriter.review.meaning import (
@@ -928,6 +929,9 @@ def _run_academic_pipeline(
     if cited < minimum:
         hold("RESEARCH_SUFFICIENCY", "Too few sources are cited",
              [f"Cited: {cited}. Required: {minimum}. Collected: {len(sources)}."], "critical")
+    if spec.source_requirements.scholarly_or_authoritative:
+        if doubts := without_authority(citation_analysis.used_sources):
+            hold("RESEARCH_SUFFICIENCY", "Cited sources may not be scholarly or authoritative", doubts)
     # An in-text citation that resolves to no collected source is either
     # fabricated or orphaned. Either way the paper is not ready.
     unmatched = citation_analysis.unmatched_in_text_citations

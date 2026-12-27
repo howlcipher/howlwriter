@@ -70,6 +70,8 @@ outline:
 
 A field that HowlWriter does not know is refused before a model is called, because a limit such as a misplaced `max_words` would not be checked. The message lists the known fields and says where else the name exists. A field that stands there twice is refused too, because YAML reads only the last one. Notes of your own belong under `metadata`.
 
+With `scholarly_or_authoritative: true` a paper is `NEEDS_REVIEW` when it cites a source that is neither scholarly nor from an authority, and the report names the source. It also names one whose kind HowlWriter cannot tell, and you can settle that in the sources file ([what counts](source-integrity.md#what-counts-as-scholarly-or-authoritative)). What HowlWriter finds itself comes from Crossref and arXiv and counts as scholarly. Material that came with the assignment is not asked about. With `prefer_primary_sources: true` the writer is told to cite the original rather than a report about it, which is not checked afterwards. Neither is asked for unless the assignment says so.
+
 `requirements` is free text, but each item is automatically classified into one of four kinds and routed to the validator best suited to check it, rather than every item being scored by the same content-word-overlap coverage check:
 
 | Kind | Example | Validated by |

@@ -22,7 +22,6 @@ const SAMPLE_SPEC: AssignmentSpec = {
     minimum_sources: 3,
     prefer_primary_sources: true,
     scholarly_or_authoritative: true,
-    allowed_types: ['peer_reviewed', 'preprint', 'scholarly'],
   },
   requirements: [
     'Explain syndrome extraction cycles and stabilizer measurements',

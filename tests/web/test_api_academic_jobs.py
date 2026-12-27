@@ -3,7 +3,9 @@
 import time
 import pytest
 from fastapi.testclient import TestClient
+from howlwriter.academic.spec import SourceRequirements
 from howlwriter.web.app import create_app
+from howlwriter.web.models import SourceRequirementsDto
 from howlwriter.web.routes import academic
 
 client = TestClient(create_app(), base_url="http://127.0.0.1:8765")
@@ -87,6 +89,10 @@ def generated_paper() -> dict:
             pytest.fail(f"Job failed: {poll_data.get('error_message')}")
         time.sleep(0.2)
     pytest.fail(f"Job not finished after {max_wait} seconds")
+
+
+def test_a_request_asks_for_the_same_sources_as_an_assignment_that_says_nothing():
+    assert SourceRequirementsDto().model_dump().items() <= SourceRequirements().to_dict().items()
 
 
 def test_generate_paper_job_lifecycle():

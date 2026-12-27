@@ -109,7 +109,6 @@ export interface SourceRequirements {
   minimum_sources: number;
   prefer_primary_sources: boolean;
   scholarly_or_authoritative: boolean;
-  allowed_types: string[];
 }
 
 export interface AssignmentSpec {

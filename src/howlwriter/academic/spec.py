@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from howlwriter.domain.reading import read_instructions
 from howlwriter.domain.serialization import DataClassSerializationMixin
+
+_log = logging.getLogger(__name__)
 
 
 #: The longest title that is taken from the topic as it is.
@@ -27,8 +30,11 @@ def title_from_topic(topic: str) -> str:
 class SourceRequirements(DataClassSerializationMixin):
     minimum_sources: int = 4
     maximum_sources: int | None = None
-    prefer_primary_sources: bool = True
-    scholarly_or_authoritative: bool = True
+    #: The writer is told to cite the original rather than a report about it.
+    prefer_primary_sources: bool = False
+    #: A cited source of another kind, or of a kind that HowlWriter cannot tell, holds the paper back.
+    scholarly_or_authoritative: bool = False
+    #: Nothing uses it, and a spec that sets it says so.
     allowed_types: list[str] = field(default_factory=list)
     allow_historical_sources: bool = False
     historical_sources_allowed: list[str] = field(default_factory=list)
@@ -324,6 +330,9 @@ def load_assignment_spec(source: str | Path | dict[str, Any]) -> AssignmentSpec:
     # Parse source_requirements nested dict
     sr_data = raw_data.get("source_requirements")
     if isinstance(sr_data, dict):
+        if sr_data.get("allowed_types"):
+            _log.warning("Without effect in the assignment, because nothing uses it: allowed_types. "
+                         "With scholarly_or_authoritative the cited sources are checked.")
         sr = SourceRequirements.from_dict(sr_data)
         raw_data["source_requirements"] = sr
     elif sr_data is None:
