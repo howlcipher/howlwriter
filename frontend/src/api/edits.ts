@@ -53,9 +53,6 @@ export function whoCompared(edit: EditResult): string {
 /** What the author should look at before they accept an edit. */
 export function pointsToCheck(edit: EditResult): string[] {
   const points = [...new Set([...edit.meaning_findings, ...edit.warnings])];
-  if (edit.semantic_meaning_status && edit.semantic_meaning_status !== 'PASS' && edit.meaning_findings.length === 0) {
-    points.push(`The review by a model says ${edit.semantic_meaning_status} and gives no reason.`);
-  }
   if (edit.banned_words_count > 0) {
     points.push(`The new text still contains banned words: ${edit.banned_words_count}.`);
   }

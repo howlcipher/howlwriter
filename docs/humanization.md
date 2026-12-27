@@ -235,16 +235,22 @@ commit `971ead5` calibration that treats benign style edits (e.g., dropping
 'Furthermore') differently from substantive semantic drift (e.g., changing
 'may reduce' to 'reduces').
 
-The report lists what either reviewer found, so an author who reads `NEEDS_REVIEW`
-knows where to look:
+The reports of `howl` and `humanize` end with the status and what holds the text back,
+as the report of `paper` does:
 
 ```text
-Meaning Preservation:
-  Deterministic:       FLAGGED
-  Semantic Review:     PASS_WITH_WARNINGS
+STATUS: NEEDS_REVIEW
+  The meaning may have changed
     - "45,000" appeared 1x in the original vs 0x in the revision.
     - The code block that begins with "def read(path):" was changed or removed.
+  Banned words are left in the text
+    - leverage
 ```
+
+A verdict that is not `PASS` always comes with its reason: the differences, or else the
+summary of the reviewer. `howl` adds a length outside the limits and points of the
+outline that are missing. The status stands in the report; the exit code is 0 for every
+text that was written.
 
 A review counts only if its verdict can be read. An answer without a clear verdict is
 reported as `FAIL` with this reason, never as `PASS`.

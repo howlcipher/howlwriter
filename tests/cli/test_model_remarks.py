@@ -122,4 +122,6 @@ def test_a_hard_maximum_counts_without_a_target(files, capsys, monkeypatch, opti
 
     main(["howl", "TEXT", "--deterministic", "--out", "out.md", *options])
 
-    assert f"STATUS: {status}" in capsys.readouterr().out
+    report = capsys.readouterr().out
+    assert f"STATUS: {status}\n" in report
+    assert ("  The length is outside the limits\n    - Body word count (" in report) is (status != "READY")

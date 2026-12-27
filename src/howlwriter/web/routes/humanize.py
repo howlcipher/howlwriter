@@ -22,6 +22,7 @@ from howlwriter.linting.rules import AI_STYLE_BANNED_WORD
 from howlwriter.review.meaning import (
     MeaningPreservationReviewer,
     RealModelMeaningReviewer,
+    edit_reasons,
     findings_to_check,
 )
 from howlwriter.web.models import (
@@ -158,16 +159,8 @@ def run_humanize(req: HumanizeRequest) -> HumanizeResponse:
     banned_word_count = sum(1 for m in lint_after if m.rule_code == AI_STYLE_BANNED_WORD)
     ai_style_count = len(lint_after) - banned_word_count
 
-    if semantic_res is not None and semantic_res.verdict == "FAIL":
-        status = "NEEDS_REVIEW"
-    elif (
-        meaning_res.status != "PASS"
-        or (semantic_res is not None and semantic_res.verdict == "PASS_WITH_WARNINGS")
-        or (humanizer_provider is not None and banned_word_count > 0)
-    ):
-        status = "NEEDS_REVIEW"
-    else:
-        status = "READY"
+    held = edit_reasons(meaning_res, semantic_res, lint_after, by_model=humanizer_provider is not None)
+    status = "NEEDS_REVIEW" if held else "READY"
 
     total_duration = round(time.time() - start_time, 2)
 
