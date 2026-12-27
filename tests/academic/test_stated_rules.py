@@ -10,7 +10,7 @@ import pytest
 
 from howlwriter.academic.requirements import classify_requirement, classify_requirements
 from howlwriter.academic.spec import AssignmentSpec
-from howlwriter.academic.stated_rules import limits_of, rules_of, stated_limits
+from howlwriter.academic.stated_rules import limits_of, rules_of, stated_limits, unchecked_in_the_topic
 
 #: The sentence, and what it limits: "~" is an aim, and [...] the kind of source.
 LIMITS = {
@@ -18,6 +18,7 @@ LIMITS = {
         "The paper must be 3 to 5 pages": "pages 3-5",
         "Your paper should be 3–5 pages in length, not including title page and references.": "pages 3-5",
         "Length: 3-5 pages, double-spaced": "pages 3-5",
+        "The paper must be 5 pages, not including an abstract": "pages ~5",
         "Papers must be between three and five pages": "pages 3-5",
         "Maximum 10 pages": "pages -10",
         "Do not exceed 10 pages.": "pages -10",
@@ -33,6 +34,7 @@ LIMITS = {
         "The paper should be no longer than 5 pages": "pages -5",
         "The assignment should be 1,000 to 1,500 words, excluding references.": "words 1000-1500",
         "Word count: 1500-2000": "words 1500-2000",
+        "Exactly 683 words": "words ~683",
         "1000 words to 1200 words": "words 1000-1200",
         "Length: 1,500 words (+/- 10%)": "words ~1500",
         "Word limit: 1500": "words -1500",
@@ -108,6 +110,8 @@ LIMITS = {
         "Minimum number of sources: 5": "sources 5-",
         "Sources: at least 5": "sources 5-",
         "Use 5 or more sources": "sources 5-",
+        "Five sources are the minimum, not the maximum.": "sources 5-",
+        "Use at least 5 sources including articles": "sources 5-",
         "Use more than three sources": "sources 4-",
         "Use fewer than ten sources": "sources -9",
         "Use no fewer than three sources": "sources 3-",
@@ -118,6 +122,14 @@ LIMITS = {
         "Use at least 3 scholarly, peer-reviewed sources": "sources 3- [peer-reviewed]",
         "Use at least 3 scholarly or credible sources": "sources 3- [scholarly or authoritative]",
         "Cite at least five academic papers": "sources 5- [scholarly]",
+        "Cite at least five scholarly papers": "sources 5- [scholarly]",
+        "Cite at least five peer-reviewed papers": "sources 5- [peer-reviewed]",
+        "Cite at least five journal papers": "sources 5- [peer-reviewed]",
+        "Use at least 5 sources published after 1999": "sources 5-",
+        "Use at least 8 sources, a minimum of 5 of which must be peer-reviewed":
+            "sources 8-, sources 5- [peer-reviewed]",
+        "Use at least 8 sources, no fewer than 5 of which must be scholarly":
+            "sources 8-, sources 5- [scholarly]",
         "Write an academic paper with at least 5 sources": "sources 5-",
         "Support your paper with at least three scholarly sources in APA 7 format.": "sources 3- [scholarly]",
         "Use at least five sources, all of which must be scholarly.": "sources 5- [scholarly]",
@@ -204,11 +216,12 @@ OTHERS = {
         "Write an essay in the style of a 300-page novel",
         # numbers of what no text can show
         "Cite each source at least two times", "Revise the draft at least twice", "Maximum 3,000 characters",
+        "Word count: 683",
         # about looks, handing in and the age of the sources
         "Use 12-point Times New Roman", "Double-spaced, Arial font, with 1-inch margins", "Submit by Friday",
         "Submit the paper as a Word document", "Include a title page", "Include page numbers",
         "Write in the third person", "Use sources from the last five years",
-        "Follow APA guidelines for the title page", "Use your own words", "Plagiarism will not be tolerated",
+        "Follow APA guidelines for the title page", "Use your own words",
         "Use scholarly sources, not websites",
         "Submit at least 2 hours before the deadline", "Use a mix of primary and secondary sources",
         "Scholarly sources are not required",
@@ -217,7 +230,7 @@ OTHERS = {
         "Do not use Wikipedia", "Do not fabricate sources", "Do not exceed 250 words in the abstract",
         "Do not use first person", "Do not use sources older than five years",
         "Do not include a reference page", "Do not use more than 40 words from a source",
-        "Do not write a 5-page paper about tides",
+        "Do not write a 5-page paper about tides", "Plagiarism will not be tolerated",
     ],
     "style": ["Keep the paper concise"],
     # about the topic, or about something that this paper cannot be
@@ -299,16 +312,17 @@ def test_a_number_of_something_else_limits_nothing(sentence):
     # what the paper is about is no rule
     ("Write a 5-page paper on the current crisis", "pages ~5",
      {"length": ["Write a 5-page paper on the current crisis"]}),
-    ("The paper must be scholarly", "", {"positive": ["The paper must be scholarly"]}),
+    ("The paper must be scholarly", "", {"unchecked": ["The paper must be scholarly"]}),
     # the second sentence is about what the first one names
-    ("Write an abstract. Maximum 250 words.", "", {"unchecked": ["Write an abstract. Maximum 250 words."]}),
+    ("Write an abstract. Maximum 250 words.", "",
+     {"positive": ["Write an abstract."], "unchecked": ["Maximum 250 words."]}),
     ("Each section must cite sources. It should be at least 300 words.", "",
-     {"unchecked": ["Each section must cite sources. It should be at least 300 words."]}),
+     {"unchecked": ["Each section must cite sources.", "It should be at least 300 words."]}),
     ("The introduction names the problem. It should be one page of the paper.", "",
-     {"unchecked": ["The introduction names the problem. It should be one page of the paper."]}),
+     {"unchecked": ["The introduction names the problem.", "It should be one page of the paper."]}),
     ("Your initial post should be at least 300 words. Replies should be at least 150 words.", "",
      {"unchecked": [
-         "Your initial post should be at least 300 words. Replies should be at least 150 words."]}),
+         "Your initial post should be at least 300 words.", "Replies should be at least 150 words."]}),
     ("Submit a one-page proposal first. Then write a 10-page paper on tides.", "pages ~10",
      {"length": ["Then write a 10-page paper on tides."],
       "unchecked": ["Submit a one-page proposal first."]}),
@@ -347,6 +361,8 @@ def test_the_topic_can_hold_the_whole_assignment():
     ("For this unit, write at least 500 words about tides. Name three bays.", ["at least 500 words"],
      "words 500-"),
     ("In 300 words or less, explain the tides.", ["300 words or less"], "words -300"),
+    ("In no fewer than 500 and no more than 750 words, explain why restores fail.",
+     ["no fewer than 500 and no more than 750 words"], "words 500-750"),
     ("Tides shape harbours. In 500 words, explain how.", ["500 words"], "words ~500"),
     ("Tides shape harbours. Write a 5-page paper that explains how.",
      ["Write a 5-page paper that explains how."], "pages ~5"),
@@ -363,9 +379,11 @@ def test_the_topic_can_hold_the_whole_assignment():
     ("The introduction must be at least 200 words.", ["The introduction must be at least 200 words."], ""),
     # no rule at all
     ("How I cut a 40-page policy to 2 pages", [], ""), ("Two sources of error in surveys", [], ""),
+    ("The agency sent a 5-page report on tides.", [], ""),
 ])
 def test_a_length_in_the_topic_is_followed_or_named(topic, rules, limits):
     spec = AssignmentSpec(topic=topic)
 
-    assert (rules_of(spec), ", ".join(map(_shown, limits_of(spec)))) == (rules, limits)
+    followed, named = rules_of(spec), unchecked_in_the_topic(spec)
+    assert ([*followed, *named], ", ".join(map(_shown, limits_of(spec)))) == (rules, limits)
     assert classify_requirements(rules).positive == []
