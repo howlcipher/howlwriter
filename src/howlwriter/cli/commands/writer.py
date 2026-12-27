@@ -11,6 +11,7 @@ import sys
 
 from howlwriter.academic.citations import AcademicCitationManager
 from howlwriter.academic.identifiers import find_ungrounded_identifiers
+from howlwriter.academic.length import resolve_length_bounds
 from howlwriter.academic.research import load_sources_file
 from howlwriter.academic.spec import AssignmentSpec
 from howlwriter.academic.writer import ModelAcademicWriter
@@ -60,8 +61,8 @@ def add_subparser(
     parser.add_argument(
         "--target-words",
         type=int,
-        default=500,
-        help="Target body word count (default: 500).",
+        default=None,
+        help="Target body word count (default: what the prompt asks for, or 500).",
     )
     parser.add_argument(
         "--out",
@@ -99,12 +100,19 @@ def run(args: argparse.Namespace) -> int:
         except Exception as exc:
             print(f"warning: could not load sources '{args.sources}': {exc}", file=sys.stderr)
 
+    spec = AssignmentSpec(topic=args.prompt, target_words=args.target_words)
+    length = resolve_length_bounds(spec)
+    if length.contradiction:
+        print(f"error: {length.contradiction}", file=sys.stderr)
+        return 1
+    if args.target_words is None and not length.stated:
+        spec.target_words = 500
     if args.sources or mode is WritingMode.ACADEMIC:
-        spec = AssignmentSpec(topic=args.prompt, target_words=args.target_words)
         outline, gaps = None, []
         draft = ModelAcademicWriter().draft_paper(spec, sources, config=ConfigLoader().load())
     else:
-        outline = Outline(topic=args.prompt, mode=args.mode or "", target_words=args.target_words)
+        outline = Outline(topic=args.prompt, mode=args.mode or "",
+                          target_words=resolve_length_bounds(spec).target_words)
         draft = OutlineWriter().draft(outline)
         gaps = draft.gaps
     document = draft.document

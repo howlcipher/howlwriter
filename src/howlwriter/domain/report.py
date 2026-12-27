@@ -99,7 +99,12 @@ class WritingReport(DataClassSerializationMixin):
     requirements_coverage_status: str | None = None
     prohibition_requirements_count: int | None = None
     prohibition_requirements_passed: int | None = None
-    other_prohibition_requirements_count: int | None = None
+    source_requirements_count: int | None = None
+    source_requirements_passed: int | None = None
+    citation_requirements_count: int | None = None
+    citation_requirements_passed: int | None = None
+    #: Rules of the assignment that nothing checks. The author has to.
+    unchecked_requirements: list[str] = field(default_factory=list)
     length_requirement_items_count: int | None = None
     length_requirement_items_passed: int | None = None
     style_requirements_count: int | None = None
@@ -263,7 +268,8 @@ class WritingReport(DataClassSerializationMixin):
         if (
             self.required_criteria_count is not None
             or self.prohibition_requirements_count is not None
-            or self.other_prohibition_requirements_count is not None
+            or self.source_requirements_count is not None
+            or self.citation_requirements_count is not None
             or self.length_requirement_items_count is not None
             or self.style_requirements_count is not None
         ):
@@ -276,26 +282,16 @@ class WritingReport(DataClassSerializationMixin):
                     )
                 if self.requirements_coverage_status is not None:
                     lines.append(f"  Status:              {self.requirements_coverage_status}")
-            if self.prohibition_requirements_count is not None:
-                lines.append(
-                    f"  Prohibitions:        {self.prohibition_requirements_passed}/"
-                    f"{self.prohibition_requirements_count} passed"
-                )
-            if self.other_prohibition_requirements_count is not None:
-                lines.append(
-                    f"  Other Prohibitions:  {self.other_prohibition_requirements_count} "
-                    "not automatically validated"
-                )
-            if self.length_requirement_items_count is not None:
-                lines.append(
-                    f"  Length Requirements: {self.length_requirement_items_passed}/"
-                    f"{self.length_requirement_items_count} passed"
-                )
-            if self.style_requirements_count is not None:
-                lines.append(
-                    f"  Style Requirements:  {self.style_requirements_passed}/"
-                    f"{self.style_requirements_count} passed"
-                )
+            for label, name in (
+                ("Prohibitions:", "prohibition_requirements"),
+                ("Length Requirements:", "length_requirement_items"),
+                ("Source Requirements:", "source_requirements"),
+                ("Citation Rules:", "citation_requirements"),
+                ("Style Requirements:", "style_requirements"),
+            ):
+                passed, count = getattr(self, f"{name}_passed"), getattr(self, f"{name}_count")
+                if count is not None:
+                    lines.append(f"  {label:<21}{passed}/{count} passed")
             lines.append("")
 
         # Academic Sources Section
@@ -546,6 +542,7 @@ class WritingReport(DataClassSerializationMixin):
             ("Warnings:", self.warnings),
             ("Only you can add:", self.gaps),
             ("Check these facts, which the model added:", self.facts_to_check),
+            ("HowlWriter does not check these rules, or only in part:", self.unchecked_requirements),
         ):
             if remarks:
                 lines += ["", title, *(f"  - {' '.join(remark.split())}" for remark in remarks)]

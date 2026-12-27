@@ -13,12 +13,13 @@ honored or that prose is in fact concise. Running those through coverage.py
 anyway produces a misleading "N/M requirements covered" figure.
 
 This module does NOT build a general requirements engine: classification is
-a small, deterministic keyword/regex dispatch over four fixed buckets, and
-each non-positive bucket is scored by reusing an existing, already-computed
-signal (identifier_warnings for the one prohibition sub-type this milestone
-auto-validates, word_count_status for length, redundancy findings for
-style) rather than new NLP. Unmatched prohibition text is reported as
-present but not automatically validated, rather than silently mis-scored.
+a small, deterministic dispatch over fixed buckets. Rules about length, sources
+and citing are read by stated_rules.py and scored against the paper's own
+numbers. Two kinds of prohibition are validated, invented identifiers and
+invented sources, and style uses the redundancy findings. Any other
+prohibition, any limit that stated_rules.py cannot read and any rule about the
+look of the paper is named in the report as not checked, rather than silently
+mis-scored.
 """
 
 from __future__ import annotations
@@ -29,23 +30,34 @@ from typing import Literal
 
 from howlwriter.academic.coverage import CoverageResult, RequirementResult
 from howlwriter.academic.identifiers import identifier_kinds_present
+from howlwriter.academic.outline_bridge import author_content
+from howlwriter.academic.stated_rules import (
+    says_how_it_looks,
+    says_how_to_cite,
+    says_more_than_it_limits,
+    split_rules,
+    stated_limits,
+)
 from howlwriter.domain.document import Document
 from howlwriter.domain.serialization import DataClassSerializationMixin
 
-RequirementKind = Literal["positive", "prohibition", "length", "style"]
+RequirementKind = Literal[
+    "positive", "prohibition", "length", "sources", "citation", "style", "unchecked"]
 
-# Order matters: checked prohibition -> length -> style -> positive, since a
-# single requirement sentence can nominally match more than one keyword set
-# (e.g. "Do not exceed 10 pages" is both a prohibition and a length ask --
-# length constraints have a dedicated validator, so length wins there; but a
-# prohibition phrase alone, with no length wording, stays a prohibition).
 _PROHIBITION_RE = re.compile(
     r"\b(?:do not|does not|shall not|must not|should not|never invent|never fabricate)\b",
     re.IGNORECASE,
 )
-_LENGTH_RE = re.compile(
-    r"\b(?:maximum|minimum|no more than|no fewer than|at least|at most|"
-    r"word limit|page limit|word count|page count|length constraint|\d+\s*pages?\b)",
+# A number that no word of the text can show: a limit that stated_rules.py did not read, because it is
+# about a part of the paper ("The introduction must be at least 200 words"), or a count of something other
+# than topics ("at most two quotations"). "Two sources of error" are a topic.
+_NUMBER = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
+_OTHER_LIMIT_RE = re.compile(
+    rf"\b(?:word|page) (?:limit|count)\b|\b{_NUMBER}[ -]+(?:[a-z-]+,? ){{0,3}}(?:"
+    r"(?:pages?|words?|paragraphs?|sentences?|quot(?:es?|ations?)|examples?|(?:sub)?headings?|classmates?|"
+    r"peers|footnotes?|slides?)\b|"
+    r"(?:sources?|citations?|references?|articles?|figures?|tables?|charts?|graphs?|images?|diagrams?|"
+    r"visuals?|sections?|questions?)\b(?! of\b))",
     re.IGNORECASE,
 )
 _STYLE_RE = re.compile(
@@ -57,24 +69,22 @@ _STYLE_RE = re.compile(
 def classify_requirement(text: str) -> RequirementKind:
     """Deterministically classifies a single requirement sentence.
 
-    Precedence: length wins over a bare prohibition phrase when the text
-    also names an explicit length/page/word bound (that's a length
-    constraint expressed as a negative sentence, e.g. "Do not exceed 10
-    pages"), since length.py's dedicated validator is strictly more precise
-    than the generic identifier-fabrication prohibition check. Otherwise
-    prohibition wins over style/positive, then style, then positive.
+    A limit for the length or the sources comes first, because its words can also be a prohibition ("Do not
+    exceed 10 pages"), then a rule about citing. Otherwise a prohibition wins over style and positive.
     """
-    has_length = bool(_LENGTH_RE.search(text))
-    has_prohibition = bool(_PROHIBITION_RE.search(text))
-    if has_length and has_prohibition:
-        return "length"
-    if has_prohibition:
+    if author_content(text):
+        return "positive"
+    if limits := stated_limits(text):
+        return "length" if any(limit.unit in ("words", "pages") for limit in limits) else "sources"
+    if says_how_to_cite(text):
+        return "citation"
+    if says_how_it_looks(text):
+        return "unchecked"
+    if _PROHIBITION_RE.search(text):
         return "prohibition"
-    if has_length:
-        return "length"
     if _STYLE_RE.search(text):
         return "style"
-    return "positive"
+    return "unchecked" if _OTHER_LIMIT_RE.search(text) else "positive"
 
 
 @dataclass
@@ -82,14 +92,22 @@ class RequirementClassification(DataClassSerializationMixin):
     positive: list[str] = field(default_factory=list)
     prohibition: list[str] = field(default_factory=list)
     length: list[str] = field(default_factory=list)
+    sources: list[str] = field(default_factory=list)
+    citation: list[str] = field(default_factory=list)
     style: list[str] = field(default_factory=list)
+    unchecked: list[str] = field(default_factory=list)
 
 
 def classify_requirements(requirements: list[str]) -> RequirementClassification:
+    """Sorts the requirements. A sentence with a rule for the whole paper is taken out of a longer text."""
     result = RequirementClassification()
-    for requirement in requirements:
-        bucket = classify_requirement(requirement)
-        getattr(result, bucket).append(requirement)
+    for text in requirements:
+        rules, rest = split_rules(text)
+        for part in [*rules, *([rest] if rest.strip() else [])]:
+            kind = classify_requirement(part)
+            getattr(result, kind).append(part)
+            if kind in ("length", "sources", "citation") and says_more_than_it_limits(part):
+                result.unchecked.append(part)
     return result
 
 
@@ -107,16 +125,28 @@ _IDENTIFIER_FABRICATION_KEYWORDS = (
 
 def is_identifier_fabrication_prohibition(text: str) -> bool:
     """Narrow sub-type check: is this prohibition specifically about not
-    inventing technical identifiers? This is the only prohibition kind this
-    milestone auto-validates (via VerificationSummary.identifier_warnings,
-    since academic/identifiers.py's find_ungrounded_identifiers already
-    enforces exactly this). Any other prohibition text is left unvalidated
-    by an automated check and reported as such rather than mis-scored.
+    inventing technical identifiers? It is validated by
+    VerificationSummary.identifier_warnings, since academic/identifiers.py's
+    find_ungrounded_identifiers already enforces exactly this. Next to it only
+    is_source_fabrication_prohibition is validated. Any other prohibition is
+    named in the report as not checked rather than mis-scored.
     """
     if _IDENTIFIER_FABRICATION_RE.search(text):
         return True
     lowered = text.lower()
     return "invent" in lowered and any(k in lowered for k in _IDENTIFIER_FABRICATION_KEYWORDS)
+
+
+_SOURCE_FABRICATION_RE = re.compile(
+    r"\b(?:invent|fabricat\w*|make up|made[- ]up|hallucinat\w*)\b.{0,40}"
+    r"\b(?:sources?|references?|citations?)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def is_source_fabrication_prohibition(text: str) -> bool:
+    """Whether the sentence forbids invented sources. A citation that fits no collected source breaks it."""
+    return bool(_SOURCE_FABRICATION_RE.search(text))
 
 
 # Phrases that indicate a positive requirement specifically wants precise

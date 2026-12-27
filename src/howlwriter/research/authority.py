@@ -119,13 +119,21 @@ _TYPES = {
     SourceType.BOOK: SourceAuthority.SECONDARY,
 }
 
-#: What the report calls a source that does not count as scholarly or authoritative.
-_OTHER_KINDS = {
-    SourceAuthority.INDUSTRY: "HowlWriter takes it for a report of a company.",
-    SourceAuthority.NEWS: "HowlWriter takes it for a news article.",
-    SourceAuthority.SECONDARY: "HowlWriter takes it for a book or a commentary.",
-    SourceAuthority.COMMUNITY: "HowlWriter takes it for a post in a forum or a private blog.",
-    SourceAuthority.UNKNOWN: "HowlWriter cannot tell what kind of source it is.",
+#: How an assignment can want its sources, the strictest first.
+KINDS = PEER_REVIEWED, SCHOLARLY, SCHOLARLY_OR_AUTHORITATIVE = (
+    "peer-reviewed", "scholarly", "scholarly or authoritative")
+
+#: What the report calls a source that does not count as what the assignment wants.
+_TAKEN_FOR = {
+    SourceAuthority.PRIMARY_LAW: "a law",
+    SourceAuthority.GOVERNMENT: "a publication of a public agency",
+    SourceAuthority.STANDARD: "a standard",
+    SourceAuthority.SCHOLARLY: "a preprint",
+    SourceAuthority.VENDOR_PRIMARY: "the documentation of a vendor",
+    SourceAuthority.INDUSTRY: "a report of a company",
+    SourceAuthority.NEWS: "a news article",
+    SourceAuthority.SECONDARY: "a book or a commentary",
+    SourceAuthority.COMMUNITY: "a post in a forum or a private blog",
 }
 
 
@@ -154,15 +162,31 @@ def classify_source_authority(source: Source) -> SourceAuthority:
     return _TYPES.get(source.source_type, SourceAuthority.UNKNOWN)
 
 
-def without_authority(sources: Iterable[Source]) -> list[str]:
-    """Why these sources do not count as scholarly or authoritative, one line for each that does not.
+def counts_as(source: Source, kind: str) -> bool:
+    """Whether the source is of this one of the KINDS, as far as HowlWriter can tell."""
+    if kind == SCHOLARLY_OR_AUTHORITATIVE:
+        return source.is_primary_authority
+    is_preprint = "arxiv" in f"{source.url} {source.doi} {source.publisher}".lower()
+    return source.authority == SourceAuthority.SCHOLARLY and not (kind == PEER_REVIEWED and is_preprint)
+
+
+def sources_of_another_kind(sources: Iterable[Source], kind: str) -> list[str]:
+    """Why these sources do not count as `kind`, one line for each that does not.
 
     Material that came with the assignment is not asked about. A source whose kind HowlWriter cannot
     tell is named too, and the author can settle that in the sources file.
     """
-    lines = [f"{source.title}: {_OTHER_KINDS[source.authority]}" for source in sources
-             if source.origin != ORIGIN_ASSIGNMENT_MATERIALS and not source.is_primary_authority]
+    lines = []
+    for source in sources:
+        if source.origin != ORIGIN_ASSIGNMENT_MATERIALS and not counts_as(source, kind):
+            taken_for = _TAKEN_FOR.get(source.authority)
+            lines.append(f"{source.title}: HowlWriter " + (
+                f"takes it for {taken_for}." if taken_for else "cannot tell what kind of source it is."))
     if lines:
-        lines.append("If one of them is scholarly or from an authority, set its `authority` in the sources "
-                     "file to SCHOLARLY, STANDARD, GOVERNMENT, PRIMARY_LAW or VENDOR_PRIMARY.")
+        values = "SCHOLARLY"
+        if kind == SCHOLARLY_OR_AUTHORITATIVE:
+            values += ", STANDARD, GOVERNMENT, PRIMARY_LAW or VENDOR_PRIMARY"
+        lines.append(f"If one of them is {kind}, set its `authority` in the sources file to {values}.")
+        if kind == PEER_REVIEWED:
+            lines[-1] += " Of a preprint, name the published version."
     return lines

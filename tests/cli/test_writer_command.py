@@ -55,6 +55,32 @@ def test_each_kind_of_text_gets_its_own_rules(drafted, mode):
     assert f"TOPIC: {LONG_TOPIC}\n" in prompt and NO_INVENTED_LIFE in prompt
 
 
+@pytest.mark.parametrize("prompt, options, words", [
+    ("Why plans fail", [], 500),
+    ("Write a 300-word post about plans that fail", [], 300),
+    ("Explain why plans fail. The report must be at most 200 words.", [], 180),
+    ("Write a 300-word post about plans that fail", ["--target-words", "120"], 120),
+])
+def test_the_length_in_the_prompt_counts_unless_an_option_names_another(drafted, prompt, options, words):
+    """The default of 500 words was in the prompt for the model, next to "Write a 300-word post"."""
+    stand_in = drafted("A plan that nobody tried out is a guess.")
+    assert main(["writer", "--mode", OTHER_KINDS[0], *options, "--", prompt]) == 0
+    assert f"about {words} words" in told(stand_in)
+
+    stand_in = drafted("A plan that nobody tried out is a guess.")
+    assert main(["writer", "--mode", "academic", *options, "--", prompt]) == 0
+    assert f"(Allowed range: {words * 9 // 10} to " in told(stand_in)
+
+
+def test_an_option_that_the_prompt_excludes_is_refused(drafted, capsys):
+    stand_in = drafted("A plan that nobody tried out is a guess.")
+
+    assert main(["writer", "--target-words", "100", "--", "The report must be at least 300 words"]) == 1
+
+    assert stand_in.requests == []
+    assert "at least 300 words\", but its length is set to 100 words" in capsys.readouterr().err
+
+
 def test_without_a_mode_the_writer_goes_by_the_prompt(drafted):
     stand_in = drafted("A plan that nobody tried out is a guess.")
 

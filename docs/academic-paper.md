@@ -31,7 +31,7 @@ howlwriter paper assignment.yaml --out paper.md
        - Step two comes before step one.
    ```
 
-   An explicit **hard** length ceiling is `length_constraints.max_words` or `max_pages`. Falling outside the *soft* preferred target range (`target_words`/`word_tolerance_percent`, or `target_page_min`/`target_page_max`) while still under any hard ceiling is reported as word-count status `TARGET_MISS` -- a quality signal that triggers a tightening/expansion correction attempt, but does not by itself force `NEEDS_REVIEW`. Only a below-minimum or hard-ceiling breach (`HARD_LIMIT_FAILURE`) is a length-driven blocker; see `academic/length.py`'s `evaluate_word_count_bounds`.
+   An explicit **hard** length ceiling is `length_constraints.max_words`, `max_pages` or a maximum in a sentence of the assignment. Falling outside the *soft* preferred target range (`target_words`/`word_tolerance_percent`, or `target_page_min`/`target_page_max`) while still under any hard ceiling is reported as word-count status `TARGET_MISS` -- a quality signal that triggers a tightening/expansion correction attempt, but does not by itself force `NEEDS_REVIEW`. Only a below-minimum or hard-ceiling breach (`HARD_LIMIT_FAILURE`) is a length-driven blocker; see `academic/length.py`'s `evaluate_word_count_bounds`.
 6. **The Writer's Own Doubts Are Reported**:
    The report lists the writer's warnings, such as a point that no source covers or a source that contradicts another, and with every statement that no source supports.
 
@@ -72,14 +72,23 @@ A field that HowlWriter does not know is refused before a model is called, becau
 
 With `scholarly_or_authoritative: true` a paper is `NEEDS_REVIEW` when it cites a source that is neither scholarly nor from an authority, and the report names the source. It also names one whose kind HowlWriter cannot tell, and you can settle that in the sources file ([what counts](source-integrity.md#what-counts-as-scholarly-or-authoritative)). What HowlWriter finds itself comes from Crossref and arXiv and counts as scholarly. Material that came with the assignment is not asked about. With `prefer_primary_sources: true` the writer is told to cite the original rather than a report about it, which is not checked afterwards. Neither is asked for unless the assignment says so.
 
-`requirements` is free text, but each item is automatically classified into one of four kinds and routed to the validator best suited to check it, rather than every item being scored by the same content-word-overlap coverage check:
+`requirements` is free text. HowlWriter sorts each sentence by what can check it:
 
-| Kind | Example | Validated by |
+| Kind | Examples | What happens |
 | --- | --- | --- |
-| Positive content | "Discuss both security risks and possible controls" | Requirements coverage (word overlap) |
-| Prohibition | "Do not invent exact technical identifiers..." | Identifier grounding (for the identifier-fabrication sub-type); other prohibitions are reported as present but not automatically validated |
-| Length | "Maximum 10 pages" | Length evaluation (`word_count_status`) |
-| Style/output | "Keep the paper concise; avoid padding" | Redundancy detection |
+| Length | "The paper must be 3 to 5 pages", "At least 1500 words" | The number limits the length of the paper. |
+| Sources | "Cite at least five sources", "Use at least five sources, three of which must be peer-reviewed", "Use only scholarly sources" | At least that many sources are looked for, and the cited ones are counted by their [kind](source-integrity.md#what-counts-as-scholarly-or-authoritative). |
+| Citing | "Include an APA 7 reference page", "Support factual claims with citations" | Kept if the paper cites a collected source. HowlWriter writes the reference list itself. |
+| Content | "Discuss both security risks and possible controls", "Compare at least two hash functions" | The words of the sentence have to be in the paper. |
+| Prohibition | "Do not invent exact technical identifiers", "Do not fabricate sources" | The identifiers and the citations have to be in the collected sources. |
+| Style | "Keep the paper concise; avoid padding" | The paper is searched for repetitions. |
+| Not checked | "Do not use Wikipedia", "Write in the third person", "Use 12-point Times New Roman", "Use sources from the last five years", "The introduction must be at least 200 words" | The report and the web page name the sentence, so that you can check it. It does not hold the paper back. |
+
+You can paste a paragraph with several rules, also into `topic`. A sentence limits the length or the sources only if all of its words belong to such a rule or if it begins like "Write a 5-7 page paper on ...". One about a part of the paper or about the topic says nothing about the whole. If a sentence also says something that is not checked, such as "3 to 5 pages, double-spaced", the report names it as checked only in part. In an outline, the style notes and the wishes for the ending are such rules. A claim, a required point, an example or a preserved passage is text for the paper, whatever it says.
+
+- **Which number counts.** The strictest among the sentences, `minimum_sources` and `maximum_sources`. `target_words`, or the range of `target_page_min` and `target_page_max`, is the aim, and the sentences limit it. If neither is set, the paper aims at what the outline or the sentences name, otherwise at 2,000 words. It needs four sources only if nothing names a number.
+- **Pages are an estimate** of `length_constraints.words_per_page` words each, 275 unless you change it. A paper may therefore miss the pages of a sentence by a tenth, and a sentence that names words counts before one that names pages.
+- **An assignment that excludes every paper is refused** before a model is called, for example `target_words: 2000` with "3 to 5 pages", or `maximum_sources: 3` with "at least five sources". The message quotes the sentence. "Write a 1,500-word essay" is no limit: with `target_words: 2000` the paper aims at 2,000 words, and the report warns about it.
 
 An optional `known_identifiers: [...]` field lists exact technical identifiers (CVE IDs, ATT&CK technique IDs, etc.) known to be legitimate for the assignment, so the identifier-grounding check accepts them even if no retrieved source happens to quote them verbatim.
 

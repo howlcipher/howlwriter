@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 from howlwriter.academic.length import resolve_length_bounds
+from howlwriter.academic.outline_bridge import spec_from_outline
 from howlwriter.academic.pipeline import run_academic_pipeline
 from howlwriter.academic.research import load_sources_file, save_sources_file
 from howlwriter.academic.spec import AssignmentSpec, load_assignment_spec
@@ -279,6 +280,9 @@ def run(args: argparse.Namespace) -> int:
     else:
         out_path = out_dir / safe_filename(spec.title, "md")
 
+    # The outline can set the length, too. The pipeline does the same, and twice gives the same.
+    if outline is not None:
+        spec = spec_from_outline(outline, base=spec)
     bounds = resolve_length_bounds(spec)
     lc = spec.length_constraints
 
@@ -288,6 +292,8 @@ def run(args: argparse.Namespace) -> int:
         if lc.max_pages is not None:
             print(f"  Maximum Pages: {lc.max_pages:g}")
     print(f"  Target Words:  {bounds.target_words} (range: {bounds.min_words}–{bounds.max_words})")
+    for text in bounds.stated:
+        print(f"                 The assignment says: \"{' '.join(text.split())}\"")
     if spec.requirements:
         print(f"  Required Criteria: {len(spec.requirements)}")
     print(f"  Style:         {spec.citation_style.upper()}")

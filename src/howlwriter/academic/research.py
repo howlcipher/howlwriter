@@ -16,6 +16,7 @@ from howlwriter.academic.research_diagnostics import (
     failure,
     success,
 )
+from howlwriter.academic.source_limits import resolve_source_limits
 from howlwriter.academic.spec import AssignmentSpec
 from howlwriter.domain.source import (
     ORIGIN_AUTOMATIC_RESEARCH,
@@ -399,7 +400,7 @@ class AcademicResearcher:
         first -- but the returned list still includes any additional collected
         sources so the report can be truthful about what was found.
         """
-        minimum_usable = spec.source_requirements.minimum_sources
+        minimum_usable = resolve_source_limits(spec).minimum
         if max_sources_total is None:
             # Give a small retrieval budget above the minimum so the result
             # is not arbitrarily capped at exactly the minimum.

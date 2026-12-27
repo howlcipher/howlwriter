@@ -122,6 +122,8 @@ class SourceAuthority(str, enum.Enum):
 
 An assignment with `scholarly_or_authoritative: true` accepts `PRIMARY_LAW`, `GOVERNMENT`, `STANDARD`, `SCHOLARLY` and `VENDOR_PRIMARY`. A paper that cites anything else is `NEEDS_REVIEW`, and the report names the source.
 
+A sentence of the assignment can ask for less or for more. "Credible", "reliable" and "authoritative" sources are the ones above. "Scholarly" and "academic" ones have to be `SCHOLARLY`, and "peer-reviewed" ones or journal articles also must not be preprints on arXiv. Whether a journal really reviews its articles is not checked.
+
 HowlWriter goes by the domain, then by the DOI, the publisher and the `source_type`. It knows a short list of domains and publishers, so a good source can be `UNKNOWN`. An `authority` in the sources file comes first:
 
 ```json
