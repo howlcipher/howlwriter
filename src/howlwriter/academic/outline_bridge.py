@@ -71,6 +71,21 @@ def _outline_topics(outline: Outline) -> list[str]:
     ]
 
 
+#: What stands in front of the author's own words in a requirement for the content of the paper.
+_PRESERVE, _CLAIM, _POINT, _EXAMPLE = _LABELS = (
+    "Reproduce this sentence EXACTLY, character for character, somewhere in the paper: ",
+    "Assert and support the author's claim: ", "Address: ", "Include the author's example: ")
+
+
+def author_content(requirement: str) -> str:
+    """The author's own words in a requirement that the outline added for the content, or "".
+
+    They are no rules: "The paper must be 5 pages" in an example says nothing about this paper. And the
+    paper has to contain them, but not the words "assert" and "support" in front of them.
+    """
+    return next((requirement[len(label):] for label in _LABELS if requirement.startswith(label)), "")
+
+
 def _requirements(outline: Outline) -> list[str]:
     """Author instructions the pipeline's requirement classifier can act on.
 
@@ -84,24 +99,19 @@ def _requirements(outline: Outline) -> list[str]:
     requirements: list[str] = []
     for node in outline.preserved():
         if node.text.strip():
-            requirements.append(
-                "Reproduce this sentence EXACTLY, character for character, "
-                f"somewhere in the paper: {node.text.strip()}"
-            )
+            requirements.append(_PRESERVE + node.text.strip())
     for node in outline.nodes_of(NodeKind.STYLE_NOTE, NodeKind.ENDING):
         if node.text.strip():
             requirements.append(node.text.strip())
     for node in outline.claims():
         if node.text.strip():
-            requirements.append(
-                f"Assert and support the author's claim: {node.text.strip()}"
-            )
+            requirements.append(_CLAIM + node.text.strip())
     for node in outline.nodes_of(NodeKind.REQUIRED_POINT):
         if node.text.strip():
-            requirements.append(f"Address: {node.text.strip()}")
+            requirements.append(_POINT + node.text.strip())
     for node in outline.nodes_of(NodeKind.EXAMPLE, NodeKind.EXPERIENCE):
         if node.text.strip():
-            requirements.append(f"Include the author's example: {node.text.strip()}")
+            requirements.append(_EXAMPLE + node.text.strip())
     return requirements
 
 
@@ -122,7 +132,7 @@ def spec_from_outline(
     spec.topic = spec.topic or outline.topic or outline.title
     spec.type = spec.type or "academic"
 
-    if outline.target_words and (base is None or not base.target_words):
+    if outline.target_words and not spec.target_words:
         spec.target_words = outline.target_words
     if outline.max_words:
         constraints = spec.length_constraints or LengthConstraints()

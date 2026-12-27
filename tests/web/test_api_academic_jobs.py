@@ -49,6 +49,21 @@ def test_a_part_of_an_assignment_that_would_not_be_followed_is_refused(action, m
     assert problem["loc"][2] in more
 
 
+@pytest.mark.parametrize("rule, problem", [
+    ("At least 3000 words", "its length is set to 500 words"),
+    ("Use no more than two sources", "at least 3 sources and allows at most 2"),
+])
+def test_an_assignment_that_excludes_every_paper_is_refused_before_a_job_starts(rule, problem):
+    spec = {"topic": "Tides", "target_words": 500, "requirements": [rule],
+            "source_requirements": {"minimum_sources": 3}}
+
+    checked = client.post("/api/academic/validate", json={"spec": spec}).json()
+    refused = client.post("/api/academic/generate", json={"spec": spec})
+
+    assert not checked["valid"] and problem in checked["errors"][0] and rule in checked["errors"][0]
+    assert refused.status_code == 400 and problem in refused.json()["detail"]
+
+
 def generated_paper() -> dict:
     """The result of a job in deterministic mode, for test speed & isolation."""
     spec_data = {
@@ -63,7 +78,7 @@ def generated_paper() -> dict:
             "scholarly_or_authoritative": True,
             "allowed_types": [],
         },
-        "requirements": ["Requirement 1"],
+        "requirements": ["Requirement 1", "Do not use Wikipedia"],
         "outline": ["Section 1", "Section 2"],
     }
     res = client.post(
@@ -125,3 +140,5 @@ def test_the_page_gets_the_reasons_of_the_report_and_what_else_is_worth_knowing(
         reason for reason in listed if reason["severity"] != "info"] != []
     notes = {note["title"]: note["findings"] for note in listed if note["severity"] == "info"}
     assert notes["Warnings from the run"] == [warning]
+    assert notes["HowlWriter does not check these rules of the assignment, or only in part"] == [
+        "Do not use Wikipedia"]

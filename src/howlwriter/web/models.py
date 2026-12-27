@@ -159,7 +159,7 @@ class HowlPipelineResponse(BaseModel):
 
 # Academic Assignment Models
 class SourceRequirementsDto(BaseModel, extra="forbid"):
-    minimum_sources: int = 4
+    minimum_sources: Optional[int] = None
     maximum_sources: Optional[int] = None
     prefer_primary_sources: bool = False
     scholarly_or_authoritative: bool = False
@@ -172,7 +172,7 @@ class AssignmentSpecDto(BaseModel, extra="forbid"):
     title: str = ""
     topic: str = ""
     type: str = "academic"
-    target_words: int = 2000
+    target_words: Optional[int] = None
     word_tolerance_percent: float = 10.0
     citation_style: str = "apa7"
     source_requirements: SourceRequirementsDto = Field(default_factory=SourceRequirementsDto)

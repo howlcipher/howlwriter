@@ -3,6 +3,8 @@
 from datetime import date
 import json
 
+import pytest
+
 from howlwriter.academic.pipeline import run_academic_pipeline
 from howlwriter.academic.spec import AssignmentSpec
 from howlwriter.cli.main import main
@@ -378,3 +380,27 @@ source_requirements:
     assert report_data["status"] in {"READY", "NEEDS_REVIEW", "BLOCKED"}
     assert "citation_warning_messages" in report_data
     assert "unmatched_in_text_citations" in report_data
+
+
+@pytest.mark.parametrize("length, expected", [
+    ("target_words: 300", "300 (range: 270–330)"),
+    ("target_words: 300\nmax_words: 310", "300 (range: 270–310)"),
+    ("max_words: 400", "360 (range: 324–396)"),
+    ("nodes: [{kind: style_note, text: At most 400 words}]", "360 (range: 324–396)"),
+    ("", "2000 (range: 1800–2200)"),
+])
+def test_a_paper_from_an_outline_alone_has_its_length(tmp_path, monkeypatch, capsys, length, expected):
+    """It aimed at 2,000 words, whatever the outline said."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "outline.yaml").write_text(f"topic: Restores\n{length}\n")
+    sources = [{"id": "S1", "title": "Restores in practice", "doi": "10.5555/restores"}] * 4
+    (tmp_path / "sources.json").write_text(json.dumps(sources))
+
+    main(["paper", "--outline", "outline.yaml", "--sources", "sources.json", "--deterministic",
+          "--save-artifacts"])
+
+    shown = capsys.readouterr().out
+    assert f"  Target Words:  {expected}\n" in shown
+    [report] = map(json.loads, (path.read_text() for path in tmp_path.rglob("*.report.json")))
+    assert f"{report['target_words']} (range: {report['min_words']}–{report['max_words']})" == expected
+    assert ('The assignment says: "At most 400 words"' in shown) == ("style_note" in length)

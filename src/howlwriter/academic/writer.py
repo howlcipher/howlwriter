@@ -246,7 +246,7 @@ warnings: []
             context={
                 "topic": spec.topic,
                 "title": spec.title,
-                "target_words": spec.target_words,
+                "target_words": bounds.target_words,
                 "mode": WritingMode.ACADEMIC.value,
                 "run_id": run_id,
             },
@@ -381,7 +381,7 @@ warnings: []
             context={
                 "topic": spec.topic,
                 "title": spec.title,
-                "target_words": spec.target_words,
+                "target_words": bounds.target_words,
                 "correction": direction,
                 "run_id": run_id,
             },

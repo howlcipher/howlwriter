@@ -248,3 +248,126 @@ def test_what_an_assignment_allows_is_ready(model, given):
     report = paper(model, **given)
 
     assert (report.status, report.reasons) == ("READY", [])
+
+
+def rule(sentence, **more):
+    return {"requirements": [sentence], **more}
+
+
+ARXIV = {"url": "https://arxiv.org/abs/2401.1", "source_type": SourceType.WEBSITE}
+TWO = {"text": "A plan that nobody tried out is a guess (Kim, 2024; Lee, 2024).",
+       "more": [Source("S002", "Tapes", ["Kim, Bo"], publication_date=date(2024, 1, 1), doi="10.5555/tapes")]}
+
+
+@pytest.mark.parametrize("given, title, findings", [
+    (rule("Cite at least five sources"), "Too few sources are cited",
+     ["Cited: 1. Required: 5. Collected: 1.",
+      'The assignment says: "Cite at least five sources" (cited: 1)']),
+    (rule("Use at least one peer-reviewed source", about=ARXIV),
+     "The sources may not be what the assignment asks for",
+     ["(cited and peer-reviewed: 0)", "Restores in practice: HowlWriter takes it for a preprint."]),
+    (rule("Use only scholarly sources", about={"source_type": SourceType.NEWS_ARTICLE}),
+     "The sources may not be what the assignment asks for",
+     ['"Use only scholarly sources"', "Restores in practice: HowlWriter takes it for a news article."]),
+    (rule("Include at least 3 in-text citations"), "The sources may not be what the assignment asks for",
+     ["(citations in the text: 1)"]),
+    (rule("Use no more than one source", **TWO), "The sources may not be what the assignment asks for",
+     ["(cited: 2)"]),
+    (rule("Write 5 to 20 words with at least 2 sources"), "Too few sources are cited", ["(cited: 1)"]),
+    (rule("At least 14 words", target_words=16), "The length is outside the limits",
+     ["below the minimum allowed (14 words", 'About the length the assignment says: "At least 14 words"']),
+    (rule("Write at most 8 words", target_words=8), "The length is outside the limits",
+     ["exceeds the hard maximum (8 words", '"Write at most 8 words"']),
+    (rule("Include an APA 7 reference page", text="A plan that nobody tried out is a guess.",
+          source_requirements={"minimum_sources": 0}),
+     "Requirements are not covered", ["Include an APA 7 reference page"]),
+])
+def test_a_rule_in_a_sentence_holds_a_paper_back_that_breaks_it(model, given, title, findings):
+    """All of these papers were READY, or held back by a rule that they kept."""
+    report = paper(model, **given)
+
+    [reason] = report.reasons
+    assert (report.status, reason.title) == ("NEEDS_REVIEW", title)
+    said = " | ".join(reason.findings)
+    assert [finding for finding in findings if finding not in said] == [], said
+
+
+KEPT = {
+    "Citation Rules": ["Include an APA 7 reference page", "Support factual claims with citations"],
+    "Source Requirements": ["Cite at least one source", "Use only peer-reviewed sources"],
+    "Length Requirements": ["The paper must be 10 to 20 words", "At least 5 words and 1 source"],
+    "Prohibitions": ["Do not fabricate sources"],
+}
+
+
+@pytest.mark.parametrize("label", KEPT)
+def test_a_paper_that_keeps_the_rules_is_ready_and_the_report_counts_them(model, label):
+    """No paper could keep "Include an APA 7 reference page", because its text does not use these words."""
+    report = paper(model, requirements=KEPT[label])
+
+    assert (report.status, report.reasons, report.unchecked_requirements) == ("READY", [], [])
+    count = len(KEPT[label])
+    assert f"  {label + ':':<21}{count}/{count} passed" in report.render_text()
+
+
+def test_the_report_counts_a_broken_rule_as_broken(model):
+    shown = paper(model, requirements=[
+        "Cite at least five sources", "Use only peer-reviewed sources", "Include at least 5 citations",
+        "Write 5 to 20 words", "Write 5 to 20 words with at least 2 sources"]).render_text()
+
+    assert "Source Requirements: 1/3 passed" in shown and "Length Requirements: 1/2 passed" in shown
+    assert "Minimum Required:    5" in shown
+
+
+def test_rules_that_nothing_checks_are_named_and_hold_nothing_back(model):
+    rules = ["Do not use Wikipedia", "The introduction must be at least 200 words",
+             "Use 12-point Times New Roman", "Write in the third person"]
+    report = paper(model, requirements=rules)
+
+    assert (report.status, report.reasons, report.unchecked_requirements) == ("READY", [], rules)
+    assert [f"\n  - {text}\n" in report.render_text() for text in rules] == [True] * 4
+
+
+def test_a_limit_that_only_the_outline_names_is_kept_or_refused(model):
+    def outline(note):
+        nodes = [{"kind": "style_note", "text": note}]
+        return {"outline": load_outline({"topic": "Restores", "nodes": nodes})}
+
+    [reason] = paper(model, options=outline("Cite at least two sources")).reasons
+    assert reason.title == "Too few sources are cited"
+    with pytest.raises(ValueError, match='invalid assignment spec: the assignment says "At most 5 words"'):
+        paper(model, options=outline("At most 5 words"))
+
+
+def test_the_report_warns_if_the_paper_aims_at_another_length_than_the_assignment_names(model):
+    report = paper(model, requirements=["Write a 1500-word essay on restores", "At most 20 words"])
+
+    assert (report.status, report.reasons) == ("READY", [])
+    assert report.warnings == [
+        'The assignment says "Write a 1500-word essay on restores", but its settings or another sentence set '
+        "the length to 11 words."]
+    assert "Length Requirements: 1/2 passed" in report.render_text()
+
+
+def test_rules_in_the_topic_hold_a_paper_back_too(model):
+    report = paper(model, topic="Explain why restores fail. Cite at least five sources.")
+
+    [reason] = report.reasons
+    assert reason.findings == ["Cited: 1. Required: 5. Collected: 1.",
+                               'The assignment says: "Cite at least five sources." (cited: 1)']
+
+
+@pytest.mark.parametrize("kind", ["claim", "required_point", "example", "preserve"])
+@pytest.mark.parametrize("text, title", [
+    ("A plan that nobody tried out is a guess", None), ("Tapes tear", "Requirements are not covered")])
+def test_the_paper_covers_a_text_of_the_outline_that_it_contains(model, kind, text, title):
+    """The words in front of it, such as "Assert and support the author's claim", were looked for as well."""
+    outline = load_outline({"topic": "Restores", "nodes": [{"kind": kind, "text": text}]})
+
+    if kind == "preserve" and title:
+        with pytest.raises(RuntimeError, match="verbatim-preserve"):
+            paper(model, options={"outline": outline})
+        return
+    reasons = paper(model, options={"outline": outline}).reasons
+    assert [reason.title for reason in reasons if reason.title == "Requirements are not covered"] == (
+        [title] if title else [])

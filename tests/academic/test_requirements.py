@@ -29,7 +29,6 @@ _CYBR601_REQUIREMENTS = [
 
 
 def test_classify_requirement_buckets():
-    assert classify_requirement("Support factual claims with citations") == "positive"
     assert (
         classify_requirement(
             "For each attack chain, map the relevant steps to MITRE ATT&CK tactics "

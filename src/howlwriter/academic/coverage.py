@@ -19,11 +19,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import re
 
+from howlwriter.academic.outline_bridge import author_content
 from howlwriter.domain.document import Document
 from howlwriter.domain.serialization import DataClassSerializationMixin
 
 _CONTENT_WORD_RE = re.compile(r"\b\w{4,}\b")
 _DEFAULT_OVERLAP_THRESHOLD = 0.6
+#: "Discuss at least three causes": the text has to have the causes, and does not have to count them.
+_HOW_MANY = frozenset("least most exactly three four five seven eight nine".split())
 
 
 @dataclass
@@ -70,7 +73,7 @@ def check_requirements_coverage(
     results: list[RequirementResult] = []
     present_count = 0
     for requirement in requirements:
-        req_words = _content_words(requirement)
+        req_words = _content_words(author_content(requirement) or requirement) - _HOW_MANY
         if not req_words:
             # A requirement with no meaningful content words (e.g. pure
             # punctuation) cannot be meaningfully checked; treat it as

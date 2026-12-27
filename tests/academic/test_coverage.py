@@ -24,6 +24,15 @@ detection for unusual API calls tied to the compromised credentials.
     assert result.requirement_results[0].status == "PASS"
 
 
+def test_the_text_does_not_have_to_say_how_many():
+    """"At least" made the sentence a rule for the length, and nothing looked for its topic."""
+    doc = Document.parse("Tapes tear, disks wear out and rooms flood: common causes of data loss.")
+    covered, missing = check_requirements_coverage(doc, [
+        "Discuss at least three common causes", "Discuss at least three cheap repairs"]).requirement_results
+
+    assert (covered.status, missing.status) == ("PASS", "FAIL")
+
+
 def test_requirement_flagged_when_absent():
     doc_text = """# Attack Chain Analysis
 

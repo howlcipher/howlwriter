@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 import math
 from typing import TYPE_CHECKING
 
+from howlwriter.academic.stated_rules import StatedLimit, limits_of
 from howlwriter.domain.markdown import (
     count_body_words as count_body_words,
     extract_body_text as extract_body_text,
@@ -30,6 +32,10 @@ if TYPE_CHECKING:
     from howlwriter.academic.spec import AssignmentSpec
 
 DEFAULT_WORDS_PER_PAGE = 275.0
+#: What a paper aims at when neither the assignment nor the outline says anything about its length.
+DEFAULT_TARGET_WORDS = 2000
+#: Pages are an estimate, so a paper may miss the pages that a sentence of the assignment names by this much.
+_PAGE_MARGIN = 0.1
 
 
 def calculate_word_tolerance(
@@ -97,61 +103,99 @@ class ResolvedLengthBounds(DataClassSerializationMixin):
     max_words: int
     hard_max_words: int | None = None
     source: str = "words"  # "words" | "pages"
+    #: The sentences of the assignment that were read as a limit.
+    stated: list[str] = field(default_factory=list)
+    #: Why no paper can have the length that is asked for, or "".
+    contradiction: str = ""
+    #: The sentences that name a length at which the paper does not aim.
+    other_aims: list[str] = field(default_factory=list)
 
 
 def resolve_length_bounds(spec: "AssignmentSpec") -> ResolvedLengthBounds:
-    """Resolves the effective length bounds for an assignment spec.
+    """How long the paper should be: the one place that decides it.
 
-    Behavior is fully backward compatible: an assignment with no
-    length_constraints set produces bounds identical to calling
-    calculate_word_tolerance(spec.target_words, spec.word_tolerance_percent)
-    directly. When length_constraints.target_page_min/target_page_max are both
-    set, the soft target/min/max are derived from pages instead of
-    target_words/word_tolerance_percent. Regardless of source, an explicit
-    max_words and/or max_pages always clamps max_words down as a hard
-    ceiling -- even below the soft-tolerance max -- since the point of a hard
-    ceiling is that it must never be exceeded by aiming for a looser range.
+    The length that the author sets, as `target_page_min` and `target_page_max` or as `target_words`, is the
+    aim. `max_words`, `max_pages` and the sentences of the assignment ("3 to 5 pages", "at least 1500 words")
+    limit it. If no length is set, the paper aims at the length that a sentence names, a little above a
+    minimum, or at DEFAULT_TARGET_WORDS, and at what the limits allow if that is something else.
+
+    Where the set length and the limits exclude each other, or two sentences name different lengths and
+    none is set, `contradiction` says so, and validate_assignment_spec refuses the assignment before a model
+    is called. "Write a 1500-word essay" is no limit: a length that is set counts instead, and `other_aims`
+    has the sentence.
     """
     lc = spec.length_constraints
     words_per_page = lc.words_per_page or DEFAULT_WORDS_PER_PAGE
+    stated = [limit for limit in limits_of(spec) if limit.unit in ("words", "pages")]
 
+    def in_words(number_of: Callable[[StatedLimit], float | None]) -> tuple[dict[str, float], float]:
+        """The numbers by their sentence, and how far off they may be. Words count before the pages."""
+        for unit, factor, margin in (("words", 1.0, 0.0), ("pages", words_per_page, _PAGE_MARGIN)):
+            if found := {limit.text: number * factor for limit in stated
+                         if limit.unit == unit and (number := number_of(limit)) is not None}:
+                return found, margin
+        return {}, 0.0
+
+    aims, aim_margin = in_words(lambda limit: limit.low if limit.is_aim else None)
+    lows, low_margin = in_words(lambda limit: None if limit.is_aim else limit.low)
+    highs, high_margin = in_words(lambda limit: limit.high)
+    low, ceiling = max(lows.values(), default=0), min(highs.values(), default=math.inf)
+    floor = round(low * (1 - low_margin))
+    stated_max = math.inf if ceiling == math.inf else round(ceiling * (1 + high_margin))
+    hard = min(
+        math.inf if lc.max_words is None else lc.max_words,
+        math.inf if lc.max_pages is None else pages_to_words(lc.max_pages, words_per_page), stated_max)
+
+    source = "words"
     if lc.target_page_min is not None and lc.target_page_max is not None:
         source = "pages"
         min_words = pages_to_words(lc.target_page_min, words_per_page)
-        soft_max_words = pages_to_words(lc.target_page_max, words_per_page)
+        max_words = pages_to_words(lc.target_page_max, words_per_page)
         # Aim near the lower-middle of the requested range, not its midpoint
         # and never its maximum -- a requested 6-9 page range should be
         # planned around ~7-8 pages, not padded toward 9.
-        target_words = min_words + round((soft_max_words - min_words) * 0.4)
+        target_words = min_words + round((max_words - min_words) * 0.4)
     else:
-        source = "words"
-        min_words, soft_max_words = calculate_word_tolerance(
-            spec.target_words, spec.word_tolerance_percent
-        )
-        target_words = spec.target_words
+        target_words = spec.target_words or round(next(iter(aims.values()), DEFAULT_TARGET_WORDS))
+        ceiling = min(ceiling, hard)
+        is_range = 0 < floor <= ceiling < math.inf
+        if not spec.target_words and (floor and not aims or not floor <= target_words <= ceiling):
+            between = low + (ceiling - low) * 0.4 if is_range else low * 1.1 or ceiling * 0.9
+            target_words = round(min(between, ceiling))
+        min_words, max_words = calculate_word_tolerance(target_words, spec.word_tolerance_percent)
+        if not spec.target_words and is_range:
+            min_words, max_words = floor, round(ceiling)
 
-    hard_max_candidates: list[int] = []
-    if lc.max_words is not None:
-        hard_max_candidates.append(lc.max_words)
-    if lc.max_pages is not None:
-        hard_max_candidates.append(pages_to_words(lc.max_pages, words_per_page))
-    hard_max_words = min(hard_max_candidates) if hard_max_candidates else None
-
-    max_words = soft_max_words
-    if hard_max_words is not None:
-        max_words = min(max_words, hard_max_words)
-        target_words = min(target_words, max_words)
-        # min_words is intentionally NOT clamped down to max_words here: if
-        # the hard ceiling is tighter than the soft-range minimum, that is a
-        # genuine contradiction in the assignment spec (validate_assignment_spec
-        # surfaces it as an error) rather than something to silently resolve.
+    about = max(spec.word_tolerance_percent, 10) / 100 + aim_margin
+    other_aims = [text for text, aim in aims.items() if abs(target_words - aim) > aim * about]
+    min_words, max_words = max(min_words, floor), min(max_words, hard)
+    contradiction = ""
+    if floor > hard or not floor <= target_words <= stated_max:
+        said = " and ".join(f'"{text}"' for text in dict.fromkeys(limit.text for limit in stated))
+        contradiction = f"the assignment says {said}, but " + (
+            f"allows at most {hard} words" if floor > hard else f"its length is set to {target_words} words")
+        contradiction += ". Change one of them" + (
+            f", or length_constraints.words_per_page if a page does not have {words_per_page:g} words"
+            if any(limit.unit == "pages" for limit in stated) else "")
+    elif source == "words" and not spec.target_words and any(
+            abs(aim - other) > other * about for aim in aims.values() for other in aims.values()):
+        said = " and ".join(f'"{text}"' for text in aims)
+        contradiction = (
+            f"the assignment names different lengths: {said}. Set target_words to the one that counts")
+    elif min_words > max_words:
+        contradiction = (
+            "length_constraints produce a contradictory range: the resolved minimum "
+            f"({min_words} words) exceeds the resolved maximum ({max_words} words).")
 
     return ResolvedLengthBounds(
-        target_words=target_words,
+        target_words=min(target_words, max_words),
         min_words=min_words,
         max_words=max_words,
-        hard_max_words=hard_max_words,
+        hard_max_words=None if hard == math.inf else hard,
         source=source,
+        stated=list(dict.fromkeys(limit.text for limit in stated)),
+        contradiction=contradiction,
+        other_aims=other_aims,
     )
 
 

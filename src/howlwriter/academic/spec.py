@@ -28,7 +28,8 @@ def title_from_topic(topic: str) -> str:
 
 @dataclass
 class SourceRequirements(DataClassSerializationMixin):
-    minimum_sources: int = 4
+    #: None if the assignment does not say: resolve_source_limits then decides.
+    minimum_sources: int | None = None
     maximum_sources: int | None = None
     #: The writer is told to cite the original rather than a report about it.
     prefer_primary_sources: bool = False
@@ -138,7 +139,8 @@ class AssignmentSpec(DataClassSerializationMixin):
     # Posts being answered (peer replies). Each entry: {"author": str, "label": str, "text": str}.
     # Treated as untrusted reference data: fenced in prompts and checked for embedded instructions.
     peer_posts: list[dict[str, Any]] = field(default_factory=list)
-    target_words: int = 2000
+    #: None if the assignment does not say: resolve_length_bounds then decides.
+    target_words: int | None = None
     word_tolerance_percent: float = 10.0
     citation_style: str = "apa7"
     source_requirements: SourceRequirements = field(default_factory=SourceRequirements)
@@ -189,6 +191,15 @@ class AssignmentSpec(DataClassSerializationMixin):
         return "" if shortened else self.title
 
 
+def contradictions(spec: AssignmentSpec) -> list[str]:
+    """Lengths and numbers of sources that no paper can have, because parts of the assignment exclude them."""
+    from howlwriter.academic.length import resolve_length_bounds
+    from howlwriter.academic.source_limits import resolve_source_limits
+
+    found = resolve_length_bounds(spec).contradiction, resolve_source_limits(spec).contradiction
+    return [contradiction for contradiction in found if contradiction]
+
+
 def validate_assignment_spec(spec: AssignmentSpec) -> list[str]:
     """Validates an AssignmentSpec and returns a list of error messages (empty if valid)."""
     errors: list[str] = []
@@ -196,7 +207,7 @@ def validate_assignment_spec(spec: AssignmentSpec) -> list[str]:
     if not spec.title and not spec.topic:
         errors.append("Assignment specification must include a title or topic.")
 
-    if spec.target_words <= 0:
+    if spec.target_words is not None and spec.target_words <= 0:
         errors.append(
             f"target_words must be a positive integer, got {spec.target_words}."
         )
@@ -223,21 +234,13 @@ def validate_assignment_spec(spec: AssignmentSpec) -> list[str]:
                 )
 
     sr = spec.source_requirements
-    if sr.minimum_sources < 0:
+    if sr.minimum_sources is not None and sr.minimum_sources < 0:
         errors.append(
             f"minimum_sources must be non-negative, got {sr.minimum_sources}."
         )
     if sr.maximum_sources is not None and sr.maximum_sources < 0:
         errors.append(
             f"maximum_sources must be non-negative or null, got {sr.maximum_sources}."
-        )
-    if (
-        sr.maximum_sources is not None
-        and sr.minimum_sources > sr.maximum_sources
-    ):
-        errors.append(
-            f"minimum_sources ({sr.minimum_sources}) cannot exceed maximum_sources "
-            f"({sr.maximum_sources})."
         )
 
     lc = spec.length_constraints
@@ -287,17 +290,7 @@ def validate_assignment_spec(spec: AssignmentSpec) -> list[str]:
         errors.append("formatting.title_page must be a mapping of title-page fields to text.")
 
     if not errors:
-        # Cross-check that the hard ceiling doesn't conflict with the
-        # requested soft target range (e.g. a max_words tighter than the
-        # words a page-derived target_page_min would already require).
-        from howlwriter.academic.length import resolve_length_bounds
-
-        bounds = resolve_length_bounds(spec)
-        if bounds.min_words > bounds.max_words:
-            errors.append(
-                "length_constraints produce a contradictory range: the resolved minimum "
-                f"({bounds.min_words} words) exceeds the resolved maximum ({bounds.max_words} words)."
-            )
+        errors += contradictions(spec)
 
     # Validate output specification if provided
     if spec.output and spec.output.local:

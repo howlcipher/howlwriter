@@ -251,7 +251,7 @@ def start_generate_paper(req: GeneratePaperRequest) -> JobResponse:
                 ReviewReasonDto(category=category, title=title, findings=list(findings), severity="info"))
 
         actual_words = res.report.actual_body_words or 0
-        target_words = res.report.target_words or res.spec.target_words
+        target_words = res.report.target_words or 0
         if res.report.word_count_status in ("TOO_LONG", "TARGET_MISS"):
             note("WORD_COUNT", "The paper is longer than asked for",
                  f"{actual_words} words, with a target of {target_words}.")
@@ -265,12 +265,15 @@ def start_generate_paper(req: GeneratePaperRequest) -> JobResponse:
             note("SEMANTIC_REVIEW", "Remarks of the reviews", *remarks)
         if formatting := [warning for warning in citation_warnings if "does not resolve" not in warning]:
             note("CITATIONS", "Details of the reference list", *formatting)
+        if unchecked := res.report.unchecked_requirements:
+            note("OTHER", "HowlWriter does not check these rules of the assignment, or only in part",
+                 *unchecked)
         # What the models noticed: a missing source, a contradiction, a rejected edit
         if res.report.warnings:
             note("OTHER", "Warnings from the run", *res.report.warnings)
 
         cited = len(res.citation_analysis.used_sources)
-        required = res.spec.source_requirements.minimum_sources
+        required = res.report.sources_required or 0
         result_dto = AcademicResultDto(
             paper_text=res.final_document.text,
             title=res.spec.title,

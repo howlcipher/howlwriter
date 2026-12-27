@@ -39,12 +39,15 @@ from howlwriter.academic.requirements import (
     apply_identifier_specificity_overrides,
     classify_requirements,
     is_identifier_fabrication_prohibition,
+    is_source_fabrication_prohibition,
 )
+from howlwriter.academic.source_limits import broken_source_rule, resolve_source_limits
+from howlwriter.academic.stated_rules import rules_of
 from howlwriter.academic.materials_intake import apply_materials, resolve_materials_dir
 from howlwriter.academic.research import AcademicResearcher
 from howlwriter.academic.research_diagnostics import summarize as summarize_research
 from howlwriter.academic.ai_disclosure import build_ai_use_statement
-from howlwriter.academic.spec import AssignmentSpec, FormattingSpec, load_assignment_spec
+from howlwriter.academic.spec import AssignmentSpec, FormattingSpec, contradictions, load_assignment_spec
 from howlwriter.domain.claim import VerificationStatus
 from howlwriter.domain.generation_provenance import (
     GenerationProvenance,
@@ -105,7 +108,7 @@ from howlwriter.citations.verification import (
 from howlwriter.domain.genres import check_genre_conformance, parse_genre
 from howlwriter.replies.grounding import GroundingState, SourcePost, check_reply
 from howlwriter.replies.untrusted import scan_untrusted
-from howlwriter.research.authority import without_authority
+from howlwriter.research.authority import SCHOLARLY_OR_AUTHORITATIVE, sources_of_another_kind
 from howlwriter.review.leakage import detect_leakage
 from howlwriter.redpen.critic import RedPenEngine, RedPenFinding
 from howlwriter.review.meaning import (
@@ -365,6 +368,9 @@ def _run_academic_pipeline(
         exclude=materials_exclude,
     )
     spec = materials_intake.spec
+    # The outline and the material can add sentences that were not there when the assignment was read.
+    if errors := contradictions(spec):
+        raise ValueError(f"invalid assignment spec: {'; '.join(errors)}")
     existing_sources = materials_intake.sources
     material_scan = materials_intake.scan
     if material_scan is not None:
@@ -388,7 +394,7 @@ def _run_academic_pipeline(
                 profile=profile,
                 mode=WritingMode.ACADEMIC,
                 outline=outline,
-                target_words=spec.target_words,
+                target_words=resolve_length_bounds(spec).target_words,
                 input_text=spec.topic,
                 seed=seed,
                 freedom=provenance.generation_freedom,
@@ -399,8 +405,8 @@ def _run_academic_pipeline(
     _notify("validate", "DONE", "Assignment Validated", {
         "title": spec.title,
         "topic": spec.topic,
-        "target_words": spec.target_words,
-        "minimum_sources": spec.source_requirements.minimum_sources,
+        "target_words": resolve_length_bounds(spec).target_words,
+        "minimum_sources": resolve_source_limits(spec).minimum,
     })
 
     bridge = get_howlplane_bridge()
@@ -505,6 +511,9 @@ def _run_academic_pipeline(
     # 3. WORD COUNT & BOUNDED LENGTH CORRECTION
     _notify("length_check", "RUNNING", "Word Count & Length Check")
     bounds = resolve_length_bounds(spec)
+    provenance.warnings.extend(
+        f'The assignment says "{text}", but its settings or another sentence set the length to '
+        f"{bounds.target_words} words." for text in bounds.other_aims)
     actual_words = count_body_words(draft_doc.text)
     min_words, max_words = bounds.min_words, bounds.max_words
     wc_status, wc_reason = evaluate_word_count_bounds(
@@ -578,7 +587,7 @@ def _run_academic_pipeline(
     # different validators instead of all being scored by word overlap).
     grounding_texts = [s.retrieved_text or "" for s in sources]
     grounding_texts.extend([spec.topic, *spec.requirements, *spec.known_identifiers])
-    req_buckets = classify_requirements(spec.requirements)
+    req_buckets = classify_requirements(rules_of(spec))
 
     # 4b. MINIMUM-SUFFICIENT-COVERAGE CHECK (positive requirements only --
     # prohibition/length/style requirements are scored by their own
@@ -916,22 +925,31 @@ def _run_academic_pipeline(
         reasons.append(Reason(category, title, list(dict.fromkeys(findings)), severity))
 
     if wc_status in ("TOO_SHORT", "HARD_LIMIT_FAILURE"):
-        hold("WORD_COUNT", "The length is outside the limits", [wc_reason])
+        hold("WORD_COUNT", "The length is outside the limits",
+             [wc_reason, *(f'About the length the assignment says: "{text}"' for text in bounds.stated)])
     if outline_res.status != "PASS":
         hold("OUTLINE", "Topics of the outline are missing",
              [topic.topic for topic in outline_res.topic_results if topic.status != "PASS"])
-    if coverage_res.status != "PASS":
+    cites = bool(citation_analysis.used_sources)
+    if coverage_res.status != "PASS" or req_buckets.citation and not cites:
         hold("OUTLINE", "Requirements are not covered",
-             [item.requirement for item in coverage_res.requirement_results if item.status != "PASS"])
+             [item.requirement for item in coverage_res.requirement_results if item.status != "PASS"]
+             + ([] if cites else req_buckets.citation))
     if authorship_coverage is not None and authorship_coverage.status == "FAIL":
         hold("OUTLINE", "The text does not follow the outline", authorship_coverage.problems)
-    cited, minimum = len(citation_analysis.used_sources), spec.source_requirements.minimum_sources
+    cited, minimum = len(citation_analysis.used_sources), resolve_source_limits(spec).minimum
+    in_text = citation_analysis.in_text_citation_count
+    broken_rules = {text: broken_source_rule(text, citation_analysis.used_sources, in_text)
+                    for text in [*req_buckets.sources, *req_buckets.length]}
+    broken_lines = [line for lines in broken_rules.values() for line in lines]
     if cited < minimum:
         hold("RESEARCH_SUFFICIENCY", "Too few sources are cited",
-             [f"Cited: {cited}. Required: {minimum}. Collected: {len(sources)}."], "critical")
+             [f"Cited: {cited}. Required: {minimum}. Collected: {len(sources)}.", *broken_lines], "critical")
+    elif broken_lines:
+        hold("RESEARCH_SUFFICIENCY", "The sources may not be what the assignment asks for", broken_lines)
     if spec.source_requirements.scholarly_or_authoritative:
-        if doubts := without_authority(citation_analysis.used_sources):
-            hold("RESEARCH_SUFFICIENCY", "Cited sources may not be scholarly or authoritative", doubts)
+        if doubts := sources_of_another_kind(citation_analysis.used_sources, SCHOLARLY_OR_AUTHORITATIVE):
+            hold("RESEARCH_SUFFICIENCY", f"Cited sources may not be {SCHOLARLY_OR_AUTHORITATIVE}", doubts)
     # An in-text citation that resolves to no collected source is either
     # fabricated or orphaned. Either way the paper is not ready.
     unmatched = citation_analysis.unmatched_in_text_citations
@@ -1016,28 +1034,28 @@ def _run_academic_pipeline(
         "total_duration": total_duration,
     })
 
-    # 10b. REQUIREMENT-BUCKET OBSERVABILITY (prohibition/length/style) --
-    # report-only signals, not additional NEEDS_REVIEW gates: the identifier-
-    # fabrication prohibition sub-type already gates readiness above via
-    # identifier_warnings, unchanged.
-    identifier_prohibitions = [
-        r for r in req_buckets.prohibition if is_identifier_fabrication_prohibition(r)
-    ]
-    other_prohibitions = [
-        r for r in req_buckets.prohibition if r not in identifier_prohibitions
-    ]
-
-    prohibition_requirements_count = len(identifier_prohibitions) or None
+    # 10b. REQUIREMENT-BUCKET OBSERVABILITY: how many rules of each kind are kept, and which ones
+    # nothing checks. These are figures, not further gates: what holds the paper back is in `reasons`.
+    prohibitions = {
+        rule: verif_summary.identifier_warnings if is_identifier_fabrication_prohibition(rule) else unmatched
+        for rule in req_buckets.prohibition
+        if is_identifier_fabrication_prohibition(rule) or is_source_fabrication_prohibition(rule)}
+    prohibition_requirements_count = len(prohibitions) or None
     prohibition_requirements_passed = (
-        (0 if verif_summary.identifier_warnings else len(identifier_prohibitions))
-        if identifier_prohibitions
-        else None
-    )
-    other_prohibition_requirements_count = len(other_prohibitions) or None
+        sum(not found for found in prohibitions.values()) if prohibitions else None)
+    unchecked_requirements = [
+        *(rule for rule in req_buckets.prohibition if rule not in prohibitions), *req_buckets.unchecked]
+    source_requirements_count = len(req_buckets.sources) or None
+    source_requirements_passed = (
+        sum(not broken_rules[rule] for rule in req_buckets.sources) if req_buckets.sources else None)
+    citation_requirements_count = len(req_buckets.citation) or None
+    citation_requirements_passed = (
+        len(req_buckets.citation) if cites and not unmatched else 0) if req_buckets.citation else None
 
     length_requirement_items_count = len(req_buckets.length) or None
     length_requirement_items_passed = (
-        (len(req_buckets.length) if wc_status in ("PASS", "TARGET_MISS") else 0)
+        sum(wc_status in ("PASS", "TARGET_MISS") and rule not in bounds.other_aims and not broken_rules[rule]
+            for rule in req_buckets.length)
         if req_buckets.length
         else None
     )
@@ -1097,7 +1115,11 @@ def _run_academic_pipeline(
         requirements_coverage_status=coverage_res.status,
         prohibition_requirements_count=prohibition_requirements_count,
         prohibition_requirements_passed=prohibition_requirements_passed,
-        other_prohibition_requirements_count=other_prohibition_requirements_count,
+        source_requirements_count=source_requirements_count,
+        source_requirements_passed=source_requirements_passed,
+        citation_requirements_count=citation_requirements_count,
+        citation_requirements_passed=citation_requirements_passed,
+        unchecked_requirements=unchecked_requirements,
         length_requirement_items_count=length_requirement_items_count,
         length_requirement_items_passed=length_requirement_items_passed,
         style_requirements_count=style_requirements_count,
@@ -1105,7 +1127,7 @@ def _run_academic_pipeline(
         redundancy_findings_count=len(redundancy_res.findings),
         sources_retrieved=len(sources),
         sources_used=len(citation_analysis.used_sources),
-        sources_required=spec.source_requirements.minimum_sources,
+        sources_required=minimum,
         supported_claims=verif_summary.supported_claims,
         partially_supported_claims=verif_summary.partially_supported_claims,
         unsupported_claims=verif_summary.unsupported_claims,

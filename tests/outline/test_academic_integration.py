@@ -12,13 +12,17 @@ substituted in.
 
 from __future__ import annotations
 
+import pytest
+
 from howlwriter.academic.outline_bridge import (
     claim_source_links,
     research_questions,
     spec_from_outline,
     unassigned_claims,
 )
+from howlwriter.academic.requirements import classify_requirements
 from howlwriter.academic.spec import AssignmentSpec, LengthConstraints
+from howlwriter.academic.stated_rules import limits_of
 from howlwriter.domain.outline import load_outline
 
 _ACADEMIC = {
@@ -174,3 +178,14 @@ def test_every_preserved_node_survives_translation():
     outline = load_outline(_ACADEMIC)
     spec = spec_from_outline(outline)
     assert len([r for r in spec.requirements if "EXACTLY" in r]) == len(outline.preserved())
+
+
+@pytest.mark.parametrize("kind, is_content", [
+    ("claim", True), ("required_point", True), ("example", True), ("experience", True), ("preserve", True),
+    ("style_note", False)])
+def test_a_sentence_in_the_authors_own_text_is_no_rule_for_the_paper(kind, is_content):
+    text = "My teacher gave us a template. The paper must be 5 pages. Nobody should cite Wikipedia."
+    spec = spec_from_outline(load_outline({"topic": "Templates", "nodes": [{"kind": kind, "text": text}]}))
+
+    assert [limit.text for limit in limits_of(spec)] == ([] if is_content else ["The paper must be 5 pages."])
+    assert (classify_requirements(spec.requirements).positive == spec.requirements) == is_content

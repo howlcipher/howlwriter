@@ -2,6 +2,8 @@
 
 import pytest
 
+from howlwriter.academic.length import resolve_length_bounds
+from howlwriter.academic.source_limits import resolve_source_limits
 from howlwriter.academic.spec import AssignmentSpec, load_assignment_spec
 
 
@@ -45,10 +47,10 @@ def test_spec_defaults_and_title_derivation():
         "topic": "Evaluating Post-Quantum Cryptography Migrations in Financial Core Banking Systems",
     })
     assert spec.title.startswith("Evaluating Post-Quantum Cryptography")
-    assert spec.target_words == 2000
+    assert (spec.target_words, resolve_length_bounds(spec).target_words) == (None, 2000)
     assert spec.word_tolerance_percent == 10.0
     assert spec.citation_style == "apa7"
-    assert spec.source_requirements.minimum_sources == 4
+    assert (spec.source_requirements.minimum_sources, resolve_source_limits(spec).minimum) == (None, 4)
 
 
 @pytest.mark.parametrize("topic, title, written", [
@@ -184,7 +186,6 @@ def test_maximum_sources_parses_and_validates():
 
 def test_source_requirements_defaults_have_no_maximum():
     spec = load_assignment_spec({"title": "Paper", "topic": "Topic"})
-    assert spec.source_requirements.minimum_sources == 4
     assert spec.source_requirements.maximum_sources is None
 
 

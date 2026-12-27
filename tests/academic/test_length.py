@@ -11,7 +11,7 @@ from howlwriter.academic.length import (
     resolve_length_bounds,
     strip_frontmatter,
 )
-from howlwriter.academic.spec import AssignmentSpec, LengthConstraints
+from howlwriter.academic.spec import AssignmentSpec, LengthConstraints, validate_assignment_spec
 from howlwriter.domain.markdown import split_short_form_document
 
 
@@ -171,6 +171,90 @@ def test_resolve_length_bounds_page_range_aims_below_midpoint():
     soft_max = round(9 * 275)
     midpoint = (bounds.min_words + soft_max) / 2
     assert bounds.min_words < bounds.target_words < midpoint
+
+
+@pytest.mark.parametrize("settings, sentences, expected", [
+    ({}, [], (1800, 2000, 2200, None)),
+    # nothing is set: the sentence decides
+    ({}, ["The paper must be 3 to 5 pages"], (742, 1045, 1375, 1513)),
+    ({}, ["At least 3000 words"], (3000, 3300, 3630, None)),
+    ({}, ["At least 500 words"], (500, 550, 605, None)),
+    ({}, ["At least 10 pages"], (2722, 3025, 3328, None)),
+    ({}, ["At most 1200 words"], (972, 1080, 1188, 1200)),
+    ({}, ["Write approximately 1500 words"], (1350, 1500, 1650, None)),
+    ({}, ["At least 1500 words", "Maximum 10 pages"], (1500, 2000, 2750, 3025)),
+    # words count before pages, which are an estimate
+    ({}, ["Write 1500 words (about 5 pages)"], (1350, 1500, 1650, None)),
+    ({}, ["Length: 3-5 pages", "Word count: 1500-2500"], (1500, 1900, 2500, 2500)),
+    ({"length_constraints": LengthConstraints(words_per_page=500)}, ["3 to 5 pages"],
+     (1350, 1900, 2500, 2750)),
+    # the author sets a length: the sentence limits it
+    ({"target_words": 1500}, ["The paper must be 3 to 5 pages"], (1350, 1500, 1513, 1513)),
+    ({"target_words": 1500}, ["At least 1500 words"], (1500, 1500, 1650, None)),
+    ({}, ["5 pages minimum, 7 pages maximum"], (1238, 1595, 1925, 2118)),
+    ({"length_constraints": LengthConstraints(max_words=1300)}, ["At least 5 pages"],
+     (1238, 1300, 1300, 1300)),
+    # an aim is no limit
+    ({"target_words": 1000}, ["Write approximately 1500 words"], (900, 1000, 1100, None)),
+    ({}, ["Write approximately 1500 words", "At most 1200 words"], (972, 1080, 1188, 1200)),
+    ({}, ["Write approximately 1500 words", "At least 1200 words"], (1350, 1500, 1650, None)),
+    ({}, ["Write a 1500-word essay about storms", "The essay has about 1600 words"],
+     (1350, 1500, 1650, None)),
+    ({}, ["At least 5 pages", "At most 1300 words"], (1238, 1300, 1300, 1300)),
+    ({"length_constraints": LengthConstraints(max_words=1200)}, [], (972, 1080, 1188, 1200)),
+    ({"length_constraints": LengthConstraints(target_page_min=6, target_page_max=9)}, ["6 to 9 pages"],
+     (1650, 1980, 2475, 2722)),
+    # a sentence about a part says nothing about the whole
+    ({}, ["The introduction must be at least 200 words"], (1800, 2000, 2200, None)),
+])
+def test_the_sentences_of_the_assignment_limit_the_length(settings, sentences, expected):
+    """They were counted as kept if the paper had its 2,000 words, whatever number they named."""
+    bounds = resolve_length_bounds(AssignmentSpec(title="Test", requirements=sentences, **settings))
+
+    assert (bounds.min_words, bounds.target_words, bounds.max_words, bounds.hard_max_words) == expected
+    assert bounds.contradiction == ""
+
+
+@pytest.mark.parametrize("settings, target", [
+    ({"target_words": 1500}, 1500),
+    ({"length_constraints": LengthConstraints(target_page_min=5, target_page_max=6)}, 1485)])
+def test_two_named_lengths_are_no_problem_if_the_author_sets_one(settings, target):
+    sentences = ["Write a 1500-word essay about storms", "Write a 300-word memo about tides"]
+    bounds = resolve_length_bounds(AssignmentSpec(title="Test", requirements=sentences, **settings))
+
+    assert (bounds.target_words, bounds.contradiction, bounds.other_aims) == (target, "", sentences[1:])
+
+
+@pytest.mark.parametrize("target, sentence, followed", [
+    (1500, "Write approximately 1500 words", True), (1400, "Write approximately 1500 words", True),
+    (1300, "Write approximately 1500 words", False), (1100, "Write a 5-page paper", True),
+    (1000, "Write a 5-page paper", False), (None, "Write a 5-page paper", True),
+    (2000, "At least 1500 words", True)])
+def test_a_named_length_at_which_the_paper_does_not_aim_is_known(target, sentence, followed):
+    bounds = resolve_length_bounds(AssignmentSpec(title="Test", target_words=target, requirements=[sentence]))
+
+    assert bounds.other_aims == ([] if followed else [sentence])
+
+
+@pytest.mark.parametrize("settings, sentences, problem", [
+    ({"target_words": 2000}, ["The paper must be 3 to 5 pages"], "but its length is set to 2000 words"),
+    ({"length_constraints": LengthConstraints(target_page_min=6, target_page_max=9)}, ["Maximum 5 pages"],
+     "but its length is set to 1980 words"),
+    ({"length_constraints": LengthConstraints(max_words=1200)}, ["At least 1500 words"],
+     "but allows at most 1200 words"),
+    ({"target_words": 1600, "length_constraints": LengthConstraints(max_words=1200)},
+     ["At least 1500 words"], "but allows at most 1200 words"),
+    ({}, ["At least 2500 words", "At most 2000 words"], "but allows at most 2000 words"),
+    # which of the two is the paper?
+    ({}, ["Write a 300-word memo about tides", "Write a 1500-word essay about storms"],
+     "names different lengths"),
+])
+def test_an_assignment_that_excludes_every_length_is_refused(settings, sentences, problem):
+    spec = AssignmentSpec(title="Test", requirements=sentences, **settings)
+
+    [error] = validate_assignment_spec(spec)
+    assert problem in error and all(f'"{sentence}"' in error for sentence in sentences)
+    assert ("words_per_page" in error) == any("pages" in sentence for sentence in sentences)
 
 
 # The following tests exercise evaluate_word_count_bounds' distinction

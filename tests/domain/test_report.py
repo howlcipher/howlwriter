@@ -45,7 +45,7 @@ def test_render_text_omits_new_sections_when_fields_none():
     assert "Hard Maximum Words" not in text
     assert "Identifier Warnings" not in text
     assert "Prohibitions:" not in text
-    assert "Other Prohibitions:" not in text
+    assert "HowlWriter does not check these rules" not in text
     assert "Length Requirements:" not in text
     assert "Style Requirements:" not in text
 
@@ -55,7 +55,11 @@ def test_render_text_includes_requirement_bucket_sections_when_populated():
         status="READY",
         prohibition_requirements_count=1,
         prohibition_requirements_passed=1,
-        other_prohibition_requirements_count=1,
+        unchecked_requirements=["Do not use\nWikipedia"],
+        source_requirements_count=2,
+        source_requirements_passed=1,
+        citation_requirements_count=2,
+        citation_requirements_passed=2,
         length_requirement_items_count=1,
         length_requirement_items_passed=1,
         style_requirements_count=1,
@@ -64,7 +68,9 @@ def test_render_text_includes_requirement_bucket_sections_when_populated():
     text = report.render_text()
     assert "Requirements Coverage:" in text
     assert "Prohibitions:        1/1 passed" in text
-    assert "Other Prohibitions:  1 not automatically validated" in text
+    assert "Source Requirements: 1/2 passed" in text
+    assert "Citation Rules:      2/2 passed" in text
+    assert "HowlWriter does not check these rules, or only in part:\n  - Do not use Wikipedia\n" in text
     assert "Length Requirements: 1/1 passed" in text
     assert "Style Requirements:  1/1 passed" in text
 
