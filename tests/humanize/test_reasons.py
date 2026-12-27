@@ -23,11 +23,15 @@ def test_the_report_names_what_changed(tmp_path, model, capsys, command):
 
     report = capsys.readouterr().out
     assert "FLAGGED" in report and "STATUS: NEEDS_REVIEW\n  The meaning may have changed\n" in report
-    assert '"45,000" appeared 1x in the original' in report and "    - The price is missing.\n" in report
+    assert '"$45,000" appeared 1x in the original' in report and "    - The price is missing.\n" in report
     assert "The sentence is shorter." not in report
 
 
 TEXT = "The restore took 40 minutes. We tried it twice."
+FASTER = """\
+    - "40 minutes" appeared 1x in the original vs 0x in the revision. In: "The restore took 40 minutes."
+    - "14 minutes" appears 1x in the revision vs 0x in the original. In: "The restore took 14 minutes."
+"""
 
 
 def _edit(text):
@@ -47,12 +51,9 @@ def _edit(text):
      "  The meaning may have changed\n"
      "    - The review by claude says PASS_WITH_WARNINGS and gives no reason.\n"),
     (TEXT.replace("40", "14"), "verdict: PASS_WITH_WARNINGS\ndifferences: []\nrationale: It is faster now.",
-     '  The meaning may have changed\n    - "40" appeared 1x in the original vs 0x in the revision.\n'
-     '    - "14" appears 1x in the revision vs 0x in the original.\n    - It is faster now.\n'),
-    (TEXT.replace("40", "14"), "verdict: PASS",
-     '  The meaning may have changed\n    - "40" appeared 1x in the original vs 0x in the revision.\n'
-     '    - "14" appears 1x in the revision vs 0x in the original.\n'),
-    (TEXT + " Let us delve deeper and delve again.", "verdict: PASS\ndifferences: []",
+     f"  The meaning may have changed\n{FASTER}    - It is faster now.\n"),
+    (TEXT.replace("40", "14"), "verdict: PASS", f"  The meaning may have changed\n{FASTER}"),
+    (TEXT.replace("tried it", "delve and delve into it"), "verdict: PASS\ndifferences: []",
      "  Banned words are left in the text\n    - delve\n"),
 ])
 def test_the_status_comes_with_what_holds_the_text_back(
@@ -69,7 +70,7 @@ def test_the_status_comes_with_what_holds_the_text_back(
 
 @pytest.mark.parametrize("command", ["howl", "humanize"])
 @pytest.mark.parametrize("edited, ready", [
-    (TEXT.replace("We tried", "We should have tried"), False),
+    (TEXT.replace("restore", "backup"), False),
     (TEXT, True),
 ])
 def test_a_text_that_only_a_model_changed_is_not_ready(tmp_path, model, capsys, command, edited, ready):

@@ -226,14 +226,38 @@ contains them.
 
 ## Meaning preservation
 
-Naturalization may change style but may not change proposition. HowlWriter
-keeps the existing deterministic meaning-preservation reviewer
-(`review/meaning.py`) and the independent semantic reviewer. It continues to
-protect numbers, dates, names, attribution, citations, certainty, hedging,
-causality, negation, comparisons, and scope. It also preserves the
-commit `971ead5` calibration that treats benign style edits (e.g., dropping
-'Furthermore') differently from substantive semantic drift (e.g., changing
-'may reduce' to 'reduces').
+Naturalization may change style but may not change proposition. Two checks look for that: fixed rules, which run
+every time, and a second model, the semantic reviewer.
+
+The fixed rules (`review/statements.py`) compare each sentence that changed with the one it was, and quote the place:
+
+| What | For example |
+| :--- | :--- |
+| Figures and units, also written out | "40 minutes" and "14 minutes", "5 mg" and "5 g", "hourly" and "weekly" |
+| Names, terms and identifiers | "CVE-2021-44228" and "CVE-2021-45046", "encrypts" and "hashes" |
+| Who says it, and citations | "critics say" and "officials say"; "(Lee, 2024)" was dropped |
+| Who does it to whom | "the supplier paid the contractor" and "the contractor paid the supplier" |
+| How sure it is | "may reduce" and "reduces", "suggests" and "proves" |
+| Opinions and other opposites | "praised" and "criticized", "rose" and "fell", "legal" and "illegal" |
+| Negation | "does not cover" and "covers", "unlikely" and "likely" |
+| How many | "most" and "all"; "only managers can" and "managers can" |
+| Conditions | "if the keys are handed in" was dropped; "only if" and "even if" |
+| Order and causes | "before" and "after", "is linked to" and "causes" |
+| Obligations | "must" and "should", "may" and "must" |
+| Whole sentences | one was left out or added |
+
+They do not report another way to say the same thing: "failed to start" and "did not start", "may not" and "is
+forbidden", "a quarter" and "25%", "the board approved it" and "it was approved by the board". Words such as
+"furthermore" may go, code has to stay as it is, and a passage may move.
+
+Rules do not understand a text. A word that has no known opposite can be replaced without a report ("the restore took
+40 minutes", "the backup took 40 minutes"), and so can what a sentence only implies. A sentence without a common word
+at the same place counts as a reworded one, not as left out. `PASS` means that the rules noticed nothing.
+
+How much they notice was counted on pairs of sentences that a model had made up, and that nobody read while the rules
+were written: of 120 changes 94 (78%) are noticed, and of 60 harmless edits 3 (5%) are reported. With the checks before
+them it was 45 and 18. [Stabilization](stabilization.md#gate-4-meaning) has the results for public data and for pairs
+that stayed sealed until the rules were finished.
 
 The reports of `howl` and `humanize` end with the status and what holds the text back,
 as the report of `paper` does:
@@ -241,7 +265,9 @@ as the report of `paper` does:
 ```text
 STATUS: NEEDS_REVIEW
   The meaning may have changed
-    - "45,000" appeared 1x in the original vs 0x in the revision.
+    - "$45,000" appeared 1x in the original vs 0x in the revision. In: "The work costs $45,000 and takes eight weeks."
+    - "must" became "should". In: "Every team should test the restore."
+    - This sentence was left out: "The second site has no backup."
     - The code block that begins with "def read(path):" was changed or removed.
   Banned words are left in the text
     - leverage
@@ -256,7 +282,7 @@ A review counts only if its verdict can be read. An answer without a clear verdi
 reported as `FAIL` with this reason, never as `PASS`.
 
 A text that a model changed is `READY` only if a model compared it with the original.
-The fixed rules alone do not see that "must" became "should". Without a model for the role
+The fixed rules alone notice only a part of the changes. Without a model for the role
 `final_reviewer` the status is `NEEDS_REVIEW`, and the reason says so. If the reviewer
 comes from the provider that wrote the text, the report calls the review a weak check.
 `howlwriter --review-provider NAME ...` names another one.

@@ -106,7 +106,7 @@ CASES = {
          "read": f"{TEXT} {LONG}"},
         {"Citations changed in the edit or do not fit the reference list":
          'its citation was dropped: "Teams that rehearse a restore',
-         "The meaning may have changed": '"2024" appeared 2x in the original vs 1x'}),
+         "The meaning may have changed": 'The citation "(Lee, 2024)" was dropped. In: "Teams that rehearse a restore'}),
     "nobody confirms the source": (
         {"options": {**CHECKED, "citation_providers": []}},
         {"Records do not confirm the cited works": "in practice: No authoritative record was retrieved."}),

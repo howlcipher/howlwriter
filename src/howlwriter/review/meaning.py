@@ -1,9 +1,10 @@
 """Meaning preservation: comparing ORIGINAL INTENT vs FINAL OUTPUT.
 
-MeaningPreservationReviewer.compare() is a deterministic heuristic diff --
-numbers, attribution phrases, and hedge words between before/after --
-never a hardcoded PASS. It returns PASS only when nothing of substance
-changed, and FLAGGED (with itemized diffs) otherwise.
+MeaningPreservationReviewer.compare() applies fixed rules to the sentences
+that changed (see statements.py) and to code -- never a hardcoded PASS. It
+returns PASS only when the rules see no change of substance, and FLAGGED
+(with itemized diffs) otherwise. Rules do not understand a text: PASS means
+that they noticed nothing.
 
 ModelMeaningReviewer is the real model-backed semantic meaning reviewer
 wired through HowlPlane to perform deep adversarial semantic comparison with
@@ -20,6 +21,7 @@ import re
 from typing import Any, Literal, Protocol
 
 from howlwriter.domain.document import Document
+from howlwriter.domain.figures import read_figures
 from howlwriter.domain.generation_provenance import ReviewerFallbackRecord
 from howlwriter.domain.markdown import code_blocks
 from howlwriter.domain.report import Reason
@@ -28,57 +30,12 @@ from howlwriter.integration.envelope import review_envelope
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import NotConfiguredRole, WritingRole
 from howlwriter.linting.rules import AI_STYLE_BANNED_WORD, RuleMatch
+from howlwriter.native.fidelity import FidelityFinding, compare as compare_claims
+from howlwriter.review.statements import compare_statements
 
 Status = Literal["PASS", "FLAGGED"]
 SemanticVerdict = Literal["PASS", "PASS_WITH_WARNINGS", "FAIL"]
 
-# "45,000" is one number and the same as "45000".
-_NUMBER = re.compile(r"(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?")
-_DIGITS = re.compile(r"\d+(?:\.\d+)?")
-_ATTRIBUTION_MARKERS = (
-    "according to", "study by", "reports that", "found that"
-)
-_HEDGE_WORDS = (
-    "may", "might", "could", "suggests", "appears", "likely",
-    "possibly", "perhaps", "reportedly",
-    # Negated and adjacent hedges. "unlikely" is a distinct token from
-    # "likely", so without listing it a rewrite from a categorical claim to
-    # "unlikely to" changed the claim invisibly.
-    "unlikely", "unclear", "uncertain", "potentially", "presumably",
-    "apparently", "seems", "arguably", "generally", "typically",
-    "approximately", "roughly", "somewhat", "occasionally",
-)
-# Negation carries the polarity of a claim. Dropping or adding one inverts what
-# the sentence asserts, which is the most damaging meaning change a rewrite can
-# make and the one a word-frequency check would otherwise miss entirely.
-_NEGATION_MARKERS = frozenset({
-    "not", "no", "never", "cannot", "cant", "dont", "doesnt", "didnt",
-    "isnt", "arent", "wasnt", "werent", "wont", "nor", "neither",
-    "none", "without", "unable", "lacks", "lacking",
-})
-# Curly apostrophes are folded onto the ASCII one so "doesn't" and "doesn’t"
-# are the same word; without this a typographic substitution alone read as a
-# dropped negation.
-_APOSTROPHES = ("\u2019", "\u2018", "\u02bc")
-# How many content words after a negation are taken as what it negates.
-_POLARITY_SCOPE_WORDS = 3
-# Shared negated words above which a removal and an addition are read as
-# one negation reworded rather than two polarity changes.
-_POLARITY_REPHRASE_OVERLAP = 2
-_SCOPE_STOPWORDS = frozenset({
-    "a", "an", "the", "to", "of", "in", "it", "its", "is", "are", "was",
-    "were", "be", "been", "being", "that", "this", "these", "those", "and",
-    "or", "for", "as", "at", "by", "on", "with", "from", "does", "do", "did",
-    "has", "have", "had", "any", "all", "will", "would", "can", "could",
-})
-_CAUSAL_MARKERS = (
-    "causes", "caused", "causing", "causation", "leads to",
-    "resulted in", "produces", "produced",
-)
-_CORRELATIONAL_MARKERS = (
-    "associated with", "correlated with", "correlation", "linked to",
-    "related to", "connected to", "correlates with",
-)
 _FILLER_TRANSITION_PHRASES = (
     "furthermore", "moreover", "in addition", "however", "therefore",
     "thus", "consequently", "in conclusion", "to conclude", "finally",
@@ -117,53 +74,23 @@ def _count_markers(text: str, markers: tuple[str, ...]) -> Counter:
     })
 
 
-def _shared_scope_words(left: str, right: str) -> int:
-    """How many negated content words two scopes have in common."""
-    return len(set(left.split()) & set(right.split()))
+#: The finding is the sentence itself.
+_WHERE = {"sentence_removed": "", "sentence_added": ""}
 
 
-def _negation_scopes(text: str) -> Counter:
-    """What each negation in the passage negates.
-
-    Comparing scopes rather than counts is deliberate. A total count cancels
-    out -- moving a negation from one sentence to another leaves the count
-    unchanged while inverting both sentences -- and comparing negation words
-    individually reports a difference every time a rewrite swaps synonyms.
-    The words a negation governs are what actually carries the claim, so
-    "lacks textual support" and "without textual support" agree, while
-    "does not block SSH" and "does not block HTTP" do not.
-    """
-    lowered = text.lower()
-    for apostrophe in _APOSTROPHES:
-        lowered = lowered.replace(apostrophe, "'")
-    tokens = [t.replace("'", "") for t in _WORD.findall(lowered)]
-
-    scopes: Counter = Counter()
-    for index, token in enumerate(tokens):
-        if token not in _NEGATION_MARKERS:
-            continue
-        scope: list[str] = []
-        for following in tokens[index + 1:]:
-            if following in _SCOPE_STOPWORDS or following in _NEGATION_MARKERS:
-                continue
-            scope.append(following)
-            if len(scope) == _POLARITY_SCOPE_WORDS:
-                break
-        scopes[" ".join(scope)] += 1
-    return scopes
+def says(words: str, text: str) -> bool:
+    """Whether a text has one of some words, in the singular or in the plural."""
+    return any(re.search(rf"(?i)(?<![^\W\d_]){re.escape(word.removesuffix('s'))}(?:e?s)?(?![^\W\d_])", text)
+               for word in words.split())
 
 
 def _first_line(code: str) -> str:
-    line = code.split("\n", 1)[0].strip()
-    return line if len(line) <= 60 else line[:57] + "..."
+    return _excerpt(code.split("\n", 1)[0].strip(), 60)
 
 
-def _count_words(text: str, words: tuple[str, ...]) -> Counter:
-    tokens = [t.lower() for t in _WORD.findall(text)]
-    token_counts = Counter(tokens)
-    return Counter({
-        word: token_counts[word] for word in words if token_counts[word]
-    })
+def _excerpt(text: str, length: int = 120) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= length else text[:length - 3] + "..."
 
 
 class MeaningPreservationReviewer:
@@ -172,13 +99,11 @@ class MeaningPreservationReviewer:
     def compare(
         self, original: Document, revised: Document
     ) -> MeaningPreservationResult:
-        substantive: list[MeaningDiff] = []
-        substantive.extend(self._number_diffs(original.text, revised.text))
+        substantive = [
+            MeaningDiff(finding.kind, f'{finding.text}{_WHERE.get(finding.kind, " In")}: "{_excerpt(finding.sentence)}"')
+            for finding in compare_statements(original.text, revised.text)
+        ]
         substantive.extend(self._unit_and_scope_diffs(original.text, revised.text))
-        substantive.extend(self._attribution_diffs(original.text, revised.text))
-        substantive.extend(self._hedge_diffs(original.text, revised.text))
-        substantive.extend(self._causal_diffs(original.text, revised.text))
-        substantive.extend(self._polarity_diffs(original.text, revised.text))
         substantive.extend(self._code_diffs(original.text, revised.text))
 
         style: list[MeaningDiff] = []
@@ -190,38 +115,6 @@ class MeaningPreservationReviewer:
             status=status, diffs=substantive, style_diffs=style,
             unchanged=original.text == revised.text,
         )
-
-    @staticmethod
-    def _number_diffs(
-        original_text: str, revised_text: str
-    ) -> list[MeaningDiff]:
-        if Counter(_DIGITS.findall(original_text)) == Counter(_DIGITS.findall(revised_text)):
-            return []  # also if "80,443" are two ports, which a revision writes as "80 and 443"
-        original_numbers, revised_numbers = _NUMBER.findall(original_text), _NUMBER.findall(revised_text)
-        original_counts = Counter(number.replace(",", "") for number in original_numbers)
-        revised_counts = Counter(number.replace(",", "") for number in revised_numbers)
-        removed = original_counts - revised_counts
-        added = revised_counts - original_counts
-        written = {number.replace(",", ""): number for number in [*revised_numbers, *original_numbers]}
-
-        diffs = []
-        for number in removed:
-            diffs.append(
-                MeaningDiff(
-                    "number_removed",
-                    f'"{written[number]}" appeared {original_counts[number]}x in the '
-                    f"original vs {revised_counts[number]}x in the revision.",
-                )
-            )
-        for number in added:
-            diffs.append(
-                MeaningDiff(
-                    "number_added",
-                    f'"{written[number]}" appears {revised_counts[number]}x in the '
-                    f"revision vs {original_counts[number]}x in the original.",
-                )
-            )
-        return diffs
 
     @staticmethod
     def _code_diffs(original_text: str, revised_text: str) -> list[MeaningDiff]:
@@ -241,12 +134,12 @@ class MeaningPreservationReviewer:
         """Numbers that kept their digits but changed what they count, and
         scope qualifiers (dry-run, proof of concept, ...) that were dropped.
 
-        Bare-number comparison passes "25 of 28 repositories" -> "25/28
+        Comparing the figures passes "25 of 28 repositories" -> "25/28
         deployment paths"; the native fidelity engine binds each number to
-        its noun, so the drift surfaces here too.
+        its noun, so the drift surfaces here too. The noun has to be replaced:
+        "a 39 point game" and "a 39-point game" say the same. The engine knows
+        no units, so "500 dollars" and "$500" are left to the figures.
         """
-        from howlwriter.native.fidelity import compare
-
         kinds = {
             "FACTUAL_UNIT_DRIFT": "number_unit_changed",
             "denominator_changed": "number_denominator_changed",
@@ -254,130 +147,25 @@ class MeaningPreservationReviewer:
             "scope_upgraded": "scope_upgraded",
             "azure_devops_to_azure_cloud": "scope_upgraded",
         }
+        result = compare_claims(original_text, revised_text)
+        counted = [{quantity.text: quantity.unit or "" for quantity in quantities}
+                   for quantities in (result.proposal_quantities, result.source_quantities)]
+
+        with_unit = {number for text in (original_text, revised_text) for figure in read_figures(text) if figure.unit
+                     for number in re.findall(r"\d[\d,.]*\d|\d", figure.text)}
+
+        def is_new(finding: FidelityFinding) -> bool:
+            if finding.code == "FACTUAL_UNIT_DRIFT":
+                now, before = counted[0].get(finding.proposal_fragment, ""), counted[1].get(finding.source_fragment, "")
+                return finding.proposal_fragment not in with_unit and not (
+                    says(now, original_text) or says(before, revised_text))
+            # "Our team needs a week" and "we need a week", but not "our team built it" and "I built it".
+            return not finding.message.startswith('Scope qualifier "shared"') or bool(
+                re.search(r"(?i)\b(?:contributed|collaborat|co-)", original_text) or re.search(r"\b(?:I|[Mm]y)\b", revised_text))
+
         return [
             MeaningDiff(kinds[finding.code], finding.message)
-            for finding in compare(original_text, revised_text).findings
-            if finding.code in kinds
-        ]
-
-    @staticmethod
-    def _attribution_diffs(
-        original_text: str, revised_text: str
-    ) -> list[MeaningDiff]:
-        original_counts = _count_markers(
-            original_text, _ATTRIBUTION_MARKERS
-        )
-        revised_counts = _count_markers(revised_text, _ATTRIBUTION_MARKERS)
-        removed = original_counts - revised_counts
-        return [
-            MeaningDiff(
-                "attribution_removed",
-                f'Attribution phrase "{marker}" was dropped.',
-            )
-            for marker in removed
-        ]
-
-    @staticmethod
-    def _hedge_diffs(
-        original_text: str, revised_text: str
-    ) -> list[MeaningDiff]:
-        original_counts = _count_words(original_text, _HEDGE_WORDS)
-        revised_counts = _count_words(revised_text, _HEDGE_WORDS)
-        removed = original_counts - revised_counts
-        added = revised_counts - original_counts
-
-        diffs = []
-        for word in removed:
-            message = (
-                f'Hedge word "{word}" was dropped -- claim may be stronger.'
-            )
-            diffs.append(MeaningDiff("hedge_removed", message))
-        for word in added:
-            message = (
-                f'Hedge word "{word}" was added -- claim may be weaker.'
-            )
-            diffs.append(MeaningDiff("hedge_added", message))
-        return diffs
-
-    @staticmethod
-    def _polarity_diffs(
-        original_text: str, revised_text: str
-    ) -> list[MeaningDiff]:
-        """Flag negations that appeared or disappeared during a rewrite.
-
-        A dropped negation turns "does not permit arbitrary code execution"
-        into "permits arbitrary code execution". Counting negation markers on
-        both sides catches that inversion without needing to parse the
-        sentence.
-        """
-        original_scopes = _negation_scopes(original_text)
-        revised_scopes = _negation_scopes(revised_text)
-        removed = list((original_scopes - revised_scopes).elements())
-        added = list((revised_scopes - original_scopes).elements())
-
-        # A removal and an addition that still share most of the negated words
-        # are one negation reworded, not a polarity change: "not considered a
-        # valid source" and "not treated as a valid source" negate the same
-        # proposition. Pair those off so only genuinely different negations are
-        # reported. Requiring a majority of the words to survive keeps real
-        # inversions ("not block SSH" vs "not block HTTP", which share only
-        # one) out of the pairing.
-        rephrased: list[tuple[str, str]] = []
-        for old_scope in list(removed):
-            match = next(
-                (
-                    new_scope
-                    for new_scope in added
-                    if _shared_scope_words(old_scope, new_scope)
-                    >= _POLARITY_REPHRASE_OVERLAP
-                ),
-                None,
-            )
-            if match is not None:
-                removed.remove(old_scope)
-                added.remove(match)
-                rephrased.append((old_scope, match))
-
-        diffs = []
-        for scope in removed:
-            diffs.append(
-                MeaningDiff(
-                    "negation_removed",
-                    f'The negation of "{scope}" was dropped -- the revision '
-                    "may assert the opposite of the original.",
-                )
-            )
-        for scope in added:
-            diffs.append(
-                MeaningDiff(
-                    "negation_added",
-                    f'A negation of "{scope}" was added -- the revision may '
-                    "deny something the original asserted.",
-                )
-            )
-        for old_scope, new_scope in rephrased:
-            diffs.append(
-                MeaningDiff(
-                    "negation_rephrased",
-                    f'A negation was reworded from "{old_scope}" to '
-                    f'"{new_scope}" -- confirm the claim still holds.',
-                )
-            )
-        return diffs
-
-    @staticmethod
-    def _causal_diffs(
-        original_text: str, revised_text: str
-    ) -> list[MeaningDiff]:
-        original_counts = _count_markers(original_text, _CAUSAL_MARKERS)
-        revised_counts = _count_markers(revised_text, _CAUSAL_MARKERS)
-        added = revised_counts - original_counts
-        return [
-            MeaningDiff(
-                "causal_escalation",
-                f'Causal language "{marker}" was added.',
-            )
-            for marker in added
+            for finding in result.findings if finding.code in kinds and is_new(finding)
         ]
 
     @staticmethod
