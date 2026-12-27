@@ -86,6 +86,7 @@ rewording is not reported.
 | 144 pairs written for the development: numbers, units, attribution, terms, qualifiers, opinions, negation, scope, conditions, order, causes, obligations | 23 of 96 (24%) | 12 of 48 (25%) |
 | Revisions of Wikipedia articles ([VitaminC](https://github.com/TalSchuster/VitaminC), 6,000 pairs of the test part) | 1,129 of 2,171 (52%) | 708 of 3,829 (18%) |
 | Revisions annotated by hand ([IteraTeR](https://github.com/vipulraheja/IteraTeR), test part): changed meaning, and corrections of the language | 10 of 35 (29%) | 1 of 88 (1%) |
+| Whole texts that HowlWriter edited in the first benchmark run. Read by hand, none of the edits changed a fact. | | 3 of 11 |
 
 **Passed if**
 
@@ -94,8 +95,10 @@ rewording is not reported.
    and half as many as at the start.
 2. in the VitaminC part, the two rates are at least 50 points apart (34 at the start). Its "not factual" edits also
    add details, so a report on one of them is not always wrong.
-3. at most 3 of the 88 corrections of the language in the IteraTeR part are reported, and
-4. each category has a regression test.
+3. at most 3 of the 88 corrections of the language in the IteraTeR part are reported.
+4. in the next benchmark run, at most 2 of the 11 texts get a report that is wrong when it is checked by hand. A
+   check that reports something in every text is of no use to the author.
+5. each category has a regression test.
 
 The data sets are not part of this repository. Only their training and development parts may be used to improve the
 checks.
