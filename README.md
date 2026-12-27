@@ -742,6 +742,8 @@ See [docs/humanization.md](docs/humanization.md) and
 
 The root `.howlproject` marker identifies the canonical HowlWriter plan.
 [The product vision](docs/vision.md) describes the pipeline.
+[Stabilization](docs/stabilization.md) says what has to be shown, and how, before
+new side features are added.
 
 The optional `plane` extra and real HowlPlane integration CI use the same reviewed
 immutable revision `4ba3e71a777747445173b381ca6db0a3d5366fe2`. This includes Mission007

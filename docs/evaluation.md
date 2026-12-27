@@ -47,7 +47,7 @@ What can be counted without a judge:
 - `--instruction` reaches the editing step, and code keeps its indentation. In the run, the example in the webhook text had lost it.
 - HowlWriter was told the middle of the allowed length and the maximum, the careful prompt the range. Its texts used 57% of the range and those of the careful prompt 89% (medians). Both are now told the range. A paper still aims below the middle, which is on purpose.
 
-These changes were made after reading the reasons for these 11 tasks. A fair second run needs others: `--suite core_2` has the second task of each category. They were chosen by number, not by content, and no run has used them yet.
+These changes were made after reading the reasons for these 11 tasks. A fair second run needs others: `--suite core_2` has the second task of each category. They were chosen by number, not by content, and no run has used them yet. [Stabilization](stabilization.md#gate-1-value) says which result counts.
 
 ---
 
