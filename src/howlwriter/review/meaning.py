@@ -104,6 +104,8 @@ class MeaningPreservationResult(DataClassSerializationMixin):
     status: Status = "PASS"
     diffs: list[MeaningDiff] = field(default_factory=list)
     style_diffs: list[MeaningDiff] = field(default_factory=list)
+    #: The two texts are the same, so that there is nothing to compare.
+    unchanged: bool = False
 
 
 def _count_markers(text: str, markers: tuple[str, ...]) -> Counter:
@@ -185,7 +187,8 @@ class MeaningPreservationReviewer:
 
         status: Status = "FLAGGED" if substantive else "PASS"
         return MeaningPreservationResult(
-            status=status, diffs=substantive, style_diffs=style
+            status=status, diffs=substantive, style_diffs=style,
+            unchanged=original.text == revised.text,
         )
 
     @staticmethod
@@ -470,6 +473,21 @@ def findings_to_check(
     return list(dict.fromkeys(filter(None, found)))
 
 
+def meaning_reasons(
+    deterministic: MeaningPreservationResult, semantic: SemanticMeaningResult | None, *, by_model: bool
+) -> list[Reason]:
+    """Why the author should compare the new text with the old one."""
+    reasons = []
+    if deterministic.status != "PASS" or (semantic is not None and semantic.verdict != "PASS"):
+        reasons.append(Reason("SEMANTIC_REVIEW", "The meaning may have changed",
+                              findings_to_check(deterministic, semantic)))
+    if by_model and semantic is None and not deterministic.unchanged:
+        reasons.append(Reason("SEMANTIC_REVIEW", "No second model checked what a model changed", [
+            "Fixed rules notice only some changes of the meaning. Read the text with that in mind, "
+            "or name a reviewer: howlwriter --review-provider NAME ..."]))
+    return reasons
+
+
 def edit_reasons(
     deterministic: MeaningPreservationResult,
     semantic: SemanticMeaningResult | None,
@@ -478,10 +496,7 @@ def edit_reasons(
     by_model: bool,
 ) -> list[Reason]:
     """Why an edited text is not READY. `howl`, `humanize` and the web page decide by these rules."""
-    reasons = []
-    if deterministic.status != "PASS" or (semantic is not None and semantic.verdict != "PASS"):
-        reasons.append(Reason("SEMANTIC_REVIEW", "The meaning may have changed",
-                              findings_to_check(deterministic, semantic)))
+    reasons = meaning_reasons(deterministic, semantic, by_model=by_model)
     banned = [match.matched_text for match in lint if match.rule_code == AI_STYLE_BANNED_WORD]
     if by_model and banned:
         reasons.append(Reason("OTHER", "Banned words are left in the text", list(dict.fromkeys(banned))))

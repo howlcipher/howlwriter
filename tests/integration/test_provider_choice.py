@@ -159,6 +159,23 @@ def test_a_bound_role_is_used_as_before_and_nobody_is_asked(backends, monkeypatc
     assert bridge.chosen_provider(WritingRole.WRITER) is None
 
 
+@pytest.mark.parametrize("bound", [[], ["humanizer"], ["humanizer", "final_reviewer"]])
+@pytest.mark.parametrize("avoid", [None, "claude_code"])
+def test_a_named_reviewer_reviews_whatever_else_is_set(backends, bound, avoid):
+    """`--review-provider agy` counted only together with `--provider`, and nobody was told."""
+    registry = RoleBindingRegistry()
+    for role in bound:
+        registry.register_binding(RoleBinding(domain="writing", role=role, provider="claude_code"))
+    bridge = _bridge(registry)
+    bridge.use_provider("agy", review=True)
+
+    assert bridge.is_role_configured(WritingRole.FINAL_REVIEWER)
+    review = bridge.execute_writing_role(role=WritingRole.FINAL_REVIEWER, prompt="p", avoid_provider=avoid)
+
+    assert review.provider == "agy"
+    assert bridge.is_role_configured(WritingRole.HUMANIZER) is ("humanizer" in bound)
+
+
 def test_a_web_request_choice_overrides_the_process_choice(backends):
     bridge = _bridge()
     bridge.use_provider("codex")

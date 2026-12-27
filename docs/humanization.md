@@ -255,6 +255,12 @@ text that was written.
 A review counts only if its verdict can be read. An answer without a clear verdict is
 reported as `FAIL` with this reason, never as `PASS`.
 
+A text that a model changed is `READY` only if a model compared it with the original.
+The fixed rules alone do not see that "must" became "should". Without a model for the role
+`final_reviewer` the status is `NEEDS_REVIEW`, and the reason says so. If the reviewer
+comes from the provider that wrote the text, the report calls the review a weak check.
+`howlwriter --review-provider NAME ...` names another one.
+
 ## Code, lists and hashtags
 
 Every command that writes a text gives back what it did not mean to change. Code blocks

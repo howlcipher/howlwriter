@@ -11,6 +11,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
+from howlwriter import __version__
 from howlwriter.academic.research_diagnostics import (
     ResearchDiagnostic,
     failure,
@@ -34,6 +35,9 @@ from howlwriter.domain.source import (
     read_sources,
 )
 from howlwriter.research.authority import classify_source_authority
+
+# What the databases learn about who asks: the program, and nothing about the person.
+_CLIENT = {"User-Agent": f"HowlWriter/{__version__}"}
 
 # Keep distinctive technical tokens (e.g. C++, C#, Rust/C++) intact while
 # stripping decorative punctuation.
@@ -129,10 +133,7 @@ def fetch_arxiv_sources(
         f"&start=0&max_results={max_results}"
     )
 
-    req = urllib.request.Request(
-        url,
-        headers={"User-Agent": "HowlWriter/0.1.0 (academic research client)"},
-    )
+    req = urllib.request.Request(url, headers=_CLIENT)
 
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310
@@ -229,12 +230,7 @@ def fetch_crossref_sources(
     encoded_query = urllib.parse.quote_plus(query)
     url = f"https://api.crossref.org/works?query={encoded_query}&rows={max_results}"
 
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "HowlWriter/0.1.0 (academic research; mailto:howlcipher@example.com)"
-        },
-    )
+    req = urllib.request.Request(url, headers=_CLIENT)
 
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310

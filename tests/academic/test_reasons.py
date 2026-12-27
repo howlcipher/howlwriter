@@ -55,13 +55,14 @@ CHECKED = {"verify_sources": True, "citation_providers": [Records()], "integrity
 
 
 def paper(model, text=TEXT, edited=None, added="[]", meaning=PASSED, consistency=PASSED, freshness=None,
-          read="A plan that nobody tried out is a guess.", about=None, more=(), options=None, **spec):
+          read="A plan that nobody tried out is a guess.", about=None, more=(), options=None, without="",
+          **spec):
     def block(name, body):
         body = textwrap.indent(body, "  ")
         return f"```yaml\n{name}: |\n{body}\nadded_claims: {added}\nchanges_made: []\n```"
 
     model(writer=block("body_markdown", text), humanizer=block("resulting_text", edited or text),
-          final_reviewer=[meaning, consistency])
+          final_reviewer=[meaning, consistency], without=without)
     source = Source("S001", "Restores in practice", ["Lee, Ana"], publication_date=date(2024, 5, 1),
                     retrieved_text=read, freshness=freshness or SourceFreshness(),
                     **(about or {"doi": "10.5555/restores"}))
@@ -105,7 +106,7 @@ CASES = {
          "read": f"{TEXT} {LONG}"},
         {"Citations changed in the edit or do not fit the reference list":
          'its citation was dropped: "Teams that rehearse a restore',
-         "The review of the meaning did not pass": '"2024" appeared 2x in the original vs 1x'}),
+         "The meaning may have changed": '"2024" appeared 2x in the original vs 1x'}),
     "nobody confirms the source": (
         {"options": {**CHECKED, "citation_providers": []}},
         {"Records do not confirm the cited works": "in practice: No authoritative record was retrieved."}),
@@ -138,11 +139,18 @@ CASES = {
         {"Sources could not be confirmed": "Restores in practice: URL returned HTTP status 404."}),
     "the edit changed the meaning": (
         {"meaning": FAILED.format("differences", "FACT_CHANGED", "The guess became a fact.")},
-        {"The review of the meaning did not pass": "The guess became a fact."}),
+        {"The meaning may have changed": "The guess became a fact."}),
     "the edit changed a number": (
         {"text": f"{RESULT} (Lee, 2024).", "edited": f"{RESULT.replace('90', '60')} (Lee, 2024).",
          "read": RESULT},
-        {"The review of the meaning did not pass": '"90" appeared 1x in the original vs 0x'}),
+        {"The meaning may have changed": '"90" appeared 1x in the original vs 0x'}),
+    "the reviewer is not sure": (
+        {"meaning": FAILED.format("differences", "UNCERTAIN", "The guess sounds firmer.")
+         .replace("FAIL", "PASS_WITH_WARNINGS").replace("blocker", "warning")},
+        {"The meaning may have changed": "The guess sounds firmer."}),
+    "no model checked the edit": (
+        {"edited": TEXT.replace("that nobody", "nobody"), "without": "final_reviewer"},
+        {"No second model checked what a model changed": "--review-provider"}),
     "the text contradicts itself": (
         {"consistency": FAILED.format("findings", "LABEL_MISMATCH", "Step two comes before step one.")},
         {"The review of the consistency did not pass": "Step two comes before step one."}),
@@ -186,6 +194,10 @@ def test_a_paper_without_a_problem_is_ready(model):
 
     assert (report.status, report.reasons) == ("READY", [])
     assert report.render_text().endswith("STATUS: READY")
+
+
+def test_an_edit_that_changed_nothing_needs_no_reviewer(model):
+    assert paper(model, options=CHECKED, without="final_reviewer").reasons == []
 
 
 def test_a_remark_that_holds_nothing_back_is_shown_too(model):

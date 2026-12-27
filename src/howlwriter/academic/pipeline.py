@@ -116,6 +116,7 @@ from howlwriter.review.meaning import (
     RealModelMeaningReviewer,
     SemanticMeaningResult,
     findings_to_check,
+    meaning_reasons,
 )
 from howlwriter.voice.selection import provenance_record, require_loaded
 
@@ -996,9 +997,7 @@ def _run_academic_pipeline(
         hold("SOURCE_INTEGRITY", "Sources could not be confirmed",
              [" ".join([f"{f['source_title']}:", *filter(None, f["diagnostics"])]) for f in doubtful],
              "blocked" if any(f["severity"] == "BLOCKING" for f in doubtful) else "warning")
-    if meaning_det.status != "PASS" or (semantic_res is not None and semantic_res.verdict == "FAIL"):
-        hold("SEMANTIC_REVIEW", "The review of the meaning did not pass",
-             findings_to_check(meaning_det, semantic_res))
+    reasons += meaning_reasons(meaning_det, semantic_res, by_model=humanizer_provider is not None)
     if consistency_res is not None and consistency_res.verdict == "FAIL":
         hold("SEMANTIC_REVIEW", "The review of the consistency did not pass",
              [f.description for f in consistency_res.findings if f.severity != "info"]
