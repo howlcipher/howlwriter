@@ -328,6 +328,50 @@ def test_rules_that_nothing_checks_are_named_and_hold_nothing_back(model):
     assert [f"\n  - {text}\n" in report.render_text() for text in rules] == [True] * 4
 
 
+RUBRIC = [
+    "Avoid jargon", "Contractions are not allowed", "Use a formal academic tone", "Proofread your paper",
+    "Strong introduction and conclusion", "The thesis is clear and defensible", "Submit as a PDF"]
+
+
+def test_ordinary_rules_of_a_rubric_do_not_hold_a_paper_back(model):
+    """No text of a paper says "jargon", so "Avoid jargon" was missing in every one."""
+    report = paper(model, requirements=[*RUBRIC, "Explain why plans that nobody tried are guesses"])
+
+    assert (report.status, report.reasons, report.unchecked_requirements) == ("READY", [], RUBRIC)
+
+
+def test_missing_content_next_to_such_rules_still_holds_a_paper_back(model):
+    report = paper(model, requirements=["Avoid jargon. Explain the encryption of backup tapes."])
+
+    [reason] = report.reasons
+    assert (report.status, reason.title) == ("NEEDS_REVIEW", "Requirements are not covered")
+    assert "Explain the encryption of backup tapes." in " ".join(reason.findings)
+    assert "jargon" not in " ".join(reason.findings)
+    assert report.unchecked_requirements == ["Avoid jargon."]
+
+
+@pytest.mark.parametrize("more, target", [
+    ("Write an abstract. At most 8 words.", 11),  # refused: "its length is set to 11 words"
+    ("Each paragraph must be clear. It must not exceed 5 words.", 11),
+    ("Write an abstract. At most 8 words. At most 20 words in total.", None),
+])
+def test_the_length_of_a_part_in_a_pasted_assignment_does_not_limit_the_paper(model, more, target):
+    settings = {"target_words": target} if target else {}
+    report = paper(model, topic=f"Explain why restores fail. {more}", **settings)
+
+    assert (report.status, report.reasons) == ("READY", [])
+    part = "At most 8 words." if "abstract" in more else "It must not exceed 5 words."
+    assert part in report.unchecked_requirements
+
+
+def test_a_rule_that_says_it_in_a_pasted_assignment_counts(model):
+    """"It must cite at least five sources" was neither used nor named."""
+    report = paper(model, topic="Explain why restores fail. It must cite at least five sources.")
+
+    [reason] = report.reasons
+    assert reason.title == "Too few sources are cited" and "Required: 5" in " ".join(reason.findings)
+
+
 def test_a_limit_that_only_the_outline_names_is_kept_or_refused(model):
     def outline(note):
         nodes = [{"kind": "style_note", "text": note}]

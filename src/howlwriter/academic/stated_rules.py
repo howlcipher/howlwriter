@@ -1,22 +1,38 @@
 """Rules of an assignment that can be read without understanding its topic: length, sources, citing, looks.
 
 "The paper must be 3 to 5 pages" and "Cite at least five sources" passed for every paper that met
-`target_words`, because nothing read the number. "Include an APA 7 reference page" failed for papers
-that had one, because their text does not use these words.
+`target_words`, because nothing read the number. "Include an APA 7 reference page" and "Avoid jargon" held
+papers back, because their text does not use these words.
 
-A sentence is read only if each of its words belongs to such a rule, or if it begins like "Write a 5-page
-paper on ...". "Compare at least two hash functions" is about the topic. A number counts only if its clause
-is about the paper as a whole, which "Include a one-page bibliography", "Each section needs two sources" and
-"Do not use more than 40 words from a source" are not. A rule that is not read is named in the report. One
-that is read wrongly would change the paper.
+Three questions are answered here:
+
+- Which limits does a sentence set (`stated_limits`)? It is read only if each of its words belongs to such a
+  rule, or if it begins like "Write a 5-page paper on ...". "Compare at least two hash functions" is about
+  the topic. A number counts only if its clause is about the paper as a whole, which "Include a one-page
+  bibliography", "Each section needs two sources" and "Do not use more than 40 words from a source" are not.
+- Is a sentence about the writing (`says_how_to_write`, `forbids`), or does it say what the paper has to
+  tell (`content_of`)? Only the second is looked for in the text.
+- Whose length is it? After "Write an abstract." the sentence "At most 250 words." means the abstract
+  (`_kinds_in`). `rules_of` finds the rules in a topic that is a whole assignment.
+
+A rule that is not read is named in the report. One that is read wrongly would change the paper.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
+from howlwriter.academic.assignment_words import (
+    CITING_WORDS,
+    FORM_WORDS,
+    LIMIT_WORDS,
+    PAPER_WORDS,
+    VERBS,
+    words_of,
+)
 from howlwriter.academic.outline_bridge import author_content
 from howlwriter.domain.sentences import split_sentences
 from howlwriter.research.authority import KINDS
@@ -28,45 +44,6 @@ _NUMBERS = {word: str(number) for number, word in enumerate(
     "one two three four five six seven eight nine ten eleven twelve".split(), 1)}
 _NUMBERS |= {"fifteen": "15", "twenty": "20"}
 
-_WORDS = frozenset("""
-    a all an and any are as at be being but by can cannot do does for from go have has in into is it its may
-    more must need needs no not of on only or over shall should than that the there these this to total under
-    up use used using will with within without you your
-    about above approximately around below between exactly exceed fewer least less limit limited longer max
-    maximum min minimum most number roughly shorter which
-    assignment body content document essay final full main memo paper proposal reflection report response
-    submission text typed work
-    contain contains include included includes including keep provide required requirement requirements stay
-    submit write written brief concise short double spaced spacing long length count counted counting
-    exclude excluded excludes excluding page pages word words
-    arial calibri current font fonts margin margins new person recent roman side sides size times
-    article articles citation citations cite cited cites citing journal papers publication publications
-    reference references source sources studies study works
-    academic additional authoritative credible different distinct external high journals outside peer
-    quality refereed reliable reputable reviewed scholarly separate support supported supporting supports
-    apa back bibliography format formatted front style
-""".split())
-
-#: With these a sentence says how to cite, and still nothing about the topic. A title page is another matter.
-_CITING = (_WORDS - {"front"}) | frozenset("""
-    accurate accurately according add appropriate appropriately argument arguments attach claim claims
-    complete consistent consistently correct correctly each end every evidence fact facts factual follow
-    following formatting full guidelines ideas information list once parenthetical proper properly rules
-    statement statements throughout
-""".split())
-#: With these it says how the paper looks, who speaks in it, what age its sources have or how it is submitted.
-_LOOKING = _WORDS | _CITING | frozenset("""
-    active inch inches line lines numbered numbers passive past point points present pt single tense voice
-    accepted before blackboard canvas day days deadline doc docx due file friday google hour hours late
-    microsoft midnight monday pdf saturday sunday thursday tuesday upload wednesday week weeks
-    last mix newer old older primary published secondary since types variety year years
-    blogs integrity internet online original own plagiarism plagiarize plagiarized tolerated websites
-    wikipedia will
-""".split())
-_ABOUT_LOOKS = re.compile(
-    r"\b(?:person|(?:active|passive) voice|(?:past|present) tense|font|points?|margins?|spac(?:ed|ing)|front|"
-    r"page numbers|submit|upload|due|docx?|pdf|recent|older|newer|years?|primary|secondary|variety|"
-    r"blogs|excluding|internet|online|original|own|plagiari\w+|websites|wikipedia)\b")
 _ABOUT_CITING = re.compile(r"\b(?:cit(?:e|ed|es|ing|ations?)|references?|sources?|bibliography|apa|back)\b")
 _SOURCE = re.compile(
     r"\b(?:sources?|references?|citations?|articles?|journals?|studies|publications?|works)\b")
@@ -77,7 +54,7 @@ _QUANTITY = re.compile(
     r"(?:(?!of (?:which|them)\b)(?:[a-z]+[ ,-]+){0,6}?)"
     r"(?P<unit>words?|pages?|citations?(?! (?:style|format))|sources?|references?|articles?|studies|"
     r"publications?|works|journals?|"
-    r"(?<=academic )papers|(?<=scholarly )papers|(?<=reviewed )papers|(?<=journal )papers)\b")
+    r"(?<=academic )papers|(?<=scholarly )papers|(?<=reviewed )papers)\b")
 _LEAST = re.compile(r"\b(?:at least|min(?:imum)?|or more)\b")
 _MOST = re.compile(r"\b(?:at most|max(?:imum)?|up to|limit(?:ed)?|within|or (?:less|fewer))\b")
 _MORE_THAN = re.compile(r"\b(?:(?:more|longer) than|over|above|exceed)\b")
@@ -99,7 +76,7 @@ _PAPER = re.compile(
 #: What does not count for the length, or is counted with the rest: "5 pages, not including the title page".
 _EXTENT = re.compile(
     r"\b(?:excluding|plus|without)(?:[ ,]+(?:abstract|all|an?|and|any|appendi(?:x|ces)|back|bibliography|"
-    r"charts?|citations?|figures?|footnotes?|front|graphs?|images?|or|references?|tables?|the|your|"
+    r"charts?|citations?|figures?|footnotes?|front|graphics?|graphs?|images?|or|references?|tables?|the|your|"
     r"\d+ pages? of)\b)+|"
     r"\bincluding(?:[ ,]+(?:an?|and|any|back|bibliography|citations|front|or|references|the|your|"
     r"\d+ pages? of)\b)+")
@@ -133,9 +110,11 @@ _LEAD = (
     r"then|this|to|unit|us|want|we|week|will|you|your)[ ,:]+)*")
 _WRITE = r"(?:write|submit|prepare|produce|compose|draft|create|develop|complete)"
 _DO = (
-    r"(?:(?:please|you (?:are to|must|need to|should|will)) )?(?:analy[sz]e|answer|argue|assess|compare|"
-    r"critique|define|describe|discuss|evaluate|examine|explain|explore|give|identify|introduce|outline|"
-    r"present|propose|reflect|respond|review|show|summari[sz]e|tell|write)\b")
+    r"(?:(?:please|you (?:are to|must|need to|should|will)) )?"
+    r"(?:address|analy[sz]e|answer|apply|argue|assess|compare|consider|contrast|cover|critique|define|"
+    r"demonstrate|describe|discuss|evaluate|examine|explain|explore|give|highlight|identify|illustrate|"
+    r"interpret|introduce|investigate|justify|list|name|outline|present|propose|reflect|relate|research|"
+    r"respond|review|show|state|summari[sz]e|tell|trace|write)\b")
 _A = rf"(?:an?|the|your) {_ADJECTIVES}"
 #: With one of these the topic follows, and the length is that of the paper all the same: "Write a 5-7 page
 #: paper on tides", "Write a paper of at least 5 pages on tides", "In a 3-page essay, discuss tides". But
@@ -149,6 +128,109 @@ _TOPIC_OPENINGS = tuple(map(re.compile, (
     rf"{_LEAD}(?:{_WRITE} (?P<limit>{_AMOUNT})|in (?P<within>{_AMOUNT}),? {_DO})",
     rf"{_LEAD}{_DO}.*\bin (?P<limit>{_AMOUNT})\W*$")))
 _INSTRUCTS = re.compile(rf"{_LEAD}(?:{_DO}|{_WRITE}\b)")
+_ABOUT_IT = r"(?:(?:essay|paper|report)[ ,:]+(?:(?:has|is|must|needs|shall|should|to|will) )+)?"
+_ASKS = re.compile(rf"{_LEAD}{_ABOUT_IT}{_DO}")
+#: The words of a request. "Include a section on phishing" and "A summary of the attack" ask for the attack.
+_PART_ABOUT = (
+    r"(?:[\w-]+,?\s+){0,4}?(?:analysis|chapter|comparison|description|discussion|evaluation|explanation|"
+    r"overview|paragraph|part|section|summary)\s+(?:about|for|of|on)\b")
+_REQUEST = re.compile(
+    rf"{_LEAD}{_ABOUT_IT}(?:(?:{_DO}|(?:add|contain|have|include|incorporate|mention|need|provide)\b)"
+    rf"(?:\s+{_PART_ABOUT})?|"
+    rf"(?:an?|one|the)\s+{_PART_ABOUT})", re.IGNORECASE)
+#: "in your own words", "with at least two examples": how the paper has to do it.
+_MANNER = re.compile(
+    r"[\s,]+(?:by|in|using|with|without)\b(?!-)(?=.*\b(?:"
+    r"citations?|citing|colloquialisms|contractions|depth|details?|evidence|examples?|figures?|format|"
+    r"jargon|language|manner|pages?|paragraphs?|person|quot(?:es?|ations?|ing)|references?|sentences?|slang|"
+    r"sources?|style|tables?|tense|terms|tone|voice|way|words?)\b)", re.IGNORECASE)
+#: It stands at the end and is no longer than this.
+_LONGEST_MANNER = 300
+#: Parts that a paper names if it has them. "Include an abstract" is checked, "Strong introduction" is not.
+_PARTS = (
+    r"(?:abstract|appendi(?:x|ces)|background|conclusions?|discussion|figures?|introduction|limitations|"
+    r"methods?|results|tables?)")
+_HAS_PART = re.compile(
+    rf"{_LEAD}{_ABOUT_IT}(?:add|contain|have|include|need|provide|write)s?\b(?=.*\b{_PARTS}\b)"
+    rf"(?:[ ,]+(?:{_PARTS}|an?|and|body|both|brief|clear|final|headings?|one|or|paragraphs?|sections?|"
+    r"separate|short|the|with|your)\b)+\W*$")
+#: With these a word is no sign of the paper: "the claim that ...", "sources of error", "Section 230".
+_NOT_THE_PAPER = re.compile(
+    r"\b(?:(?:argument|assumption|claim|finding|idea)s? that|sources? of|access points?|in[- ]person|"
+    r"e-?readers?|(?:article|section|title) \d+)\b")
+#: "Answer all parts of the prompt": the assignment itself.
+_THE_QUESTION = re.compile(
+    r"\b(?:all|each|every|the|this) (?:[a-z]+ )?(?:prompt|question)s?\b(?! (?:injections?|of)\b)")
+#: "Be specific" and "Write for a general audience" are about the paper without a word for it.
+_WRITES = re.compile(rf"{_LEAD}(?:be|write)\b(?! (?:about|down|how|on|what|why)\b)")
+#: A paper has these, and the world has them, too: "Describe the requirements", "Project goals".
+_ALSO_THINGS = frozenset("""
+    document documents figure figures finding findings image images limit limits points project projects
+    report reports requirement requirements research response responses sequence sequences source sources
+    structure support work
+""".split())
+#: "Explain why active voice is easier to read" is a topic, and "Use active voice" is a rule.
+_ALSO_TOPICS = _ALSO_THINGS - {"figure", "figures", "finding", "findings", "source", "sources"} | {
+    *"grammar jargon language person plagiarism punctuation slang spelling style text tone usage".split(),
+    *"vocabulary voice writing".split()}
+#: "The introduction must name the exploit": what it must name is content.
+_MUST_TELL = re.compile(
+    rf"\b(?:must|(?:has|have|needs?) to|shall|should) (?:be about\b|quote\b|{_DO})|\b(?:is|are) about\b")
+#: This asks for a view on the sentence before it: "Students should not use phones in class. Discuss."
+_WHAT_DO_YOU_THINK = re.compile(
+    r"[.!?:;\"\u201d]\s*(?:argue|assess|comment|discuss|do you agree|evaluate|explain|justify)"
+    r"(?:\W+(?:against|agree|and|answer|claim|critically|disagree|explain|for|give|it|justify|not|on|opinion|"
+    r"or|position|reasons?|statement|the|this|to what extent|view|whether|why|with|you|your))*\W*$",
+    re.IGNORECASE)
+
+#: Whose "must not" is a rule for the author. In "a stage may not use a tool before ..." it is a subject's.
+_AUTHOR = (
+    r"(?:you|we|students?|authors?|writers?|it|(?:(?:the|your|this|each|every|all) )?(?:final )?"
+    r"(?:abstract|assignment|body|citations?|conclusion|document|draft|essay|headings?|introduction|memo|"
+    r"papers?|paragraphs?|post|proposal|quot(?:es?|ations?)|reflection|report|response|sections?|sentences?|"
+    r"sources?|submission|text|title|work|writing))")
+_FORBIDS = re.compile("|".join((
+    # "Do not ...", "Style: avoid ...", "Try not to ...", "No contractions"
+    r"(?:^|[,;:(.]\s*|\b(?:also|and|but|careful|note|please|sure|try|you)\s+)"
+    r"(?:(?:do not|never)(?! (?:fail|hesitate)\b)|not to|avoid|refrain from)\b",
+    r"^no (?!(?:fewer|later|less|longer|more|one)\b)(?:(?!(?:are|can|could|did|do|does|had|has|have|is|may|"
+    r"might|must|should|was|were|will|would)\b)\S+ ?){1,8}$",
+    # "You may not ...", "The paper must never ..."
+    rf"\b{_AUTHOR} (?:can|could|do|does|may|must|shall|should|will) (?:not|never)\b",
+    r"\b(?:students?|you) are not (?:allowed|permitted|to)\b|\bunder no circumstances\b",
+    # "Contractions are not allowed", "Wikipedia may not be used", "Slang should be avoided"
+    r"\bnot (?:an? )?(?:be )?(?:accept(?:able|ed)|allowed|cited|counted|credible|graded|included|permitted|"
+    rf"quoted|reliable|tolerated|used)\b(?!.*: {_DO})",
+    rf"\b(?:banned|be avoided|discouraged|forbidden|prohibited|unacceptable)\b(?!.*: {_DO})",
+    r"\bplagiari[sz]\w* (?:can|is|may|must|results?|will)\b")))
+#: Where a sentence that asks for content turns to what is forbidden.
+_TURN = re.compile(
+    r"(?:\s*;\s*(?:(?:and|also|but|please)\s+)*|,?\s+but\s+(?:please\s+)?)"
+    r"(?=(?:avoid|do(?: not|n['\u2019]?t)|never|refrain from)\b)|"
+    r"(?:,\s+(?:and\s+)?|(?P<and>\s+and\s+))(?:please\s+)?(?=do(?: not|n['\u2019]?t)\b)", re.IGNORECASE)
+_INSTEAD = re.compile(r"\binstead\b(?! of\b)", re.IGNORECASE)
+#: A sentence with one of these, or with a verb in front, tells the author something. A heading does not.
+_TELLS = re.compile(r"\b(?:avoid|due|have to|must|needs? to|never|no|not|please|required|shall|should)\b")
+_IN_FRONT = re.compile(r"(?:(?:for|if|in|on|when)\b[^,]*, )?([a-z]*)")
+#: So many sentences of a topic about form are named one by one. A pasted syllabus can have a hundred.
+_NAMED_ONE_BY_ONE = 5
+#: How many words a part of a paper has at most. After "Write an abstract." the sentence "At most 250 words."
+#: means the abstract, and "At least 1500 words." cannot.
+_LONGEST_PART = tuple((words, re.compile(rf"\b(?:{names})\b")) for words, names in (
+    (40, r"bullets?|captions?|headings?|sentences?|subheadings?|subtitles?|titles?"),
+    (300, r"annotations?|endnotes?|entr(?:y|ies)|examples?|footnotes?|paragraphs?|quot(?:e|ation)s?|slides?"),
+    (500, r"abstracts?"),
+    (1000, r"appendi(?:x|ces)|chapters?|conclusions?|drafts?|introductions?|outlines?|posts|repl(?:y|ies)|"
+           r"responses|(?:sub)?sections?|(?:each|every) (?:[a-z-]+ )?(?:answer|part|question|task)|"
+           r"(?:add|contain|have|include|need|provide)s? (?:an?|one|the) (?:[a-z-]+,? ){0,3}(?:analysis|"
+           r"comparison|definition|description|discussion|explanation|list|overview|summary|synopsis|"
+           r"table)")))
+_WORDS_PER_PAGE = 275
+#: With one of these a limit can be that of another thing.
+_MEANS_ANOTHER = re.compile(
+    r"\b(?:it|its|that|these|this)\b(?! (?:assignment|document|essay|paper|report|submission)\b)")
+_MEANS_THE_PAPER = re.compile(r"\b(?:assignment|document|essay|paper|report|submission|total)\b")
+_SUBORDINATE = re.compile(r"\b(?:because|how|if|that|what|when|where|whether|which|who|why)\b", re.IGNORECASE)
 _LENGTH = re.compile(r"\d[ -]*(?:words?|pages?)\b")
 _FOR_EACH = re.compile(r"\b(?:another|each|every|per)\b")
 
@@ -179,13 +261,18 @@ _SAME = tuple((re.compile(pattern), same) for pattern, same in (
     (r"(?:>=|\u2265) ?", "at least "), (r"(?:<=|\u2264) ?", "at most "), (r"> ?(?=\d)", "more than "),
     (r"< ?(?=\d)", "fewer than "), (r"~ ?(?=\d)|\bapprox\b\.?", "about "), (r"\b(min|max)\.", r"\1"),
     (r"(?<=\d) ?pp\b\.?", " pages"),
+    (r"\b(do|does|did|must|should|could|would|has|have|had|is|are|was|were)n['\u2019]?t\b", r"\1 not"),
+    (r"\bcan['\u2019]t\b|\bcannot\b", "can not"), (r"\bwon['\u2019]t\b", "will not"),
+    (r"\b(?:do not forget|make sure|remember|be sure) to\b", ""),
+    (r"\bword[- ]process(?:ing|or|ed)\b", "word"), (r"\bwriting cent(?:er|re)\b", "tutor"),
     (r"\b(?:title|cover) (?:page )?and (?:the )?references? pages?\b", "front and back"),
     (r"\bapa[ -]?7(?:th)?\b(?: ed(?:ition\b|\.))?|\b(?:7th|seventh) ed(?:ition\b|\.)", "apa"),
     (r"\b(?:references?|works cited) (?:page|list|section)\b", "back"),
     (r"\b(?:title|cover) page\b", "front"),
     (r"\b(?:first|second|third)[ -]person\b", "person"),
-    (r"\b(?:not (?:including|counting)|do(?:es)? not (?:include|count)|exclusive of|in addition to)\b",
-     "excluding"),
+    (r"\b(count|length|limit|pages?|words?) (?:do(?:es)?|must|should) not (?:include|count)\b",
+     r"\1 excluding"),
+    (r"\b(?:not (?:including|counting)|exclusive of|in addition to)\b", "excluding"),
     (r"\(?(?:\+/-|\u00b1|plus or minus) ?10 ?(?:%|percent)\)?", ""),
     (rf"\b(?:{'|'.join(_NUMBERS)})\b", lambda word: _NUMBERS[word[0]]),
     (r"\b(\d+)[ -]hundred\b", r"\g<1>00"), (r"\b(\d+)[ -]thousand\b", r"\g<1>000"),
@@ -208,13 +295,30 @@ _SAME = tuple((re.compile(pattern), same) for pattern, same in (
 ))
 #: "At least 5 sources, 3 of which must be peer-reviewed": the 3 are sources, too.
 _OF_THESE = re.compile(
-    r"((?:at (?:least|most) |(?:an? )?(?:maximum|minimum) of |(?:no )?(?:fewer|less|more) than )?\b\d+)"
-    r"(?: of (?:which|them|these|those))?(?= (?:(?:must|should|need to|have to) be|are|being)\b)")
+    r"\b(\d+)(?: of (?:which|them|these|those))?(?= (?:(?:must|should|need to|have to) be|are|being)\b)")
 
 
+#: What a list has in front of a sentence: "2) ", "- ", "Part 1: ".
+_MARK = re.compile(
+    r"\s*(?:(?:\(?(?:\d{1,2}|[a-z]|[ivx]{1,4})[.):]|\d{1,2}(?:\.\d{1,2})+(?=\s+(?-i:[A-Z]))|\[[ x]?\]|"
+    r"[-*#\u2013\u2014\u2022\u25aa\u25cf]+\d*|"
+    r"(?:part|q|question|requirement|section|step|task)\s?\d*\s?[-.:)\u2013])\s+)+", re.IGNORECASE)
+#: What a sentence is worth: "(10 points)".
+_WORTH = re.compile(
+    r"\s*[(\[]\d+(?:\.\d+)?\s*(?:%|(?:marks?|percent|points?|pts?)\b)[^)\]]*[)\]]", re.IGNORECASE)
+
+
+def _bare(text: str) -> str:
+    """The sentence without its number in a list and without what it is worth."""
+    text = _WORTH.sub("", " ".join(text.split()))
+    return text[mark.end():] if (mark := _MARK.match(text)) else text
+
+
+@lru_cache(maxsize=2048)
 def _plain(text: str) -> str:
     """The sentence in small letters, with digits for numbers and "3-5" for a range."""
-    text = " ".join(text.lower().replace("\u2013", "-").replace("\u2014", " - ").split())
+    text = re.sub(r"[*_`]+(?=\S)|(?<=\S)[*_`]+", "", _bare(text)).lower()
+    text = " ".join(text.replace("\u2013", "-").replace("\u2014", " - ").split())
     for pattern, same in _SAME:
         text = " ".join(pattern.sub(same, text).split())
     text = _OF_THESE.sub(
@@ -228,8 +332,8 @@ def _kind(clause: str) -> str | None:
     return found[-1 if re.search(r"\bor\b(?! (?:more|less|fewer))", clause) else 0] if found else None
 
 
-def _belongs(text: str, words: frozenset[str]) -> bool:
-    return set(re.findall(r"[^\W\d_]+", text)) <= words
+def _consists_of(plain: str, words: frozenset[str]) -> bool:
+    return words_of(plain) <= words
 
 
 def _clauses(plain: str) -> list[str]:
@@ -251,7 +355,7 @@ def _opening(plain: str, openings: tuple[re.Pattern[str], ...]) -> re.Match[str]
 def _read(text: str) -> tuple[list[str], str, str]:
     """The rules that can be about the whole paper, all that the sentence says about form, and the rest."""
     plain = _EXTENT.sub(", ", _ASIDE.sub("", _plain(text)))
-    if _belongs(plain, _WORDS):
+    if _consists_of(plain, LIMIT_WORDS):
         return _clauses(plain), plain, ""
     opening = _opening(plain, _OPENINGS)
     if not opening:
@@ -259,7 +363,7 @@ def _read(text: str) -> tuple[list[str], str, str]:
     rest = plain[opening.end():]
     # "... with at least 4 sources" at the end
     end = next((cut.start() for cut in re.finditer(r"\b(?:and|cit(?:e|es|ing)|us(?:e|es|ing)|with)\b", rest)
-                if _belongs(rest[cut.start():], _WORDS)), len(rest))
+                if _consists_of(rest[cut.start():], LIMIT_WORDS)), len(rest))
     return [opening["limit"], *_clauses(rest[end:])], opening[0] + rest[end:], rest[:end]
 
 
@@ -272,11 +376,13 @@ def stated_limits(text: str) -> list[StatedLimit]:
         if len(re.findall(r"\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?", clause)) != (1 if quantity else 0):
             return []  # It has a number of something else, or numbers that belong together.
         if not quantity:
-            if kind and (negated or re.search(r"\bincluding\b", clause)):
+            if not kind:
+                continue
+            if negated or re.search(r"\bincluding\b", clause):
                 return []  # Some of them have to be of the kind, and the sentence does not say how many.
-            if kind and found and found[-1].unit == "sources" and not found[-1].kind:
+            if found and found[-1].unit == "sources" and not found[-1].kind:
                 found[-1] = replace(found[-1], kind=kind)  # "five sources, all of which must be scholarly"
-            elif kind and _SOURCE.search(clause):
+            elif _SOURCE.search(clause):
                 found.append(StatedLimit(text, "sources", kind=kind))
             continue
         unit = re.sub(r"s$", "", quantity["unit"]) + "s"
@@ -301,10 +407,12 @@ def stated_limits(text: str) -> list[StatedLimit]:
         elif _MOST.search(clause):
             low, high = None, low
         elif is_length and not _LEAST.search(clause):
+            if unit == "words" and low % 5 and clause == quantity[0]:
+                return []  # "Word count: 683" stands on a sample page. Nobody asks for it.
             is_aim = True
         elif re.search(r"\bexactly\b", clause):
             high = low
-        found.append(StatedLimit(text, unit, low, high, is_aim, None if is_length else kind))
+        found.append(StatedLimit(text, unit, low, high, is_aim, kind))
     aims = [limit.unit for limit in found if limit.is_aim]
     return found if len(aims) == len(set(aims)) else []
 
@@ -312,63 +420,191 @@ def stated_limits(text: str) -> list[StatedLimit]:
 def says_how_to_cite(text: str) -> bool:
     """Whether the sentence only asks for citations, for APA style or for a reference page."""
     plain = _plain(text)
-    return (_belongs(plain, _CITING) and bool(_ABOUT_CITING.search(plain))
+    return (_consists_of(plain, CITING_WORDS) and bool(_ABOUT_CITING.search(plain))
             and not _NEGATED.search(plain) and not re.search(r"\d|\bexcluding\b", plain))
 
 
-def says_how_it_looks(text: str) -> bool:
-    """Whether the sentence is only about looks, the grammatical person, submitting or the age of sources.
+def says_how_to_write(text: str) -> bool:
+    """Whether the sentence is only about form, language, quality, submitting or grading of a paper.
 
-    "Sources are not required" belongs here, too: there is nothing to check.
+    There is nothing to look for in the text of the paper. "Sources are not required" belongs here, too. Any
+    other edition of APA than the seventh does not: HowlWriter does not write it, so no paper keeps that rule.
+    A word that no list has does not matter if the sentence names twice as many of a paper. Of 900 sentences
+    on content, from real assignments and lists of essay topics, none does.
     """
     plain = _plain(text)
-    return _belongs(plain, _LOOKING) and bool(
-        _ABOUT_LOOKS.search(plain) or _NEGATED.search(plain) and _ABOUT_CITING.search(plain))
+    if _HAS_PART.search(plain) or re.search(r"\bapa\b.*\d", plain):
+        return False
+    asks = _ASKS.search(plain)
+    # In "The paper should explain the problem" only what follows the verb can be a word of the paper.
+    about = _THE_QUESTION.sub("assignment", _NOT_THE_PAPER.sub("", plain[asks.end():] if asks else plain))
+    named, unknown = words_of(about) & PAPER_WORDS, words_of(plain) - FORM_WORDS
+    if unknown:
+        tells = _MUST_TELL.search(plain) or _REQUEST.search(plain) or plain.endswith("?")
+        return not tells and len(named - _ALSO_THINGS) >= 2 * len(unknown)
+    writes = _WRITES.search(plain) and not plain.endswith("?")
+    return bool(writes or (named - _ALSO_TOPICS if asks else named))
 
 
-def says_more_than_it_limits(text: str) -> bool:
-    """Whether a sentence with a limit or a rule for citing also has a rule that nothing checks."""
+def asks_for_content(text: str) -> bool:
+    """Whether the text begins like "Explain ..." or ends like "... Discuss.": its "not" is no rule then."""
+    asks = _WHAT_DO_YOU_THINK.search(text) or _REQUEST.search(_bare(text))
+    return bool(asks) and not says_how_to_write(text)
+
+
+def _request(text: str) -> tuple[str, str]:
+    """What the paper has to have and in which manner: "how tides work" and "in your own words"."""
+    text = _bare(text)
+    wanted = text[request.end():] if (request := _REQUEST.search(text)) else text
+    manner = next((cut.start() for cut in _MANNER.finditer(wanted, max(0, len(wanted) - _LONGEST_MANNER))
+                   if _consists_of(_plain(wanted[cut.start():]), FORM_WORDS)), len(wanted))
+    return wanted[:manner].strip(), wanted[manner:].strip()
+
+
+def content_of(text: str) -> str:
+    """What the paper has to have: "how tides work" of "Explain how tides work in your own words"."""
+    return _request(text)[0] or text
+
+
+def forbids(text: str) -> bool:
+    """Whether the sentence tells the author what not to do: "Don't use Wikipedia", "No contractions".
+
+    "Should pets be banned?" does not.
+    """
+    plain = _plain(text)
+    return not plain.endswith("?") and not asks_for_content(text) and bool(_FORBIDS.search(plain))
+
+
+def split_what_is_forbidden(text: str) -> list[str]:
+    """What the text asks for, and on its own each sentence, or end of a sentence, that forbids something.
+
+    "Discuss the risks, but do not name vendors" has two parts: only the first can be looked for in the paper.
+    """
+    if _WHAT_DO_YOU_THINK.search(text):
+        return [text]
+    wanted: list[str] = []
+    forbidden: list[str] = []
+    for sentence in _sentences(text):
+        turn = _TURN.search(sentence) if asks_for_content(sentence) else None
+        if turn and not (turn["and"] and _SUBORDINATE.search(sentence[:turn.start()])):
+            wanted.append(sentence[:turn.start()])
+            forbidden.append(sentence[turn.end():])
+        else:
+            (forbidden if forbids(sentence) else wanted).append(sentence)
+    parts = [*([" ".join(wanted)] if wanted else []), *forbidden]
+    return parts if len(parts) > 1 else [text]
+
+
+def says_more_than_it_checks(text: str) -> bool:
+    """Whether a sentence with a limit, a rule for citing or a content also has a rule that nothing checks."""
+    if not stated_limits(text) and not says_how_to_cite(text):
+        return bool(_request(text)[1])
     plain, (_, form, rest) = _plain(text), _read(text)
     looks = r"\b(?:current|font|margins?|person|recent|spac(?:ed|ing)|typed)\b"
     return bool(re.search(r"\d", rest) or _ASIDE.search(plain) or re.search(looks, form or plain))
 
 
-def split_rules(text: str) -> tuple[list[str], str]:
-    """The sentences of the text that are such a rule on their own, and the rest of the text.
+def _parts_in(plain: str, is_content: bool) -> str:
+    """The words that can name a part of the paper, so that a limit in the next sentence is that of the part.
 
-    In "Write an abstract. Maximum 250 words." the second sentence is about the abstract. After any other
-    sentence a rule has to name the paper, and a pronoun may mean something that the rule does not say.
+    "Summarize chapter 3" names no part, and "Describe each attack" as many as there are attacks.
+    """
+    asks = _ASKS.search(plain)
+    if asks and not re.search(r"\b(?:give|write)$", asks[0]):
+        return "every part" if _FOR_EACH.search(plain) else ""
+    if asks or is_content:
+        plain = re.split(r"\b(?:about|for|from|of|on|that)\b", plain)[0]
+    return plain if any(names.search(plain) for _, names in _LONGEST_PART) else ""
+
+
+def _is_of_a_part(limits: list[StatedLimit], before: str) -> bool:
+    """Whether the limit can be that of the one part that these words name."""
+    size = max(((limit.high or limit.low or 0) * (_WORDS_PER_PAGE if limit.unit == "pages" else 1)
+                for limit in limits if limit.unit in ("words", "pages")), default=0)
+    parts = [names.findall(before) for words, names in _LONGEST_PART if size <= words]
+    return len({part.rstrip("s") for found in parts for part in found}) == 1
+
+
+def _is_a_length(limits: list[StatedLimit]) -> bool:
+    return any(limit.unit in ("words", "pages") for limit in limits)
+
+
+def _kinds_in(text: str) -> list[tuple[str, str]]:
+    """The sentences of the text, and what each one is where it stands.
+
+    A "rule" is about the whole paper, "forbidden" is what the author must not do, and "content" is anything
+    else without a limit. The limit in "Write an abstract. At most 250 words." is that of a "part", and in
+    "Explain the tides. At most 250 words." it is "open", because the text can have more questions.
+    """
+    if not _read(text)[2] and stated_limits(text):
+        return [(text, "rule")]
+    found: list[tuple[str, str]] = []
+    before = ""  # What names a part, until a length follows it.
+    for sentence in _sentences(text):
+        plain, limits = _plain(sentence), stated_limits(sentence)
+        is_length = _is_a_length(limits)
+        if not limits:
+            # "In 500 words, explain how" names a length, too, and rules_of reads it.
+            is_rule = says_how_to_cite(sentence) or (
+                says_how_to_write(sentence) and not _opening(plain, _TOPIC_OPENINGS))
+            kind = "forbidden" if forbids(sentence) else "rule" if is_rule else "content"
+            before = _parts_in(plain, kind == "content") or before
+        elif ((_opening(plain, _OPENINGS) or not _MEANS_ANOTHER.search(plain))
+              and (not is_length or _MEANS_THE_PAPER.search(plain))):
+            kind = "rule"
+        elif _is_of_a_part(limits, before):
+            kind, before = "part", "" if is_length else before
+        else:
+            kind = "open" if any(kind == "content" for _, kind in found) else "rule"
+        found.append((sentence, kind))
+    return found
+
+
+def split_rules(text: str) -> tuple[list[str], str, list[str]]:
+    """The rules in the text for the whole paper, its other text, and the limits that are not used.
+
+    These can be the limits of a part of the paper, or of one question of several.
     """
     if author_content(text):
-        return [], text
-    if not _read(text)[2] and stated_limits(text) or says_how_to_cite(text):
-        return [text], ""
-    rules: list[str] = []
-    rest: list[str] = []
-    for sentence in _sentences(text):
-        plain = _plain(sentence)
-        is_clear = _opening(plain, _OPENINGS) or not re.search(r"\b(?:it|its|that|these|this)\b", plain)
-        stands_alone = not rest or is_clear and (
-            re.search(r"\b(?:assignment|document|essay|paper|report|submission)\b", plain)
-            or all(limit.unit not in ("words", "pages") for limit in stated_limits(sentence)))
-        is_rule = stated_limits(sentence) or says_how_to_cite(sentence) or says_how_it_looks(sentence)
-        (rules if stands_alone and is_rule else rest).append(sentence)
-    return (rules, " ".join(rest)) if rules else ([], text)
+        return [], text, []
+    found = _kinds_in(text)
+    rest = [sentence for sentence, kind in found if kind in ("content", "forbidden")]
+    return ([sentence for sentence, kind in found if kind == "rule"],
+            text if len(rest) == len(found) else " ".join(rest),
+            [sentence for sentence, kind in found if kind in ("part", "open")])
 
 
 def _sentences(text: str) -> list[str]:
-    lines = re.split(r"\n\s*(?=[-*\u2022]|[A-Z])", text)
-    return [sentence for line in lines for sentence in split_sentences(line)]
+    """The sentences and the lines of a list. Its numbers stay with the sentence behind them.
+
+    "Do not use Wikipedia. Use your library instead." is one rule.
+    """
+    found: list[str] = []
+    lines = "\n".join(filter(None, map(str.strip, text.splitlines())))
+    for line in re.split(r"\n(?=[-*\u2022]|[A-Z]|\(?(?:\d{1,2}|[a-z])[.)]\s)", lines):
+        number = ""
+        for sentence in split_sentences(line):
+            sentence, number = number + sentence, ""
+            # The number of a list, or a bracket that a full stop does not close: "(e.g. CVE numbers)"
+            if _MARK.fullmatch(sentence + " ") or sentence.count("(") > sentence.count(")"):
+                number = sentence + " "
+            elif (found and _INSTEAD.search(sentence) and forbids(found[-1])
+                  and not asks_for_content(sentence) and not stated_limits(sentence)):
+                found[-1] += f" {sentence}"
+            else:
+                found.append(sentence)
+        found += [number.strip()] if number else []
+    return found
 
 
 def _length_in(topic: str) -> str:
     """The length that the topic names at its top: "500 words" of "In 500 words, explain why plans fail"."""
     for sentence in _sentences(topic):
         if opening := _opening(_plain(sentence), _TOPIC_OPENINGS):
-            said = opening["limit"] or opening.groupdict().get("within") or ""
+            said = opening["limit"] or opening["within"]
             words = sentence.split()
             parts = (" ".join(words[start:start + size]).strip(" ,.;:")
-                     for size in range(1, 9) for start in range(len(words)))
+                     for size in range(2, 11) for start in range(len(words)))
             wanted = [replace(limit, text="") for limit in stated_limits(said)]
             return next((part for part in parts
                          if [replace(limit, text="") for limit in stated_limits(part)] == wanted), said)
@@ -377,23 +613,57 @@ def _length_in(topic: str) -> str:
     return ""
 
 
-def _other_lengths_in(topic: str) -> list[str]:
-    """What else the topic says about a length, so that the report names it."""
+def _lengths_named_in(text: str) -> list[str]:
+    """The sentences that ask for some length, so that the report names them."""
     instructs = re.compile(
         r"\b(?:at (?:least|most)|exceed|in (?:an?|\d+)|limit|max(?:imum)?|min(?:imum)?|must|no more than|"
-        r"shall|should|submit|up to|write)\b")
-    return [sentence for sentence in _sentences(topic)
+        rf"shall|should|submit|up to|write)\b|[(,:] ?{_AMOUNT}\)?\W*$")
+    return [sentence for sentence in _sentences(text)
             if _LENGTH.search(plain := _plain(sentence)) and instructs.search(plain)]
 
 
+@lru_cache(maxsize=16)
+def _rules_in(topic: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The rules in a topic, for people who paste the whole assignment there, and what else the report names.
+
+    "Explain the tides. At most 250 words." is a whole assignment. Its length is that of the paper, unless
+    another sentence names that or a second question has its own.
+    """
+    found = _kinds_in(topic)
+    content = " ".join(sentence for sentence, kind in found if kind == "content")
+    limits = {sentence: stated_limits(sentence) for sentence, _ in found}
+    has_a_length = any(kind == "rule" and _is_a_length(limits[sentence]) for sentence, kind in found)
+    opens = [place for place, (sentence, kind) in enumerate(found)
+             if kind == "open" and _is_a_length(limits[sentence])]
+    named = _lengths_named_in(content)
+    has_questions = opens and any(kind == "content" for _, kind in found[opens[0]:opens[-1]])
+    is_unclear = has_a_length or named or has_questions
+    asks_for_a_view = _WHAT_DO_YOU_THINK.search(topic)
+    rules: list[str] = []
+    unused: list[str] = []
+    form: list[str] = []
+    for place, (sentence, kind) in enumerate(found):
+        if kind == "part" or is_unclear and place in opens:
+            unused.append(sentence)
+        elif limits[sentence] or says_how_to_cite(sentence) or kind == "forbidden" and not asks_for_a_view:
+            rules.append(sentence)
+        elif kind == "rule" and not (plain := _plain(sentence)).endswith("?"):
+            form += [sentence] if _TELLS.search(plain) or _IN_FRONT.match(plain)[1] in VERBS else []
+    if len(form) > _NAMED_ONE_BY_ONE:
+        form = [f'{len(form)} sentences of the topic about form, language or grading, such as "{form[0]}"']
+    if not has_a_length and not opens and len(named) < 2 and (length := _length_in(content)):
+        rules, named = [*rules, length], []
+    return tuple(rules), (*unused, *named, *form)
+
+
 def rules_of(spec: "AssignmentSpec") -> list[str]:
-    """The requirements, and such rules from the topic, because people paste the whole assignment there."""
-    rules, rest = split_rules(spec.topic)
-    lengths = _other_lengths_in(rest)
-    has_a_length = any(limit.unit in ("words", "pages") for rule in rules for limit in stated_limits(rule))
-    if not has_a_length and len(lengths) < 2 and (length := _length_in(rest)):
-        lengths = [length]
-    return [*rules, *lengths, *spec.requirements]
+    """The requirements, and the rules in the topic."""
+    return [*_rules_in(spec.topic)[0], *spec.requirements]
+
+
+def unchecked_in_the_topic(spec: "AssignmentSpec") -> list[str]:
+    """What the report names: limits that are not used for the paper, and sentences about its form."""
+    return [*_rules_in(spec.topic)[1]]
 
 
 def limits_of(spec: "AssignmentSpec") -> list[StatedLimit]:

@@ -20,11 +20,24 @@ from dataclasses import dataclass, field
 import re
 
 from howlwriter.academic.outline_bridge import author_content
+from howlwriter.academic.stated_rules import content_of
 from howlwriter.domain.document import Document
 from howlwriter.domain.serialization import DataClassSerializationMixin
 
-_CONTENT_WORD_RE = re.compile(r"\b\w{4,}\b")
+#: A word counts in the singular and in the plural: "policies", "breaches", "analyses".
+_ENDINGS = tuple((re.compile(ending), singular) for ending, singular in (
+    (r"ies?$", "y"), (r"(?<![isu])s$|(?<=s)is$", ""), (r"(?:(?<=[sxz])|(?<=[cs]h))e$", "")))
 _DEFAULT_OVERLAP_THRESHOLD = 0.6
+#: Every paper has "what" and "does". Of the words that say something, "VPN" of "Explain what a VPN does",
+#: the text needs this share.
+_TELLING_THRESHOLD = 0.5
+_FUNCTION_WORDS = frozenset("""
+    about across after against all also and any are because been before being between both but can could did
+    does doing done during each for from had has have her his how into its just may might must not one only
+    onto other our out over own per same shall should six some still such ten than that the their them then
+    there these they this those through too two under upon use used uses using very via was were what when
+    where whether which while who why will with within without would you your
+""".split())
 #: "Discuss at least three causes": the text has to have the causes, and does not have to count them.
 _HOW_MANY = frozenset("least most exactly three four five seven eight nine".split())
 
@@ -49,8 +62,21 @@ class CoverageResult(DataClassSerializationMixin):
     requirement_results: list[RequirementResult] = field(default_factory=list)
 
 
-def _content_words(text: str) -> set[str]:
-    return set(_CONTENT_WORD_RE.findall(text.lower()))
+def _singular(word: str) -> str:
+    for ending, singular in _ENDINGS:
+        word = ending.sub(singular, word)
+    return word
+
+
+def _content_words(text: str, shortest: int = 4) -> set[str]:
+    return {_singular(word) for word in re.findall(rf"\b\w{{{shortest},}}\b", text.lower())}
+
+
+def _telling_words(text: str) -> set[str]:
+    """The words that are about the subject, also short ones such as "TLS", "tax" and "AI"."""
+    words = set(re.findall(r"\b(?!\d{1,3}\b)\w{3,}\b", text.lower())) - _FUNCTION_WORDS
+    short = {word.lower() for word in re.findall(r"\b[A-Z][A-Z\d]\b", text)}
+    return {_singular(word) for word in words} | short
 
 
 def check_requirements_coverage(
@@ -68,13 +94,15 @@ def check_requirements_coverage(
     if not requirements:
         return CoverageResult(status="PASS", required_count=0, present_count=0)
 
-    body_words = _content_words(document.text)
+    # A text with "bay" has the "bays" of the assignment.
+    body_words, telling_body_words = _content_words(document.text, shortest=3), _telling_words(document.text)
 
     results: list[RequirementResult] = []
     present_count = 0
     for requirement in requirements:
-        req_words = _content_words(author_content(requirement) or requirement) - _HOW_MANY
-        if not req_words:
+        content = author_content(requirement) or content_of(requirement)
+        req_words, telling_words = _content_words(content) - _HOW_MANY, _telling_words(content) - _HOW_MANY
+        if not req_words and not telling_words:
             # A requirement with no meaningful content words (e.g. pure
             # punctuation) cannot be meaningfully checked; treat it as
             # trivially satisfied rather than always failing it.
@@ -89,7 +117,10 @@ def check_requirements_coverage(
             present_count += 1
             continue
 
-        overlap = len(req_words & body_words) / len(req_words)
+        overlap = len(req_words & body_words) / len(req_words) if req_words else 1.0
+        telling = len(telling_words & telling_body_words) / len(telling_words) if telling_words else 1.0
+        if telling < _TELLING_THRESHOLD:
+            overlap = min(overlap, telling)
         if overlap >= overlap_threshold:
             results.append(
                 RequirementResult(

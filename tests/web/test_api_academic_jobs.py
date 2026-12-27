@@ -78,7 +78,7 @@ def generated_paper() -> dict:
             "scholarly_or_authoritative": True,
             "allowed_types": [],
         },
-        "requirements": ["Requirement 1", "Do not use Wikipedia"],
+        "requirements": ["Discuss academic workflow", "Do not use Wikipedia"],
         "outline": ["Section 1", "Section 2"],
     }
     res = client.post(

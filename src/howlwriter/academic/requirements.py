@@ -2,7 +2,8 @@
 validator actually suited to check it, instead of forcing every requirement
 through coverage.py's content-word-overlap checker.
 
-spec.requirements is a flat list of natural-language sentences. Some are
+spec.requirements is a flat list of natural-language texts. One can hold
+several sentences, and stated_rules.py says for each what it is. Some are
 positive content asks ("include tools and defensive telemetry") that
 coverage.py's word-overlap matcher is well suited to verify. Others are
 prohibitions ("do not invent identifiers"), length/scope asks ("maximum 10
@@ -17,9 +18,9 @@ a small, deterministic dispatch over fixed buckets. Rules about length, sources
 and citing are read by stated_rules.py and scored against the paper's own
 numbers. Two kinds of prohibition are validated, invented identifiers and
 invented sources, and style uses the redundancy findings. Any other
-prohibition, any limit that stated_rules.py cannot read and any rule about the
-look of the paper is named in the report as not checked, rather than silently
-mis-scored.
+prohibition, any limit that stated_rules.py cannot read and any other rule
+about the writing, such as its tone or the look of the paper, is named in the
+report as not checked, rather than silently mis-scored.
 """
 
 from __future__ import annotations
@@ -32,10 +33,14 @@ from howlwriter.academic.coverage import CoverageResult, RequirementResult
 from howlwriter.academic.identifiers import identifier_kinds_present
 from howlwriter.academic.outline_bridge import author_content
 from howlwriter.academic.stated_rules import (
-    says_how_it_looks,
+    asks_for_content,
+    content_of,
+    forbids,
     says_how_to_cite,
-    says_more_than_it_limits,
+    says_how_to_write,
+    says_more_than_it_checks,
     split_rules,
+    split_what_is_forbidden,
     stated_limits,
 )
 from howlwriter.domain.document import Document
@@ -44,10 +49,6 @@ from howlwriter.domain.serialization import DataClassSerializationMixin
 RequirementKind = Literal[
     "positive", "prohibition", "length", "sources", "citation", "style", "unchecked"]
 
-_PROHIBITION_RE = re.compile(
-    r"\b(?:do not|does not|shall not|must not|should not|never invent|never fabricate)\b",
-    re.IGNORECASE,
-)
 # A number that no word of the text can show: a limit that stated_rules.py did not read, because it is
 # about a part of the paper ("The introduction must be at least 200 words"), or a count of something other
 # than topics ("at most two quotations"). "Two sources of error" are a topic.
@@ -63,30 +64,30 @@ _OTHER_LIMIT_RE = re.compile(
     re.IGNORECASE,
 )
 _STYLE_RE = re.compile(
-    r"\b(?:concise|conciseness|elaborat\w*|padding|redundan\w*|brief|succinct)\b",
+    r"\b(?:concise(?:ly|ness)?|elaborat\w*|padding|redundan\w*|brief|succinct)\b",
     re.IGNORECASE,
 )
+#: Of what is forbidden, only this is looked for: a repetition in the paper.
+_REPETITION_RE = re.compile(r"\b(?:elaborat\w*|padding|redundan\w*|repeat\w*|repetiti\w*)\b", re.IGNORECASE)
 
 
 def classify_requirement(text: str) -> RequirementKind:
     """Deterministically classifies a single requirement sentence.
 
     A limit for the length or the sources comes first, because its words can also be a prohibition ("Do not
-    exceed 10 pages"), then a rule about citing. Otherwise a prohibition wins over style and positive.
+    exceed 10 pages"), then a rule about citing. "Explain ..." asks for content, whatever else its words are.
+    A sentence that no other kind fits is content, too.
     """
-    if author_content(text):
-        return "positive"
     if limits := stated_limits(text):
         return "length" if any(limit.unit in ("words", "pages") for limit in limits) else "sources"
     if says_how_to_cite(text):
         return "citation"
-    if _PROHIBITION_RE.search(text):
-        return "prohibition"
-    if says_how_it_looks(text):
-        return "unchecked"
-    if _STYLE_RE.search(text):
+    if forbids(text):
+        return "style" if _REPETITION_RE.search(text) else "prohibition"
+    if _STYLE_RE.search(text) and not asks_for_content(text):
         return "style"
-    return "unchecked" if _OTHER_LIMIT_RE.search(text) else "positive"
+    # "Describe three causes in two pages" asks for the causes, and only the number of pages is not checked.
+    return "unchecked" if says_how_to_write(text) or _OTHER_LIMIT_RE.search(content_of(text)) else "positive"
 
 
 @dataclass
@@ -101,15 +102,19 @@ class RequirementClassification(DataClassSerializationMixin):
 
 
 def classify_requirements(requirements: list[str]) -> RequirementClassification:
-    """Sorts the requirements. A sentence with a rule for the whole paper is taken out of a longer text."""
+    """Sorts the requirements. A rule for the whole paper and a prohibition are taken out of a longer text."""
     result = RequirementClassification()
     for text in requirements:
-        rules, rest = split_rules(text)
-        for part in [*rules, *([rest] if rest.strip() else [])]:
+        if author_content(text):
+            result.positive.append(text)
+            continue
+        rules, rest, unused_limits = split_rules(text)
+        for part in [*rules, *(split_what_is_forbidden(rest) if rest.strip() else [])]:
             kind = classify_requirement(part)
             getattr(result, kind).append(part)
-            if kind in ("length", "sources", "citation") and says_more_than_it_limits(part):
+            if kind in ("positive", "length", "sources", "citation") and says_more_than_it_checks(part):
                 result.unchecked.append(part)
+        result.unchecked += unused_limits
     return result
 
 

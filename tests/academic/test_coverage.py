@@ -1,5 +1,7 @@
 """Tests for minimum-sufficient-coverage checking of explicit requirements."""
 
+import pytest
+
 from howlwriter.academic.coverage import check_requirements_coverage
 from howlwriter.domain.document import Document
 
@@ -31,6 +33,54 @@ def test_the_text_does_not_have_to_say_how_many():
         "Discuss at least three common causes", "Discuss at least three cheap repairs"]).requirement_results
 
     assert (covered.status, missing.status) == ("PASS", "FAIL")
+
+
+TIDES = (
+    "Every harbour follows the moon. The tides rise in a bay, and its shape decides how high. A harbour policy "
+    "names the gate that closes before a flood. It cost two million, tax included.")
+PHISHING = (
+    "Most breaches begin with a mail that looks real. This is phishing. Training helps, and still does not stop "
+    "every click, so a second factor protects each account. The VPN has one, too. An analysis of 40 cases "
+    "shows what that is worth.")
+
+
+@pytest.mark.parametrize("requirement, covers", [
+    # the verb and the manner are no words that a paper has
+    ("Describe tides", TIDES), ("Describe phishing", PHISHING), ("Discuss the moon in your own words", TIDES),
+    ("Include a section on phishing", PHISHING), ("The paper must explain harbours", TIDES),
+    ("Explain phishing without using jargon", PHISHING), ("1. Describe the tides (10 points)", TIDES),
+    # in the singular and in the plural
+    ("Describe harbour policies", TIDES), ("Explain a breach", PHISHING), ("Compare two analyses", PHISHING),
+    ("Discuss the bays and their shapes", TIDES),
+    # short words
+    ("Explain what a VPN does", PHISHING), ("Explain the tax", TIDES),
+])
+def test_only_what_the_paper_has_to_have_is_looked_for(requirement, covers):
+    """"Describe phishing" was missing in every paper without the word "describe"."""
+    other = TIDES if covers is PHISHING else PHISHING
+    found = [check_requirements_coverage(Document.parse(text), [requirement]).status for text in (covers, other)]
+
+    assert found == ["PASS", "FAIL"]
+
+
+@pytest.mark.parametrize("requirement", [
+    "Explain why VPNs are not what they were", "Explain how AI does what it does",
+    "Discuss what ransomware is, and why this still does not stop",
+])
+def test_words_that_every_paper_has_do_not_cover_a_requirement(requirement):
+    result = check_requirements_coverage(Document.parse(TIDES + " What is this? It does what it still does."), [
+        requirement])
+
+    assert result.status == "FAIL"
+
+
+@pytest.mark.parametrize("requirement, status", [
+    ("Compare tides, harbours, glaciers and storms", "FAIL"),  # half of the words
+    ("Compare tides, harbours, floods, glaciers and storms", "PASS"),  # three of five
+    ("Explain what that does", "FAIL"),  # no word about a subject
+])
+def test_how_many_of_the_words_a_paper_needs(requirement, status):
+    assert check_requirements_coverage(Document.parse(TIDES), [requirement]).status == status
 
 
 def test_requirement_flagged_when_absent():

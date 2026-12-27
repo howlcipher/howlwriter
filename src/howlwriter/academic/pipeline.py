@@ -42,7 +42,7 @@ from howlwriter.academic.requirements import (
     is_source_fabrication_prohibition,
 )
 from howlwriter.academic.source_limits import broken_source_rule, resolve_source_limits
-from howlwriter.academic.stated_rules import rules_of
+from howlwriter.academic.stated_rules import rules_of, unchecked_in_the_topic
 from howlwriter.academic.materials_intake import apply_materials, resolve_materials_dir
 from howlwriter.academic.research import AcademicResearcher
 from howlwriter.academic.research_diagnostics import summarize as summarize_research
@@ -588,6 +588,7 @@ def _run_academic_pipeline(
     grounding_texts = [s.retrieved_text or "" for s in sources]
     grounding_texts.extend([spec.topic, *spec.requirements, *spec.known_identifiers])
     req_buckets = classify_requirements(rules_of(spec))
+    req_buckets.unchecked += unchecked_in_the_topic(spec)
 
     # 4b. MINIMUM-SUFFICIENT-COVERAGE CHECK (positive requirements only --
     # prohibition/length/style requirements are scored by their own
