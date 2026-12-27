@@ -165,9 +165,10 @@ def test_a_paper_that_is_not_ready_says_why(page, model, monkeypatch):
 def test_a_failed_step_says_why_and_keeps_the_text(page, model):
     model()
     editor = _write(page, DRAFT)
+    # Answered at once: a dialog that opens before the click is over holds the click up.
+    page.once("dialog", lambda dialog: dialog.accept())
     with page.expect_event("dialog") as shown:
         page.get_by_role("button", name="[HUMANIZE]").click()
-    shown.value.accept()
 
     assert "Provider timed out after 300s" in shown.value.message
     expect(editor).to_have_value(DRAFT)

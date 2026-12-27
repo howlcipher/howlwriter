@@ -68,7 +68,7 @@ outline:
   - Conclusion
 ```
 
-A field that HowlWriter does not know is refused before a model is called, because a limit such as a misplaced `max_words` would not be checked. The message lists the known fields and says where else the name exists. Notes of your own belong under `metadata`.
+A field that HowlWriter does not know is refused before a model is called, because a limit such as a misplaced `max_words` would not be checked. The message lists the known fields and says where else the name exists. A field that stands there twice is refused too, because YAML reads only the last one. Notes of your own belong under `metadata`.
 
 `requirements` is free text, but each item is automatically classified into one of four kinds and routed to the validator best suited to check it, rather than every item being scored by the same content-word-overlap coverage check:
 

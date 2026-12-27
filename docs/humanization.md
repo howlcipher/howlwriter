@@ -127,6 +127,23 @@ Every rule is config-gated: absent from `config.banned_words` /
 as universally wrong -- see [docs/architecture.md](architecture.md) for how
 the gating works.
 
+`lint`, `howl`, `humanize` and `paper` take your own settings from a file with
+`--config config.yaml`:
+
+```yaml
+banned_words:              # in place of the built-in list
+  - leverage
+  - {word: utilize, replacement: use}
+banned_patterns: [hashtag_spam, engagement_bait]   # in place of all built-in checks
+apply_safe_rewrites: yes   # puts the replacements in
+humanization_strength: low
+voice_examples: off        # no model sees passages of your own writing
+```
+
+A field or a value that HowlWriter does not know stops the command before a model
+is called. A setting that nothing uses, and a pattern that no check looks for, are
+named.
+
 ## Findings over rewrites
 
 The default behavior for every pattern above is **findings-only**. The one

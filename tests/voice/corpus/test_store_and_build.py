@@ -463,6 +463,32 @@ def test_a_malformed_overrides_file_is_surfaced_not_swallowed(store_root, build_
         VoiceStore("subject", root=store_root).load_overrides()
 
 
+@pytest.mark.parametrize("written, avoid", [
+    ("avoid: leverage\n", ["leverage"]),
+    ("avoid:\n  - Openings such as: in a world\n", ["Openings such as: in a world"]),
+    ("", []),
+])
+def test_a_correction_is_read_as_it_is_meant(store_root, written, avoid):
+    store = VoiceStore("subject", root=store_root)
+    store.directory.mkdir(parents=True)
+    (store.directory / OVERRIDES_FILE).write_text(written, encoding="utf-8")
+
+    assert store.load_overrides() == VoiceOverrides(avoid=avoid)
+
+
+@pytest.mark.parametrize("written, problem", [
+    ("avoids: [leverage]\n", "unknown field avoids, known are preserve, avoid, traits, notes"),
+    ("avoid: [leverage]\navoid: [delve]\n", "avoid stands in line 1 and again in line 2"),
+])
+def test_no_correction_is_lost(store_root, written, problem):
+    store = VoiceStore("subject", root=store_root)
+    store.directory.mkdir(parents=True)
+    (store.directory / OVERRIDES_FILE).write_text(written, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=problem):
+        store.load_overrides()
+
+
 def test_a_first_build_writes_a_commented_overrides_template(store_root, build_corpus):
     outcome = build_voice("subject", [build_corpus(12)], store_root=store_root,
                           deterministic_only=True)

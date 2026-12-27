@@ -101,7 +101,10 @@ Enforcement:
 * re-checked on every path that arrives from somewhere other than the walker
   (an old ledger, an edited worksheet, a preview request).
 
-Add more with `--exclude NAME` (remembered). Version-control and dependency
+Add more with `--exclude NAME` (remembered), or in `identity.yaml` under
+`exclusions: additional:`. While that file has a field that HowlWriter does not
+know, or a value that it cannot read, nothing is scanned and the message names
+it. Version-control and dependency
 directories (`.git`, `node_modules`, ...) are pruned as noise and counted.
 
 ## 3. Supported formats

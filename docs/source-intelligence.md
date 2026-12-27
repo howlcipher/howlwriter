@@ -196,7 +196,8 @@ model:
   different documents, as a pattern for how you write, never for content.
   These are your private writing: `--voice-examples auto` (default) shows them
   to local models only, `on` also to remote models, `off` never. The same
-  setting applies to `humanize` and `howl`.
+  setting applies to `humanize` and `howl`, and a config file can say
+  `voice_examples: off`.
 - *Citation repair.* Before any voice work, each part is checked by the
   validator. Uncited claims, invented markers, numbers absent from the
   evidence, or instructions cited as observations get one repair pass that
