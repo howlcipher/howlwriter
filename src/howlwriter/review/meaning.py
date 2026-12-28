@@ -99,11 +99,14 @@ class MeaningPreservationReviewer:
     def compare(
         self, original: Document, revised: Document
     ) -> MeaningPreservationResult:
+        found = compare_statements(original.text, revised.text)
         substantive = [
-            MeaningDiff(finding.kind, f'{finding.text}{_WHERE.get(finding.kind, " In")}: "{_excerpt(finding.sentence)}"')
-            for finding in compare_statements(original.text, revised.text)
+            MeaningDiff(finding.kind,
+                        f'{finding.text}{_WHERE.get(finding.kind, " In")}: "{_excerpt(finding.sentence)}"')
+            for finding in found
         ]
-        substantive.extend(self._unit_and_scope_diffs(original.text, revised.text))
+        replaced = " ".join(finding.text for finding in found if finding.kind == "term_changed")
+        substantive.extend(self._unit_and_scope_diffs(original.text, revised.text, replaced))
         substantive.extend(self._code_diffs(original.text, revised.text))
 
         style: list[MeaningDiff] = []
@@ -129,7 +132,7 @@ class MeaningPreservationReviewer:
 
     @staticmethod
     def _unit_and_scope_diffs(
-        original_text: str, revised_text: str
+        original_text: str, revised_text: str, replaced: str = ""
     ) -> list[MeaningDiff]:
         """Numbers that kept their digits but changed what they count, and
         scope qualifiers (dry-run, proof of concept, ...) that were dropped.
@@ -138,7 +141,8 @@ class MeaningPreservationReviewer:
         deployment paths"; the native fidelity engine binds each number to
         its noun, so the drift surfaces here too. The noun has to be replaced:
         "a 39 point game" and "a 39-point game" say the same. The engine knows
-        no units, so "500 dollars" and "$500" are left to the figures.
+        no units, so "500 dollars" and "$500" are left to the figures. A noun
+        in `replaced` is reported already.
         """
         kinds = {
             "FACTUAL_UNIT_DRIFT": "number_unit_changed",
@@ -156,12 +160,19 @@ class MeaningPreservationReviewer:
 
         def is_new(finding: FidelityFinding) -> bool:
             if finding.code == "FACTUAL_UNIT_DRIFT":
-                now, before = counted[0].get(finding.proposal_fragment, ""), counted[1].get(finding.source_fragment, "")
+                now, before = counted[0].get(finding.proposal_fragment, ""), counted[1].get(finding.source_fragment,
+                    "")
                 return finding.proposal_fragment not in with_unit and not (
-                    says(now, original_text) or says(before, revised_text))
-            # "Our team needs a week" and "we need a week", but not "our team built it" and "I built it".
+                    says(now, original_text) or says(before, revised_text)
+                    or before and before[:5].lower() in replaced)
+            if finding.message.startswith('Scope qualifier "independent"'):  # not "works independently of the grid"
+                return bool(re.search(r"(?i)\b(?:independent|personal|open[- ]source|side project)\b", original_text))
+            # "Our team needs a week" and "we need a week", but not "our team built it" and "I built it". A cause
+            # that "contributed to the delay" is no person: see statements.causes.
             return not finding.message.startswith('Scope qualifier "shared"') or bool(
-                re.search(r"(?i)\b(?:contributed|collaborat|co-)", original_text) or re.search(r"\b(?:I|[Mm]y)\b", revised_text))
+                re.search(r"(?i)\b(?:(?:i|we|he|she|they|who|team) (?:\w+ )?contributed|collaborat|co-)",
+                          original_text)
+                or re.search(r"\b(?:I|[Mm]y)\b", revised_text))
 
         return [
             MeaningDiff(kinds[finding.code], finding.message)

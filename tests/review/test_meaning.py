@@ -274,7 +274,7 @@ def test_the_author_finds_the_place():
 
 
 @pytest.mark.parametrize("before, after, kinds", [
-    ("Validated 25 of 28 repositories.", "Validated 25 of 28 deployment paths.", ["number_unit_changed"]),
+    ("Validated 25 of 28 repositories.", "Validated 25 of 28 deployment paths.", ["term_changed"]),
     ("The line took 3,200 callers.", "The line took 3,200 calls.", ["number_unit_changed"]),
     ("Our team built the pipeline.", "I built the pipeline.", ["scope_qualifier_removed"]),
     ("Collaborated on the design of 3 sites.", "Designed 3 sites.", ["scope_qualifier_removed"]),
