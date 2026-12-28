@@ -73,7 +73,7 @@ plane = [
     # claude/agy/codex/local backends). `howl install` supplies it; this
     # extra is for a plain pip install. Without it a chosen model reports
     # that HowlPlane is unavailable instead of running.
-    "howlplane @ git+https://github.com/howlcipher/howlplane.git@4ba3e71a777747445173b381ca6db0a3d5366fe2",
+    "howlplane @ git+https://github.com/howlcipher/howlplane.git@49b33ba433dc1d6917b52265d5a27e22a42f31e8",
 ]
 web = [
     "fastapi>=0.132,<1.0",

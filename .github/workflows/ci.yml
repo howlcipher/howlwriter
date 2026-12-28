@@ -140,7 +140,7 @@ jobs:
         with:
           repository: howlcipher/howlplane
           path: deps/howlplane
-          ref: 4ba3e71a777747445173b381ca6db0a3d5366fe2
+          ref: 49b33ba433dc1d6917b52265d5a27e22a42f31e8
 
       - name: Install dependencies with pinned HowlPlane
         run: |

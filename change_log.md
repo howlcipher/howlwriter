@@ -6,6 +6,7 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* Pin the `plane` extra and its CI check to HowlPlane `49b33ba`. That version passes a writing prompt to Claude as it is, without instructions meant for programming.
 * The comparison with direct use of the model was repeated on new tasks. HowlWriter was better than the bare task in 10 of 11 and better than one careful prompt in 3 of 11, which is below the limit set before. `docs/evaluation.md` has the result.
 * A paper that cites nothing no longer ends with an empty heading "References".
 * The search for sources follows the assignment. An assignment pasted into `topic` was sent to Crossref and arXiv with its rules, such as "Use APA 7, double-spaced"; now they get its subject. When a sentence asks for peer-reviewed sources or for certain years, the databases are asked for those, and for as many as the paper needs. A paper that cites a source from other years than "Use sources from the last five years" allows is `NEEDS_REVIEW`, and the report names the sentence and the source; before, it only said that nobody had checked that. "Every source must be peer-reviewed" was met by any source, and "preferably" was a strict rule.
