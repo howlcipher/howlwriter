@@ -368,7 +368,7 @@ source_requirements:
     assert exit_code == 3  # report status is NEEDS_REVIEW, not READY
     assert out_file.exists()
     assert "# Enterprise AI Governance" in out_file.read_text()
-    assert "# References" in out_file.read_text()
+    assert "# References" not in out_file.read_text()  # it cites nothing
     assert "HOWLWRITER ACADEMIC REPORT" in captured.out
     assert (tmp_path / "governance_paper.sources.json").exists()
     # --save-artifacts documents a report.json; it is the only machine-readable
