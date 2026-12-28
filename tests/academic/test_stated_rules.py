@@ -5,12 +5,20 @@ source kept it. "Include an APA 7 reference page" held back papers that had one.
 """
 
 from dataclasses import asdict
+from datetime import date
 
 import pytest
 
 from howlwriter.academic.requirements import classify_requirement, classify_requirements
 from howlwriter.academic.spec import AssignmentSpec
-from howlwriter.academic.stated_rules import limits_of, rules_of, stated_limits, unchecked_in_the_topic
+from howlwriter.academic.stated_rules import (
+    limits_of,
+    rules_of,
+    says_more_than_it_checks,
+    stated_limits,
+    subject_of,
+    unchecked_in_the_topic,
+)
 
 #: The sentence, and what it limits: "~" is an aim, and [...] the kind of source.
 LIMITS = {
@@ -132,7 +140,7 @@ LIMITS = {
             "sources 8-, sources 5- [scholarly]",
         "Write an academic paper with at least 5 sources": "sources 5-",
         "Support your paper with at least three scholarly sources in APA 7 format.": "sources 3- [scholarly]",
-        "Use at least five sources, all of which must be scholarly.": "sources 5- [scholarly]",
+        "Use at least five sources, all of which must be scholarly.": "sources 5-, sources [scholarly]",
         "Use at least five sources, three of which must be peer-reviewed":
             "sources 5-, sources 3- [peer-reviewed]",
         "Use at least five sources, of which at least three must be scholarly":
@@ -153,7 +161,8 @@ LIMITS = {
         "> 5 sources": "sources 6-", "Use 5 sources no older than 5 years": "sources 5-",
         "Use at least 3 sources from 2020 or later": "sources 3-",
         "Use at least 3 sources in your academic paper": "sources 3-",
-        "At least 3 scholarly sources, all of which must be credible": "sources 3- [scholarly]",
+        "At least 3 scholarly sources, all of which must be credible":
+            "sources 3- [scholarly], sources [scholarly or authoritative]",
         "Use at least one academic journal": "sources 1- [peer-reviewed]",
         "Use only scholarly sources": "sources [scholarly]",
         "Sources must be credible": "sources [scholarly or authoritative]",
@@ -220,7 +229,7 @@ OTHERS = {
         # about looks, handing in and the age of the sources
         "Use 12-point Times New Roman", "Double-spaced, Arial font, with 1-inch margins", "Submit by Friday",
         "Submit the paper as a Word document", "Include a title page", "Include page numbers",
-        "Write in the third person", "Use sources from the last five years",
+        "Write in the third person",
         "Follow APA guidelines for the title page", "Use your own words",
         "Use scholarly sources, not websites",
         "Submit at least 2 hours before the deadline", "Use a mix of primary and secondary sources",
@@ -228,7 +237,7 @@ OTHERS = {
     ],
     "prohibition": [
         "Do not use Wikipedia", "Do not fabricate sources", "Do not exceed 250 words in the abstract",
-        "Do not use first person", "Do not use sources older than five years",
+        "Do not use first person",
         "Do not include a reference page", "Do not use more than 40 words from a source",
         "Do not write a 5-page paper about tides", "Plagiarism will not be tolerated",
     ],
@@ -337,7 +346,7 @@ def test_the_rules_are_taken_out_of_a_longer_text(text, limits, expected):
 
 
 @pytest.mark.parametrize("sentence", [
-    "The paper must be 3 to 5 pages, double-spaced", "Use at least 3 sources from the last 5 years",
+    "The paper must be 3 to 5 pages, double-spaced",
     "Use APA 7 format, double-spaced", "Write a 3-page paper with at least 4 sources on tides",
     "Write a 3-page, double-spaced paper on tides",
 ])
@@ -345,6 +354,35 @@ def test_a_rule_that_is_checked_only_in_part_is_named_too(sentence):
     found = _sorted(sentence)
 
     assert found.pop("unchecked") == [sentence] and list(found.values()) == [[sentence]]
+
+
+THIS_YEAR = date.today().year
+
+
+@pytest.mark.parametrize("sentence, low, since, until", [
+    ("Use sources from the last five years", None, THIS_YEAR - 5, None),
+    ("Do not use sources older than five years", None, THIS_YEAR - 5, None),
+    ("Use at least 3 sources from the last 5 years", 3, THIS_YEAR - 5, None),
+    ("Sources must be published between 2015 and 2020", None, 2015, 2020),
+    ("Use at least 4 peer-reviewed sources published after 2018", 4, 2019, None),
+    ("Use sources from 2020 or later", None, 2020, None),
+])
+def test_the_years_of_the_sources_are_read(sentence, low, since, until):
+    limit, = stated_limits(sentence)
+
+    assert (classify_requirement(sentence), limit.low, limit.since, limit.until) == ("sources", low, since, until)
+    assert not says_more_than_it_checks(sentence)
+
+
+@pytest.mark.parametrize("topic, subject", [
+    ("Write a 5-page paper on the effects of tidal energy on fish. Use five peer-reviewed sources. Use APA 7.",
+     "the effects of tidal energy on fish."),
+    ("Use APA 7. Double-spaced.", ""),
+    ("Tides\nand storms", "Tides\nand storms"),
+    ("The history of tidal power", "The history of tidal power"),
+])
+def test_the_subject_is_what_remains_without_the_rules(topic, subject):
+    assert subject_of(topic) == subject
 
 
 def test_the_topic_can_hold_the_whole_assignment():

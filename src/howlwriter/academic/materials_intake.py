@@ -17,7 +17,7 @@ import copy
 from dataclasses import dataclass
 from pathlib import Path
 
-from howlwriter.academic.research import classify_source_relevance
+from howlwriter.academic.research import classify_source_relevance, subject_for_search
 from howlwriter.academic.spec import AssignmentSpec
 from howlwriter.domain.source import Source
 from howlwriter.materials import (
@@ -71,7 +71,7 @@ def apply_materials(
     new_spec.requirements = list(spec.requirements) + derive_requirements(scan, spec.requirements)
 
     def _relevance(src: Source) -> str:
-        return classify_source_relevance(src, topic=spec.topic, query=spec.title)
+        return classify_source_relevance(src, topic=subject_for_search(spec), query=spec.title)
 
     local = materials_to_sources(scan, classify_relevance=_relevance)
     return MaterialsIntake(spec=new_spec, sources=local + existing, scan=scan)
