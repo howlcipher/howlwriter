@@ -12,6 +12,10 @@ decisions an agent must leave to the owner.
 howlwriter --provider local --local-model qwen2.5:7b-instruct humanize draft.md
 howlwriter --provider codex humanize draft.md
 
+# A short request is enough. The kind of text decides form and length unless the request names them.
+# stderr lists the facts to check and the gaps that only the owner can fill.
+howlwriter --provider claude writer "Write a runbook for sizing PgBouncer" --out runbook.md
+
 # Read-only and deterministic: no model, nothing leaves the machine.
 howlwriter evaluate draft.md --identity william --mode academic --json
 howlwriter lint draft.md
