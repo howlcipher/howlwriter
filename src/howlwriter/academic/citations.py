@@ -156,7 +156,7 @@ class AcademicCitationManager:
 
         # Build the References Section from the sources the paper actually
         # cites. APA 7 admits only cited works, so a paper that cites nothing
-        # gets an empty page rather than a list of everything that was
+        # gets no page rather than a list of everything that was
         # retrieved -- publishing uncited works as references misrepresents
         # them as having supported the text.
         ref_page_result = self.formatter.reference_page(used_sources, markdown=True, years=years)
@@ -168,13 +168,13 @@ class AcademicCitationManager:
                     field="references",
                     message=(
                         f"{len(eligible_sources)} source(s) were collected but "
-                        "none are cited in the text, so the References page is "
-                        "empty. Cite the sources you used."
+                        "none are cited in the text, so there is no References "
+                        "page. Cite the sources you used."
                     ),
                 )
             )
 
-        references_markdown = f"# References\n\n{ref_page_result.text}\n"
+        references_markdown = f"# References\n\n{ref_page_result.text}\n" if used_sources else ""
 
         # Resolve the opposite direction. An in-text citation that matches no
         # eligible source is either fabricated or points at a source that was
@@ -226,5 +226,5 @@ class AcademicCitationManager:
         if ref_match:
             clean_text = clean_text[:ref_match.start()].strip()
 
-        combined = f"{clean_text.strip()}\n\n{analysis.references_section_text.strip()}\n"
+        combined = f"{clean_text.strip()}\n\n{analysis.references_section_text}".strip() + "\n"
         return Document.parse(combined, title=document.title, mode=document.mode)

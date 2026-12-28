@@ -46,6 +46,18 @@ For the development run, the first number is 5 of 11. "Better" is claimed only f
 (p = 0.03). If only the first condition fails, the result is "less to check, but a worse text", and the gate is
 not passed. Calls, time and an estimate of the tokens are reported without a threshold.
 
+**Development run, 28 December 2026: missed** ([result](evaluation.md#result-of-the-second-run-2026-12-28)).
+
+| Condition | Limit | Result | |
+| :--- | ---: | ---: | :--- |
+| 1. The judge prefers HowlWriter to the careful prompt | 5 of 11 | 3 of 11 | **missed** |
+| 2. Figures to check, compared with the careful prompt | at most half | 40 of 68 (59%) | **missed** |
+| 3. Length kept, compared with the careful prompt | at least as often | 10 and 11 of 11 | **missed** |
+| 3. Requirements met, compared with the careful prompt | at least as often | 10 and 9 of 11 | reached |
+| 4. No text is missing | 0 | 0 | reached |
+
+The final run has not been made. Its 14 tasks stay unread until the texts are better organized.
+
 ## Gate 2: variety
 
 **To show:** Texts for different subjects are not all built alike, and HowlWriter does not make them more alike
@@ -136,13 +148,19 @@ before the measurement, with the same share as limit (30 of 880).
 | 1. Sealed pairs, harmless edits reported: at most 12% | 104 of 240 (43%) | 54 (23%) | 24 (10%) | reached |
 | 2. VitaminC, distance of the two rates: at least 50 points | 33.3 | 48.9 | 49.3 | **missed** |
 | 3. Language corrections reported: at most 3.4% | 39 of 880 (4.4%) | 38 (4.3%) | 43 (4.9%) | **missed** |
-| 4. Texts of the next benchmark run | | | | open |
+| 4. Texts of the next benchmark run with a wrong report: at most 2 of 11 | 3 of 11 | | 4 of 11 | **missed** |
 | 5. A regression test for each category | | | | reached |
 
 On pairs by a model the second round helped: more changes noticed, and fewer than half as many false reports. On
 revisions by people it did not: the distance in VitaminC hardly moved, and slightly more language corrections are
 reported. Least noticed are a changed scope and a changed cause (10 of 20 each) and a replaced term (13 of 20). No third
 round of fixed rules is planned: more word lists fit the practice pairs, but hardly carry over to texts by people.
+
+The fourth condition was checked on 28 December 2026. All 8 lines in the 4 texts said that a sentence was left out. Read
+by hand, these were filler, reworded headings, and advertising that the task wanted removed.
+
+**Decision of the owner, 28 December 2026:** the gate is not passed, and its limits stay as they are. The fixed checks are
+accepted as a help beside a model that reviews the meaning. They do not replace that review.
 
 ## Gate 5: real work
 

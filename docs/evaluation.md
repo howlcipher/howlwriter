@@ -42,12 +42,39 @@ What can be counted without a judge:
 
 **How it ran.** Claude Opus 5.6 wrote every text (Claude Code 2.1.358, without tools and personal instructions). Gemini 4 Neon High judged (Antigravity 1.6.4) and also did HowlWriter's own meaning review. There were 77 calls, and none failed. HowlWriter was at `09c2785` with HowlPlane `4ba3e71`. It was Candidate A in every second comparison, and A and B won equally often. The report of the run gives a factuality of 0 to every system. That figure was wrong: the metric counted each figure that the material does not contain as an error. A new one has replaced it, and the table above has its figures.
 
-**What has changed since.** None of it has been measured yet.
+**What changed after it.** The second run below measured the result.
 - The writer of a new text gets rules for its kind of text: what its readers need, which form helps them, and that it should name the mechanism, the version, and the condition it means. The report lists every fact that it adds, for the author to check.
 - `--instruction` reaches the editing step, and code keeps its indentation. In the run, the example in the webhook text had lost it.
 - HowlWriter was told the middle of the allowed length and the maximum, the careful prompt the range. Its texts used 57% of the range and those of the careful prompt 89% (medians). Both are now told the range. A paper still aims below the middle, which is on purpose.
 
-These changes were made after reading the reasons for these 11 tasks. A fair second run needs others: `--suite core_2` has the second task of each category. They were chosen by number, not by content, and no run has used them yet. [Stabilization](stabilization.md#gate-1-value) says which result counts.
+These changes were made after reading the reasons for these 11 tasks. A fair second run needs others: `--suite core_2` has the second task of each category. They were chosen by number, not by content. [Stabilization](stabilization.md#gate-1-value) says which result counts.
+
+## Result of the second run (2026-12-28)
+
+**Better than the bare task, still not better than one careful prompt.** The run used the 11 tasks of `core_2`, which nobody had used before, and was made once.
+
+| HowlWriter against | HowlWriter better | The other better | Sign test |
+| :--- | :---: | :---: | :--- |
+| one careful prompt (`strong_prompt`) | 3 | 8 | p = 0.23, not enough to tell |
+| the bare task (`raw_model`) | 10 | 1 | p = 0.01, HowlWriter wins |
+
+The [limits set before the run](stabilization.md#gate-1-value) were 5 of 11 against the careful prompt, at most half as many figures to check, and the length and the requirements kept at least as often. All three were missed. No text was missing.
+
+| | HowlWriter | Careful prompt | Bare task |
+| :--- | :---: | :---: | :---: |
+| Length inside the allowed range | 10 of 11 | 11 of 11 | 1 of 11 |
+| All stated requirements met, length included | 10 of 11 | 9 of 11 | 1 of 11 |
+| Figures that are neither in the task nor in its material | 40 | 68 | 256 |
+| Model calls for a text (median) | 3 | 1 | 1 |
+| Time for a text (median) | 39 s | 10 s | 26 s |
+
+**Where it loses and where it wins.** Against the careful prompt the judge preferred its texts for being concise (8 to 2) and natural (5 to 1), and the other ones for their organization (9 to 1) and clarity (8 to 2). Being specific, the main complaint of the first run, is now even (4 to 5). It won the explanation of memory ordering, the argument about open models and the report on risks. It lost all three texts that work with sources, both texts to edit, the post, the runbook and the recovery plan.
+
+**What the run does not say.** 3 of 11 after 0 of 11 is no proof of progress: the tasks were others, and so was the judge. As before, there was one judge and one text for each task, no voice profile and no search for sources. The judge rewards detail that it cannot check. It chose the second text in 14 of 22 comparisons.
+
+**Found by reading the texts.** A paper that cites nothing ended with an empty heading "References". That is corrected.
+
+**How it ran.** Claude Opus 5.6 wrote every text (Claude Code 2.1.358, without tools and personal instructions). GPT-6.2 Sol judged with high effort (Codex 0.179.0, without tools and personal instructions) and also did HowlWriter's own meaning review. There were 78 calls, and none failed. The writer's calls used about 85,000 tokens of output for all three systems. HowlWriter was at `26b0867`.
 
 ---
 

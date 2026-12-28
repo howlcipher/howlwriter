@@ -290,3 +290,12 @@ def test_a_citation_that_misses_only_the_year_says_so(citation, years, near):
 
     assert analysis.unmatched_in_text_citations == [citation]
     assert analysis.near_misses == ({citation: near} if near else {})
+
+
+def test_a_paper_that_cites_nothing_gets_no_empty_references():
+    """A text of the second comparison ended with the heading and nothing below it."""
+    manager = AcademicCitationManager()
+    paper = Document.parse("# Fines\n\nThe law sets fines.\n\n# References\n\nInvented, A. (2020). Tides.")
+    analysis = manager.analyze_and_build_references(paper, [])
+
+    assert manager.attach_references(paper, analysis).text.strip() == "# Fines\n\nThe law sets fines."
