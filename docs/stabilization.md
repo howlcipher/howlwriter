@@ -103,6 +103,26 @@ rewording is not reported.
 The data sets are not part of this repository. Only their training and development parts may be used to improve the
 checks.
 
+**First measurement, 27 December 2026: not passed.** The rules had been finished before it (commit `659bc2e`). GPT-6.2
+wrote the 120 changes and the 60 harmless edits, and only the counts were looked at.
+
+| Condition | Rules at the start | New rules | |
+| :--- | ---: | ---: | :--- |
+| 1. Sealed pairs, changes noticed: at least 70% | 35 of 120 (29%) | 88 of 120 (73%) | reached |
+| 1. Sealed pairs, harmless edits reported: at most 12% | 28 of 60 (47%) | 12 of 60 (20%) | **missed** |
+| 2. VitaminC, distance of the two rates: at least 50 points | 52% and 18%: 34 | 85% and 34%: 51 | reached |
+| 3. IteraTeR, language corrections reported: at most 3 of 88 | 1 | 4 | **missed** |
+| 4. Texts of the next benchmark run | | | open |
+| 5. A regression test for each category | | | reached |
+
+The new rules notice two and a half times as many changes. They also have a cost: more language corrections are
+reported than before, and more of the "not factual" edits of Wikipedia (1,316 of 3,829 against 708). Of the changes in
+GPT-6.2's pairs they notice nearly all of the numbers, the units and the obligations, and only half of those of who
+says something and of the scope.
+
+The rules had been developed with pairs that Claude wrote. On other pairs by Claude, unread as well, they reported only
+3 of 60 harmless edits. Examples by one author, even unread ones, say too little about the words of another.
+
 ## Gate 5: real work
 
 **To show:** The whole way from an assignment to the finished file works, and what the reports say is true.
@@ -149,6 +169,8 @@ names results, negative findings, costs and remaining weaknesses.
 
 - The judge comes from another provider than the writer. If that is not possible, the report says so.
 - A run counts even if its result is bad. A run that broke for a technical reason is named, with the reason.
+- A gate that was missed can be measured again after a change, only with new material, and the results of every attempt
+  stay in this document. (Added on 27 December 2026, after the first measurement of gate 4.)
 - What was used for tuning is never used to judge the result.
 - Figures are reported with the number of texts behind them. An estimate is called an estimate.
 - A result that a model gave is not presented as the opinion of a person.

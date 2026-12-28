@@ -254,10 +254,10 @@ Rules do not understand a text. A word that has no known opposite can be replace
 40 minutes", "the backup took 40 minutes"), and so can what a sentence only implies. A sentence without a common word
 at the same place counts as a reworded one, not as left out. `PASS` means that the rules noticed nothing.
 
-How much they notice was counted on pairs of sentences that a model had made up, and that nobody read while the rules
-were written: of 120 changes 94 (78%) are noticed, and of 60 harmless edits 3 (5%) are reported. With the checks before
-them it was 45 and 18. [Stabilization](stabilization.md#gate-4-meaning) has the results for public data and for pairs
-that stayed sealed until the rules were finished.
+How much they notice was counted once, on pairs of sentences that a model of another provider had made up, and that
+nobody had read: of 120 changes they notice 88 (73%), and of 60 harmless edits they report 12 (20%). The checks before
+them noticed 35 and reported 28. So about every fourth change passes, and a report can be wrong: read the quoted place.
+[Stabilization](stabilization.md#gate-4-meaning) has the results for public data and the kinds that are noticed least.
 
 The reports of `howl` and `humanize` end with the status and what holds the text back,
 as the report of `paper` does:
