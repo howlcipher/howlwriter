@@ -235,28 +235,34 @@ The fixed rules (`review/statements.py`) compare each sentence that changed with
 | :--- | :--- |
 | Figures and units, also written out | "40 minutes" and "14 minutes", "5 mg" and "5 g", "hourly" and "weekly" |
 | Names, terms and identifiers | "CVE-2021-44228" and "CVE-2021-45046", "encrypts" and "hashes" |
+| A term in a sentence that is the same otherwise | "the restore took 40 minutes" and "the backup took 40 minutes" |
 | Who says it, and citations | "critics say" and "officials say"; "(Lee, 2024)" was dropped |
 | Who does it to whom | "the supplier paid the contractor" and "the contractor paid the supplier" |
 | How sure it is | "may reduce" and "reduces", "suggests" and "proves" |
 | Opinions and other opposites | "praised" and "criticized", "rose" and "fell", "legal" and "illegal" |
 | Negation | "does not cover" and "covers", "unlikely" and "likely" |
-| How many | "most" and "all"; "only managers can" and "managers can" |
+| How many, and which ones | "most" and "all"; "only managers can" and "managers can"; "new members" and "members" |
+| Items of a list | "machinery and spare parts" and "machinery" |
 | Conditions | "if the keys are handed in" was dropped; "only if" and "even if" |
 | Order and causes | "before" and "after", "is linked to" and "causes" |
 | Obligations | "must" and "should", "may" and "must" |
 | Whole sentences | one was left out or added |
 
 They do not report another way to say the same thing: "failed to start" and "did not start", "may not" and "is
-forbidden", "a quarter" and "25%", "the board approved it" and "it was approved by the board". Words such as
-"furthermore" may go, code has to stay as it is, and a passage may move.
+forbidden", "a quarter" and "25%", "the board approved it" and "it was approved by the board", "is rarely late" and
+"is late on rare occasions". Words such as "furthermore" may go, code has to stay as it is, and a passage may move.
 
-Rules do not understand a text. A word that has no known opposite can be replaced without a report ("the restore took
-40 minutes", "the backup took 40 minutes"), and so can what a sentence only implies. A sentence without a common word
-at the same place counts as a reworded one, not as left out. `PASS` means that the rules noticed nothing.
+Rules do not understand a text. They miss a replaced word if the rest of the sentence changed as well: "The team replaced
+the pump after the leak" can become "After the leak, the team replaced the valve". They also miss an adjective or a time
+that was dropped ("closed at night", "closed"), "a payment" that became "two payments", and what a sentence only implies.
+On the other hand they do not know all words that mean the same, so "the storm" and "the hurricane" can be reported. A
+sentence without a common word at the same place counts as a reworded one, not as left out. `PASS` means that the rules
+noticed nothing.
 
-How much they notice was counted once, on pairs of sentences that a model of another provider had made up, and that
-nobody had read: of 120 changes they notice 88 (73%), and of 60 harmless edits they report 12 (20%). The checks before
-them noticed 35 and reported 28. So about every fourth change passes, and a report can be wrong: read the quoted place.
+How much they notice was counted on pairs of sentences that a model of another provider had made up, and that nobody had
+read: of 240 changes they notice 185 (77%), and of 240 harmless edits they report 24 (10%). So about every fourth change
+passes, and a report can be wrong: read the quoted place. On revisions by people they do worse, and two of the limits
+that were set in advance are missed.
 [Stabilization](stabilization.md#gate-4-meaning) has the results for public data and the kinds that are noticed least.
 
 The reports of `howl` and `humanize` end with the status and what holds the text back,

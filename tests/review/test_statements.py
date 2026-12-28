@@ -1,5 +1,8 @@
 """What fixed rules notice of a changed meaning, and which rewording they leave alone. All sentences are made up."""
 
+import json
+from pathlib import Path
+
 import pytest
 
 from howlwriter.review.statements import _stem, compare_statements, pair_up
@@ -42,6 +45,11 @@ CHANGED = {
          "The first case was found in May, there were four in June, and now there are five cases.", "number_added"),
         ("More than 90 people left, and one death was reported.",
          "More than 90 people left, and 30 homes were lost.", "number_removed"),
+        ("The jar holds 4 million seeds.", "The jar holds 4 billion seeds.", "number_added"),
+        ("The shop opens at half past nine.", "The shop opens at half past ten.", "number_removed"),
+        ("Six rooms have 20 desks each.", "Six rooms have 130 desks.", "number_added"),
+        ("The valve is checked first.", "The valve is checked in the second round.", "number_removed"),
+        ("The talk took two hours and ten minutes.", "The talk took two hours and twenty minutes.", "number_added"),
     ],
     "units": [
         ("Give the patient 5 mg of the drug.", "Give the patient 5 g of the drug.", "number_removed"),
@@ -49,6 +57,8 @@ CHANGED = {
         ("The rate fell by 2 percentage points.", "The rate fell by 2 percent.", "number_removed"),
         ("The pump moves 40 litres per minute.", "The pump moves 40 litres per hour.", "number_unit_changed"),
         ("The logs are copied hourly.", "The logs are copied weekly.", "number_unit_changed"),
+        ("The school pays 18 pounds per pupil.", "The school pays 18 pounds per class.", "number_unit_changed"),
+        ("The field measures 3 square metres.", "The field measures 3 cubic metres.", "number_removed"),
     ],
     "who says it": [
         ("According to the report, sales grew.", "Sales grew.", "attribution_removed"),
@@ -63,6 +73,10 @@ CHANGED = {
          "Lindqvist argues that small teams are faster.", "attribution_changed"),
         ("Ann says that the pump is old.",
          "Ann says that the pump is old, and the council confirmed that it leaks.", "attribution_added"),
+        ("The recipe is old, said Ann Lee.",
+         "Ann Lee was told by the staff that the recipe is old.", "attribution_changed"),
+        ("Dr. Lerin found the crack.", "Dr. Savel found the crack.", "name_added"),
+        ("Lena Moss found the crack.", "Nora Moss found the crack.", "name_added"),
     ],
     "names and terms": [
         ("The village lies in Norway.", "The village lies in Sweden.", "name_added"),
@@ -77,6 +91,15 @@ CHANGED = {
         ("The US team won the cup.", "The EU team won the cup.", "name_added"),
         ("Return the parcel unopened.", "Return the parcel opened.", "opposite"),
         ("Quote order PO-77315 on every note.", "Quote order PO-77351 on every note.", "name_added"),
+        ("Refunds are given if the receipt is there.",
+         "Refunds are given if the packaging is there.", "term_changed"),
+        ("The contract has a fixed-price clause.", "The contract has a cost-plus clause.", "term_changed"),
+        ("The file is released after an identity check.",
+         "The file is released after an address check.", "term_changed"),
+        ("The ferry was delayed by fog.", "The ferry was delayed by engine trouble.", "term_changed"),
+        ("The experiment ended because the solution overheated.",
+         "The experiment ended because the solution evaporated.", "term_changed"),
+        ("The tool is stored in the cache.", "The tool is stored in the queue.", "opposite"),
     ],
     "how sure it is": [
         ("The change may reduce the cost.", "The change reduces the cost.", "hedge_removed"),
@@ -87,6 +110,11 @@ CHANGED = {
         ("It is unlikely that the bridge will reopen.", "It is likely that the bridge will reopen.", "negation_removed"),
         ("The filter removes dust.", "The filter always removes dust.", "certainty_added"),
         ("The bridge is about 300 metres long.", "The bridge is 300 metres long.", "hedge_removed"),
+        ("The board is considering a merger.", "The board has decided to merge.", "hedge_changed"),
+        ("The fault may come back.", "The fault is likely to come back.", "hedge_changed"),
+        ("The animal appears comfortable in the barn.", "The animal is comfortable in the barn.", "hedge_removed"),
+        ("The bridge is unlikely to reopen.", "The bridge may reopen.", "hedge_changed"),
+        ("The estimates are broadly accurate.", "The estimates are entirely accurate.", "amount_changed"),
     ],
     "opinions": [
         ("The committee praised the draft.", "The committee criticized the draft.", "opposite"),
@@ -95,6 +123,10 @@ CHANGED = {
          "attribution_changed"),
         ("The museum bought the map from a collector.", "The museum sold the map to a collector.", "opposite"),
         ("I prefer paper lists to apps.", "I prefer apps to paper lists.", "sides_swapped"),
+        ("The team's approach was sensible.", "The team's approach was misguided.", "opposite"),
+        ("I consider the change an improvement.", "I consider the change a step backward.", "opposite"),
+        ("The editor welcomed the plan.", "The editor expressed reservations about the plan.", "opposite"),
+        ("I find the purchase worthwhile.", "I find the purchase unnecessary.", "opposite"),
     ],
     "negation": [
         ("The clause does not cover floods.", "The clause covers floods.", "negation_removed"),
@@ -123,6 +155,18 @@ CHANGED = {
         ("The plant does not supply the town.", "The plant supplies the town.", "negation_removed"),
         ("The team does not rely on luck.", "The team relies on luck.", "negation_removed"),
         ("Staff may park here.", "There is a ban on parking here for staff.", "opposite"),
+        ("The report found that no addresses were lost.",
+         "The report found that addresses were lost.", "negation_removed"),
+        ("No receipts were missing after the inspection.",
+         "The inspection revealed missing receipts.", "negation_removed"),
+        ("The team found no evidence of dust in the latest test.",
+         "In the most recent test, the team found evidence of dust.", "negation_removed"),
+        ("Passengers can access the rear carriage.",
+         "The rear carriage is unavailable to passengers.", "negation_added"),
+        ("The bank declined the application.", "The bank accepted the application.", "opposite"),
+        ("The player attended the last session.", "The player missed the last session.", "opposite"),
+        ("The test failed to show a difference between the groups.",
+         "The groups differed in the test.", "negation_removed"),
     ],
     "how many": [
         ("Most patients recovered within a week.", "All patients recovered within a week.", "amount_changed"),
@@ -139,6 +183,17 @@ CHANGED = {
         ("Staff must read only the report.", "Only staff must read the report.", "amount_changed"),
         ("Every day, only the auditor reads the report.",
          "Every day, the auditor reads only the report.", "amount_changed"),
+        ("The offer is open to new members.", "The offer is open to members.", "scope_removed"),
+        ("The rule applies to tenants.", "The rule applies to commercial tenants.", "scope_added"),
+        ("The discount covers machinery and spare parts.", "The discount covers machinery.", "item_removed"),
+        ("The discount covers machinery.", "The discount covers machinery and spare parts.", "item_added"),
+        ("The rebate helps households and small firms.", "The rebate helps small firms.", "item_removed"),
+        ("The work affects the rooms on every floor.",
+         "The work affects the rooms on the upper floor.", "amount_changed"),
+        ("Both riverbanks were surveyed.", "The eastern riverbank was surveyed.", "amount_changed"),
+        ("The pump starts when the level falls below the limit.",
+         "The pump starts when the level reaches or falls below the limit.", "amount_changed"),
+        ("Funds go to private owners.", "Funds go to owners regardless of their status.", "condition_added"),
     ],
     "conditions": [
         ("The deposit is returned if the keys are handed in.", "The deposit is returned.", "condition_removed"),
@@ -150,12 +205,23 @@ CHANGED = {
         ("We moved 45 services without any interruption.", "We moved 45 services.", "condition_removed"),
         ("You can leave if you are done and the room is clean.", "You can leave if you are done or the room is clean.",
          "condition_changed"),
+        ("Refunds are paid if the glass arrives broken.", "Refunds are paid if the buyer returns the label.",
+         "condition_changed"),
+        ("The record is released after the approval of the owner.", "The record is released.", "condition_removed"),
+        ("Buildings that stand near the river need a permit.", "Buildings need a permit.", "condition_removed"),
+        ("The tour is paid back if it is cancelled.", "The tour is paid back if it is delayed.", "term_changed"),
     ],
     "what comes first": [
         ("Back up the data before you update the server.", "Update the server before you back up the data.",
          "order_changed"),
         ("The shop closed before the storm.", "The shop closed after the storm.", "order_changed"),
         ("Submit the form by 3 May.", "Submit the form after 3 May.", "order_changed"),
+        ("The team gave out the form immediately before the test.",
+         "Immediately after the test, the team gave out the form.", "order_changed"),
+        ("The bank opened the branch in May and closed the counter the following month.",
+         "The bank opened the branch in May, a month after it closed the counter.", "order_changed"),
+        ("Orders placed before the sale begins are free of charge.",
+         "Orders placed during the sale are free of charge.", "order_changed"),
     ],
     "causes": [
         ("Stress is linked to poor sleep.", "Stress causes poor sleep.", "causal_escalation"),
@@ -166,6 +232,13 @@ CHANGED = {
         ("Because the sensor was dirty, the readings were wrong.",
          "Because the readings were wrong, the sensor was dirty.", "cause_changed"),
         ("Therefore, the pump failed.", "The pump failed because of the frost.", "causal_escalation"),
+        ("The closure was attributed to flood damage.",
+         "Records attribute the closure to falling sales.", "cause_changed"),
+        ("Sales rose after the campaign, but the report does not identify a cause.",
+         "According to the report, the campaign was responsible for the rise in sales.", "cause_changed"),
+        ("Loud music caused the noise complaint.", "A broken fan caused the noise complaint.", "cause_changed"),
+        ("The delay contributed to the loss.", "The loss was entirely due to the delay.", "causal_escalation"),
+        ("Interference caused the noise.", "Interference accompanied the noise.", "cause_changed"),
     ],
     "obligations": [
         ("Staff must report every incident.", "Staff should report every incident.", "obligation_changed"),
@@ -187,6 +260,11 @@ CHANGED = {
          "The gate is not new, but staff may open it.", "obligation_changed"),
         ("Staff must lock the door. Guests must lock the gate.",
          "Staff should lock the door. Guests should lock the gate.", "obligation_changed"),
+        ("The school prohibits laptops in exams.", "The school discourages laptops in exams.", "obligation_changed"),
+        ("Visitors are asked to avoid flash photos.",
+         "Flash photos are prohibited for visitors.", "obligation_changed"),
+        ("The judge authorized the parties to file a note.",
+         "The judge ordered the parties to file a note.", "obligation_changed"),
     ],
     "who does it": [
         ("The nurse signed the form.", "The surgeon signed the form.", "people_changed"),
@@ -202,6 +280,10 @@ CHANGED = {
         ("The benefits outweigh the costs.", "The costs outweigh the benefits.", "sides_swapped"),
         ("Demand drives supply.", "Supply drives demand.", "sides_swapped"),
         ("For me, trust matters more than speed.", "For me, speed matters more than trust.", "sides_swapped"),
+        ("The transport committee proposed the timetable.",
+         "The finance committee proposed the timetable.", "people_changed"),
+        ("The mill workers saved the tower.", "The tower was saved by the railway workers.", "people_changed"),
+        ("The union secretary wrote the draft.", "The union chair wrote the draft.", "people_changed"),
     ],
 }
 
@@ -220,6 +302,14 @@ SAME = {
         ("Help is there 24/7.", "Help is there around the clock."),
         ("The two texts differ in 12 places.", "One differs from the other in 12 places."),
         ("The second pump failed.", "Pump two failed."),
+        ("The clinic ran from 1998 to 2004.", "The clinic opened in 1998 and ran for six years."),
+        ("Twenty percent of the $50 fee is refunded.", "$10 of the $50 fee is refunded."),
+        ("Six rooms have 25 desks each.", "Six rooms with 25 desks each have 150 desks in total."),
+        ("The shop closes at half past nine.", "The shop closes at 9:30."),
+        ("Paint 36 inches of the wall.", "Paint three feet of the wall."),
+        ("The meeting is on 2024-05-06.", "The meeting is on 6 May 2024."),
+        ("Every record appears twice.", "Every record is a duplicate."),
+        ("The first through the fifteenth of July were rainy.", "From July 1 to July 15, it was rainy."),
     ],
     "units": [
         ("The call timed out after 1,000 ms.", "After one second, the call timed out."),
@@ -227,6 +317,10 @@ SAME = {
         ("Any purchase over 500 dollars needs a receipt.", "A receipt is needed for any purchase over $500."),
         ("The logs are copied every day.", "The logs are copied daily."),
         ("The link carries 40 Mbit/s.", "The link carries 40 megabits per second."),
+        ("The oven is heated to 212 degrees Fahrenheit.", "The oven is heated to 100 degrees Celsius."),
+        ("The barrel holds 10 cubic metres.", "The barrel holds 10,000 litres."),
+        ("The generator produced 75 kilowatt-hours.", "The generator produced 75 kWh."),
+        ("The household pays 30 dollars every month.", "The household pays 30 dollars a month."),
     ],
     "who says it": [
         ("Okafor argues that small teams are faster.", "According to Okafor, small teams are faster."),
@@ -247,6 +341,8 @@ SAME = {
         ("The nurse says that the ward is full, and the doctor says that it is safe.",
          "The doctor says that the ward is safe, and the nurse says that it is full."),
         ("Past the deadline the claim is void.", "It is void after that day."),
+        ("The layout seems convenient to me.", "In my opinion, the layout is convenient."),
+        ("The director suggested a longer break.", "A longer break was a suggestion of the director."),
     ],
     "names and terms": [
         ("The United Nations sent observers.", "The UN sent observers."),
@@ -269,6 +365,10 @@ SAME = {
         ("Ann asked, \"Why now?\"", "Ann asked for the reason."),
         ("The guests were members Ann Lee, Bob Hall and Mia Roth.",
          "The guests were members Mia Roth, Ann Lee and Bob Hall."),
+        ("The gaurd opened the door.", "The guard opened the door."),
+        ("The problem was found in May.", "The issue was found in May."),
+        ("The lecture ends at noon.", "The lecture concludes at noon."),
+        ("Wide spread damage was reported.", "Widespread damage was reported."),
     ],
     "how sure it is": [
         ("The change may reduce the cost.", "The change might reduce the cost."),
@@ -281,6 +381,10 @@ SAME = {
         ("May is the best month for the trip.", "The best month for the trip is May."),
         ("The team may not be ready by March.", "The team might not be ready by March."),
         ("Wear gloves in the lab.", "Always wear gloves in the lab."),
+        ("The path is likely to be wet.", "The path will most likely be wet."),
+        ("It is unlikely that more than nine guests come.", "Probably no more than nine guests will come."),
+        ("The train is rarely late.", "The train is late on rare occasions."),
+        ("References appeared sporadically.", "References were sporadic."),
     ],
     "opinions": [
         ("The committee praised the draft.", "The draft was praised by the committee."),
@@ -290,6 +394,8 @@ SAME = {
         ("This time I was wrong.", "This time, the mistake was mine."),
         ("Legal copies are blue, and others are red.", "Legal copies are blue, and illegal ones are red."),
         ("The repair took about 40 minutes.", "The repair took roughly 40 minutes."),
+        ("I find the second counter sensible.", "I find the second counter prudent."),
+        ("The new ticket is overpriced.", "The new ticket costs too much."),
     ],
     "negation": [
         ("The firewall does not block SSH.", "The firewall permits SSH."),
@@ -314,6 +420,15 @@ SAME = {
         ("The guard does not allow parking here.", "Parking here is forbidden."),
         ("Filming is forbidden, since the light harms the fish.",
          "The light damages the fish, so filming is forbidden."),
+        ("The council did not approve the route.", "Approval of the route was withheld by the council."),
+        ("None of the samples changed.", "All samples stayed the same."),
+        ("The office stays open until eight.", "The office closes at eight."),
+        ("Twelve folders were not yet scanned.", "The scanning of twelve folders was still pending."),
+        ("Neither side may leave without a notice.", "A notice is required before either side leaves."),
+        ("There was no damage to either sail.", "Both sails were undamaged."),
+        ("The path is not open to visitors.", "The path is inaccessible to visitors."),
+        ("The office is not hiring.", "Hiring is suspended at the office."),
+        ("The copy is sent instead of the original.", "The copy is sent in place of the original."),
     ],
     "how many": [
         ("Every visitor gets a badge.", "All visitors get a badge."),
@@ -331,6 +446,15 @@ SAME = {
         ("The alarm rings only when two doors are open.", "Only two open doors at once make the alarm ring."),
         ("The gate opens only on Mondays.", "The gate only opens on Mondays."),
         ("Replies come in under an hour.", "Replies come within an hour."),
+        ("The new pump is loud.", "The pump is loud."),
+        ("The fee applies regardless of age.", "The charge applies regardless of age."),
+        ("The plan adds no new costs.", "The plan leaves the costs unchanged."),
+        ("The guide calls the abbey the most attractive building.",
+         "According to the guide, no building is more attractive than the abbey."),
+        ("Choose a date range, and the selected range is printed.", "Choose a date range, and the range is printed."),
+        ("The doors open and close.", "The doors open."),
+        ("All except those who left were counted.", "Everybody who had not left was counted."),
+        ("Households pay an annual fee of $360.", "Households pay a fee of $360 a year."),
     ],
     "conditions": [
         ("You can enter if you have a ticket.", "With a ticket, you can enter."),
@@ -349,6 +473,11 @@ SAME = {
         ("Every laptop must be locked before it leaves the office.",
          "No laptop may leave the office unless it has been locked."),
         ("Nobody may enter the vault without a badge.", "Entering the vault without a badge is not permitted."),
+        ("The file can be opened after the owner gives permission.",
+         "The owner has to permit it before the file is opened."),
+        ("Staff can join only if they have worked here for six months.",
+         "Six months of work here are a prerequisite for staff to join."),
+        ("The bill is due once the work is accepted.", "Acceptance of the work triggers the bill."),
     ],
     "what comes first": [
         ("Prices rose after the merger.", "After the merger, prices rose."),
@@ -356,6 +485,10 @@ SAME = {
         ("The bridge was completed in 1911, three years after work started.",
          "Work on the bridge began three years before its completion in 1911."),
         ("Unplug the scanner before you install the driver.", "Unplug the scanner. Then install the driver."),
+        ("Appeals must arrive within 14 days of the decision.",
+         "The deadline for appeals is 14 days after the decision."),
+        ("The hall was upgraded before the show. The bar stayed open.",
+         "The bar stayed open. The show followed the upgrade of the hall."),
     ],
     "causes": [
         ("The leak caused the outage.", "The outage was caused by the leak."),
@@ -368,6 +501,10 @@ SAME = {
          "Having found the clause void, the court dismissed the claim."),
         ("The court ruled the clause void. It therefore dismissed the claim.",
          "Having ruled the clause void, the court dismissed the claim."),
+        ("The report attributes the closure to the flood.",
+         "According to the report, the closure is due to the flood."),
+        ("The shelter may improve growth.", "The shelter may lead to an improvement in growth."),
+        ("The drought reduced the harvest.", "The reduction in the harvest was attributable to the drought."),
     ],
     "obligations": [
         ("Staff must report every incident.", "Staff are required to report every incident."),
@@ -384,6 +521,8 @@ SAME = {
         ("Please send the minutes to the board by Monday.", "The board should receive the minutes by Monday."),
         ("The cream is not suitable for babies.", "Babies should not be treated with the cream."),
         ("May staff leave early?", "Are staff allowed to leave early?"),
+        ("Members are advised to book early.", "We advise members to book early."),
+        ("The law forbids smoking here.", "Smoking here is against the law."),
     ],
     "who does it": [
         ("The staff signed the form.", "The employees signed the form."),
@@ -410,6 +549,11 @@ SAME = {
         ("In spring I tested the pump.", "I tested the pump in spring."),
         ("The school will refund course fees if forms are returned in May.",
          "Return forms in May and the school will pay back your course fees."),
+        ("Every member of the control group finished the task.",
+         "All participants in the control group finished the task."),
+        ("The observatory resumes measurements at night.", "Measurements resume at the observatory at night."),
+        ("Merging the offices would benefit residents.", "Residents would benefit from merging the offices."),
+        ("Experienced workers saved the tower.", "The tower was saved by skilled workers."),
     ],
 }
 
@@ -531,8 +675,50 @@ def test_the_place_and_the_look_of_a_sentence_do_not_matter(before, after):
     ("On Mondays, all staff may park here.", "On Mondays, there is a ban on parking here for all staff.",
      '"may" became "ban".'),
     ("The pump may fail.", "The pump will fail.", 'Hedge word "may" was dropped -- claim may be stronger.'),
+    ("The pump will fail.", "The pump may fail.", 'Hedge word "may" was added -- claim may be weaker.'),
+    # What it was comes first, in both directions.
+    ("The school prohibits laptops.", "The school discourages laptops.", '"prohibits" became "discourages".'),
+    ("The school discourages laptops.", "The school prohibits laptops.", '"discourages" became "prohibits".'),
+    ("The judge authorized them to file it.", "The judge ordered them to file it.", '"authorized" became "ordered".'),
+    ("The judge ordered them to file it.", "The judge authorized them to file it.", '"ordered" became "authorized".'),
+    ("The bridge is unlikely to reopen.", "The bridge may reopen.", '"unlikely" became "may".'),
+    ("The bridge may reopen.", "The bridge is unlikely to reopen.", '"may" became "unlikely".'),
+    ("The board is considering a merger.", "The board has decided to merge.", '"is considering" became "decided to".'),
+    ("The board has decided to merge.", "The board is considering a merger.", '"decided to" became "is considering".'),
+    ("The team tested it before the sale.", "The team tested it during the sale.", '"before" became "during".'),
+    ("The team tested it during the sale.", "The team tested it before the sale.", '"during" became "before".'),
+    ("Rain is related to the delay, but is not a cause of it.", "Rain caused the delay.",
+     '"not a cause" became "caused".'),
+    ("Rain caused the delay.", "Rain is related to the delay, but is not a cause of it.",
+     '"caused" became "not a cause".'),
+    ("I tested the valves.", "The mechanic tested the valves.", '"I" became "mechanic".'),
+    ("The mechanic tested the valves.", "I tested the valves.", '"mechanic" became "I".'),
+    # Nothing took its place.
+    ("It starts when the level reaches or falls below the mark.", "It starts when the level falls below the mark.",
+     '"reaches or falls" was dropped.'),
+    ("It starts when the level falls below the mark.", "It starts when the level reaches or falls below the mark.",
+     '"reaches or falls" was added.'),
+    ("The fee applies to guests regardless of age.", "The fee applies to guests.", '"regardless of" was dropped.'),
+    ("The fee applies to guests.", "The fee applies to guests regardless of age.", '"regardless of" was added.'),
+    ("The door opens only if the alarm is off.", "The door opens and the alarm is off.", '"only if" was dropped.'),
+    ("The door opens and the alarm is off.", "The door opens only if the alarm is off.", '"only if" was added.'),
     ("The old pump is not safe.", "The old pump is safe.",
      'The negation of "old pump safe" was dropped -- the revision may assert the opposite of the original.'),
 ])
 def test_what_a_finding_says(before, after, text):
     assert text in [finding.text for finding in compare_statements(before, after)]
+
+
+#: Made-up pairs by GPT-6.2. They were read while the rules were written, so they guard what the rules can do and say
+#: nothing about how much they notice. Pairs that the rules judge wrongly are left out; docs/stabilization.md counts them.
+PAIRS = json.loads((Path(__file__).parent / "meaning_pairs.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("before, after, kind", PAIRS["changed"])
+def test_a_change_by_another_author_is_noticed(before, after, kind):
+    assert kind in [finding.kind for finding in compare_statements(before, after)]
+
+
+@pytest.mark.parametrize("before, after", PAIRS["same"])
+def test_a_harmless_edit_by_another_author_is_not_reported(before, after):
+    assert compare_statements(before, after) == compare_statements(after, before) == []

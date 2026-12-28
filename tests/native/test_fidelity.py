@@ -157,7 +157,8 @@ def test_meaning_reviewer_catches_run5_unit_drift():
         Document.parse("Validated 25 of 28 deployment paths."),
     )
     assert result.status == "FLAGGED"
-    assert [d.kind for d in result.diffs] == ["number_unit_changed"]
+    assert "repositories" in result.diffs[0].description
+    assert [d.kind for d in result.diffs] == ["term_changed"]
 
 
 def test_meaning_reviewer_catches_dropped_dry_run():

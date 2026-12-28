@@ -347,7 +347,7 @@ class MeaningPreservationEvaluator:
     """Evaluates meaning preservation for rewrite/editing tasks using deterministic diffing."""
 
     metric_name = "meaning_preservation"
-    metric_version = "meaning-preservation/v3"
+    metric_version = "meaning-preservation/v4"
 
     def evaluate(self, case: BenchmarkCase, candidate: CandidateOutput) -> MetricScore:
         original = case.input_text or ""

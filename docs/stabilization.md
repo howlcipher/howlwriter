@@ -123,6 +123,27 @@ says something and of the scope.
 The rules had been developed with pairs that Claude wrote. On other pairs by Claude, unread as well, they reported only
 3 of 60 harmless edits. Examples by one author, even unread ones, say too little about the words of another.
 
+**Second measurement, 27 December 2026: not passed.** The rules were changed with further pairs by GPT-6.2 that were
+read, then finished, and measured once on new material: 240 changes and 240 harmless edits by GPT-6.2 that nobody had
+read, 6,000 other pairs of the VitaminC test part, and 880 random corrections of the language from the full IteraTeR
+test part. No unused corrections labelled by people were left. These labels come from a classifier that was at least 99%
+certain; where people had labelled such edits too, they saw a changed meaning in 1 of 145. The selection was fixed
+before the measurement, with the same share as limit (30 of 880).
+
+| Condition | Rules at the start | After the first round | After the second round | |
+| :--- | ---: | ---: | ---: | :--- |
+| 1. Sealed pairs, changes noticed: at least 70% | 62 of 240 (26%) | 162 (68%) | 185 (77%) | reached |
+| 1. Sealed pairs, harmless edits reported: at most 12% | 104 of 240 (43%) | 54 (23%) | 24 (10%) | reached |
+| 2. VitaminC, distance of the two rates: at least 50 points | 33.3 | 48.9 | 49.3 | **missed** |
+| 3. Language corrections reported: at most 3.4% | 39 of 880 (4.4%) | 38 (4.3%) | 43 (4.9%) | **missed** |
+| 4. Texts of the next benchmark run | | | | open |
+| 5. A regression test for each category | | | | reached |
+
+On pairs by a model the second round helped: more changes noticed, and fewer than half as many false reports. On
+revisions by people it did not: the distance in VitaminC hardly moved, and slightly more language corrections are
+reported. Least noticed are a changed scope and a changed cause (10 of 20 each) and a replaced term (13 of 20). No third
+round of fixed rules is planned: more word lists fit the practice pairs, but hardly carry over to texts by people.
+
 ## Gate 5: real work
 
 **To show:** The whole way from an assignment to the finished file works, and what the reports say is true.

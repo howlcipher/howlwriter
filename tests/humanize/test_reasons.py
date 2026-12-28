@@ -70,7 +70,7 @@ def test_the_status_comes_with_what_holds_the_text_back(
 
 @pytest.mark.parametrize("command", ["howl", "humanize"])
 @pytest.mark.parametrize("edited, ready", [
-    (TEXT.replace("restore", "backup"), False),
+    (TEXT.replace("The restore took 40 minutes", "It took 40 minutes to finish the backup"), False),
     (TEXT, True),
 ])
 def test_a_text_that_only_a_model_changed_is_not_ready(tmp_path, model, capsys, command, edited, ready):
