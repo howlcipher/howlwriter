@@ -62,7 +62,8 @@ def add_subparser(
         "--target-words",
         type=int,
         default=None,
-        help="Target body word count (default: what the prompt asks for, or 500).",
+        help="Target body word count (default: what the prompt asks for, else what this kind of text needs; "
+             "500 for an academic text).",
     )
     parser.add_argument(
         "--out",
@@ -105,14 +106,15 @@ def run(args: argparse.Namespace) -> int:
     if length.contradiction:
         print(f"error: {length.contradiction.replace('target_words', '--target-words')}", file=sys.stderr)
         return 1
-    if args.target_words is None and not length.stated:
-        spec.target_words = 500
+    stated = args.target_words is not None or length.stated
     if args.sources or mode is WritingMode.ACADEMIC:
+        if not stated:
+            spec.target_words = 500
         outline, gaps = None, []
         draft = ModelAcademicWriter().draft_paper(spec, sources, config=ConfigLoader().load())
     else:
         outline = Outline(topic=args.prompt, mode=args.mode or "",
-                          target_words=resolve_length_bounds(spec).target_words)
+                          target_words=resolve_length_bounds(spec).target_words if stated else None)
         draft = OutlineWriter().draft(outline)
         gaps = draft.gaps
     document = draft.document

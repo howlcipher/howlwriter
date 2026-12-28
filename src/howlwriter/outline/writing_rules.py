@@ -71,8 +71,11 @@ _KINDS = {
   the missing source under `gaps`.
 - Say how sure a statement is and where it stops holding. No contractions and no jokes.""",
     WritingMode.CUSTOM: """KIND OF TEXT:
-- It follows from the topic. Give the text the form that its readers expect. A message, a post, or a story has
-  neither headings nor a table.""",
+- It follows from the topic. Decide first who will read the text and what they will do with it. Give it the form
+  that these readers expect, and the parts that a person with experience would not leave out, even if the
+  request does not name them.
+- A message, a post, or a story has neither headings nor a table. A text to work from, to decide with, or to
+  look things up in has both where they help the reader to find something.""",
     WritingMode.EMAIL: """EMAIL:
 - Begin with a line "Subject: " that names the request or the result.
 - The first sentence says what this is about and what the reader is asked to do.

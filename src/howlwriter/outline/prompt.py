@@ -63,6 +63,13 @@ not fill the gap with a plausible invention. A convincing fabricated anecdote is
 the worst possible output here -- it is indistinguishable from the real thing
 and the author cannot stand behind it."""
 
+#: A fixed length made a post too long and a runbook too thin (docs/evaluation.md, "One sentence as the request").
+LENGTH_BY_KIND = (
+    "LENGTH: unless something below names one, take the length that a good text of this kind has. A message or a post is short: "
+    "a post has 100 to 250 words. A guide, a procedure, an analysis, or an explanation is as long as its reader "
+    "needs to work with it, without a second source for the essentials."
+)
+
 _FREEDOM_GUIDANCE = {
     GenerationFreedom.HIGH: (
         "The user supplied little beyond direction, so most of this piece is "
@@ -145,6 +152,8 @@ def render_outline_prompt(
         lines.append(f"TARGET LENGTH: about {outline.target_words} words")
     if outline.max_words:
         lines.append(f"HARD MAXIMUM: {outline.max_words} words. Never exceed this.")
+    if assessment.freedom is GenerationFreedom.HIGH and not (outline.target_words or outline.max_words):
+        lines.append(LENGTH_BY_KIND)
     lines.append("")
 
     preserved = outline.preserved()

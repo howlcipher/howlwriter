@@ -58,6 +58,9 @@ not passed. Calls, time and an estimate of the tokens are reported without a thr
 
 The final run has not been made. Its 14 tasks stay unread until the texts are better organized.
 
+A control showed on 28 December 2026 that one text for each task is too few: the careful prompt, run again, lost 4 to 14
+against its own earlier texts. The final run therefore needs several texts for each task. How many is fixed before it.
+
 ## Gate 2: variety
 
 **To show:** Texts for different subjects are not all built alike, and HowlWriter does not make them more alike

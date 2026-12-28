@@ -7,6 +7,7 @@ import pytest
 from howlwriter.cli.main import main
 from howlwriter.domain.modes import WritingMode
 from howlwriter.domain.outline import GenerationFreedom
+from howlwriter.outline.prompt import LENGTH_BY_KIND
 from howlwriter.outline.writing_rules import rules_for
 
 PAPER_RULES = "rigorous, high-quality academic research paper"
@@ -56,7 +57,6 @@ def test_each_kind_of_text_gets_its_own_rules(drafted, mode):
 
 
 @pytest.mark.parametrize("prompt, options, words", [
-    ("Why plans fail", [], 500),
     ("Write a 300-word post about plans that fail", [], 300),
     ("Explain why plans fail. The report must be at most 200 words.", [], 180),
     ("In 200 words or less, explain why plans fail", [], 180),
@@ -71,6 +71,24 @@ def test_the_length_in_the_prompt_counts_unless_an_option_names_another(drafted,
     stand_in = drafted("A plan that nobody tried out is a guess.")
     assert main(["writer", "--mode", "academic", *options, "--", prompt]) == 0
     assert f"(Allowed range: {words * 9 // 10} to " in told(stand_in)
+
+
+@pytest.mark.parametrize("options", [[], ["--mode", OTHER_KINDS[0]]])
+def test_without_a_length_the_kind_of_text_decides(drafted, options):
+    """Every request without a length once got 500 words: too many for a post, too few for a runbook."""
+    stand_in = drafted("A plan that nobody tried out is a guess.")
+    assert main(["writer", *options, "--", "Why plans fail"]) == 0
+    assert LENGTH_BY_KIND in told(stand_in) and "TARGET LENGTH" not in told(stand_in)
+
+    stand_in = drafted("A plan that nobody tried out is a guess.")
+    assert main(["writer", *options, "--", "Write a 300-word post about plans"]) == 0
+    assert LENGTH_BY_KIND not in told(stand_in)
+
+
+def test_an_academic_text_without_a_length_still_gets_500_words(drafted):
+    stand_in = drafted("A plan that nobody tried out is a guess.")
+    assert main(["writer", "--mode", "academic", "--", "Why plans fail"]) == 0
+    assert "(Allowed range: 450 to " in told(stand_in)
 
 
 def test_an_option_that_the_prompt_excludes_is_refused(drafted, capsys):

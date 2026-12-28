@@ -72,9 +72,29 @@ The [limits set before the run](stabilization.md#gate-1-value) were 5 of 11 agai
 
 **What the run does not say.** 3 of 11 after 0 of 11 is no proof of progress: the tasks were others, and so was the judge. As before, there was one judge and one text for each task, no voice profile and no search for sources. The judge rewards detail that it cannot check. It chose the second text in 14 of 22 comparisons.
 
+**A control that weakens the result.** Later the same careful prompt was run once more for the nine tasks with a new text, and its texts were compared with its own earlier ones, in both reading orders. The earlier texts won 14 of 18 comparisons, the new ones 4. HowlWriter's texts won 5 of 18 against the same earlier texts. One text for each task is therefore too few: the 3 of 11 does not show that HowlWriter writes worse, and it does not show that it writes as well. The limit stays missed.
+
+**Which step decides.** The humanizer left six of these nine drafts as they were and changed at most 52 words in the others, but took 30% of the time. The draft decides how good the text is.
+
 **Found by reading the texts.** A paper that cites nothing ended with an empty heading "References". That is corrected.
 
 **How it ran.** Claude Opus 5.6 wrote every text (Claude Code 2.1.358, without tools and personal instructions). GPT-6.2 Sol judged with high effort (Codex 0.179.0, without tools and personal instructions) and also did HowlWriter's own meaning review. There were 78 calls, and none failed. The writer's calls used about 85,000 tokens of output for all three systems. HowlWriter was at `26b0867`.
+
+## One sentence as the request (2026-12-28)
+
+In the runs above HowlWriter also got the points, sections and length of each task, while the bare task was a sentence. They cannot show whether a person has to write less. Here both sides got **only the sentence**: the model alone, and `howlwriter writer "<sentence>"`. The judge saw only the sentence, too. Each side wrote two texts for each of the nine tasks of `core_2` that ask for a new text. Limit set before the run: HowlWriter helps if it wins 13 of 18.
+
+| | HowlWriter better | Model alone better |
+| :--- | :---: | :---: |
+| 1. As it was: 500 words for every request without a length | 4 | 14 |
+| 2. The kind of text decides the length (7 of 9 tasks) | 9 | 5 |
+| 3. As 2, and the model alone was told the length of HowlWriter's text (6 of 9 tasks) | 10 | 2 |
+
+**What it says.** The first run missed the limit. A fixed length made posts too long and guides too thin, so `writer` now lets the kind of text decide. The second run is incomplete and does not settle the limit. In the second run the longer text won 9 of 14 comparisons, so length might have been the reason. The third run speaks against that: there the longer text won only 2 of 12.
+
+**What it does not say.** The rule was written after the first run and measured with the same tasks, so new tasks have to confirm it. The third run used the texts of the second one again. Runs 2 and 3 stopped early because HowlPlane takes a text with words such as "require approval" for a missing permission. There was one judge. HowlWriter's texts were longer than those of the model alone (median 1,974 against 1,210 words in run 2) and took longer (69 against 29 seconds), and nobody checked the facts in them.
+
+**How it ran.** Claude Opus 5.6 wrote, GPT-6.2 Sol judged, set up as in the second run. HowlWriter was at `ec97739` for the first run, and at `2b023c4` with this change for the others.
 
 ---
 
