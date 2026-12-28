@@ -22,12 +22,17 @@ who can change a workflow that receives the key, can produce valid approvals.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
 import json
+import math
+import os
 import re
+import stat
 from dataclasses import dataclass, field
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from howlwriter.linkedin.howlproof import VERDICTS
@@ -77,7 +82,61 @@ class ApprovalRefused(OperationRefused):
 
 
 def canonical(value: Any) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def _read_regular_bytes(path: Path, max_bytes: int) -> bytes:
+    """Read a regular file up to max_bytes without following symlinks or blocking on FIFOs."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f"not a regular file: {path}")
+        if info.st_size > max_bytes:
+            raise ValueError(f"file exceeds {max_bytes} bytes: {path}")
+        chunks: list[bytes] = []
+        total = 0
+        limit = max_bytes + 1
+        while total < limit:
+            chunk = os.read(fd, min(65536, limit - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > max_bytes:
+            raise ValueError(f"file exceeds {max_bytes} bytes: {path}")
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"non-standard JSON constant: {token!r}")
+
+
+def _parse_finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite JSON number: {token!r}")
+    return value
+
+
+def _loads_strict_json(raw: bytes) -> Any:
+    try:
+        return json.loads(
+            raw,
+            parse_constant=_reject_json_constant,
+            parse_float=_parse_finite_float,
+        )
+    except RecursionError as exc:
+        raise ValueError("JSON nesting is too deep") from exc
 
 
 def limitations_digest(limitations: list[str]) -> str:
@@ -249,7 +308,11 @@ class WorkflowContext:
 
 
 def _is_text(value: Any) -> bool:
-    return isinstance(value, str) and 0 < len(value) <= 500 and "\n" not in value
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 500
+        and not any(ch in value for ch in ("\n", "\r", "\x00"))
+    )
 
 
 def _is_digits(value: Any) -> bool:
@@ -265,7 +328,7 @@ def _is_commit(value: Any) -> bool:
 
 
 def _matches(pattern) -> Callable[[Any], bool]:
-    return lambda value: isinstance(value, str) and bool(pattern.match(value))
+    return lambda value: isinstance(value, str) and bool(pattern.fullmatch(value))
 
 
 def _optional(check: Callable[[Any], bool]) -> Callable[[Any], bool]:
@@ -405,21 +468,30 @@ class ApprovalVerifier:
 
     def _read(self, path: str, expected_sha256: str | None) -> tuple[Any, str]:
         try:
-            file = self.store.artifact_file(path)
+            self.store.artifact_file(path)
             # artifact_file resolves links, so check the path as written, one component at a time.
-            unresolved, linked = self.store.root, False
+            unresolved = self.store.root
             for part in path.split("/"):
                 unresolved = unresolved / part
-                linked = linked or unresolved.is_symlink()
-            if linked or file.stat().st_size > MAX_RECORD_BYTES:
+                if unresolved.is_symlink():
+                    return None, "the record file is a link or too large"
+            payload = _read_regular_bytes(unresolved, MAX_RECORD_BYTES)
+        except ValueError:
+            return None, "the record file is a link or too large"
+        except StoreError:
+            return None, "the record file is missing or unreadable"
+        except RuntimeError:
+            # Python 3.11-3.12 raise RuntimeError from Path.resolve() on a symlink loop;
+            # on 3.13+, non-strict resolve() does not raise and the link check catches it.
+            return None, "the record file is a link or too large"
+        except OSError as exc:
+            if exc.errno == getattr(errno, "ELOOP", -1):
                 return None, "the record file is a link or too large"
-            payload = file.read_bytes()
-        except (OSError, StoreError):
             return None, "the record file is missing or unreadable"
         if expected_sha256 is not None and sha256_bytes(payload) != expected_sha256:
             return None, "the record was changed after it was attached"
         try:
-            return json.loads(payload), ""
+            return _loads_strict_json(payload), ""
         except ValueError:
             return None, "the record is not valid JSON"
 
@@ -532,7 +604,16 @@ class ApprovalVerifier:
         self, post: Post, record: dict[str, Any]
     ) -> tuple[dict[str, str | None], str]:
         """The newest authenticated schedule for this approval, or the approval's own schedule."""
-        directory = self.store.root / APPROVALS_DIR / post.id
+        approvals_dir = self.store.root / APPROVALS_DIR
+        directory = approvals_dir / post.id
+        try:
+            if approvals_dir.is_symlink() or directory.is_symlink():
+                return {}, (
+                    "the approvals directory of the post is a link; "
+                    "its schedule records cannot be trusted"
+                )
+        except OSError:
+            return {}, "the approvals directory of the post could not be checked"
         try:
             names = [
                 entry.name

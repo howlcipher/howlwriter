@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import threading
 from dataclasses import replace
 from importlib import resources
 from pathlib import Path
@@ -835,3 +837,275 @@ def test_approval_workflow_template_is_narrow():
         if "uses" in step:
             pinned = re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", step["uses"])
             assert pinned, "actions must be pinned by commit"
+
+
+# Hardening: regular-file reads, strict JSON, pattern/text validation, and linked directories
+
+
+def test_read_regular_bytes_enforces_size_and_file_type(tmp_path):
+    exact = tmp_path / "exact.bin"
+    exact.write_bytes(b"a" * 16)
+    assert ap._read_regular_bytes(exact, 16) == b"a" * 16
+
+    too_big = tmp_path / "too-big.bin"
+    too_big.write_bytes(b"b" * 17)
+    with pytest.raises(ValueError, match="exceeds 16 bytes"):
+        ap._read_regular_bytes(too_big, 16)
+
+    link = tmp_path / "link.bin"
+    link.symlink_to(exact)
+    with pytest.raises(OSError):
+        ap._read_regular_bytes(link, 16)
+
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    with pytest.raises(OSError):
+        ap._read_regular_bytes(folder, 16)
+
+
+def test_read_regular_bytes_reads_files_larger_than_one_chunk(tmp_path):
+    payload = bytes(i % 251 for i in range(150_000))
+    big = tmp_path / "chunked.bin"
+    big.write_bytes(payload)
+    assert ap._read_regular_bytes(big, len(payload)) == payload
+
+
+def test_fifo_record_is_refused_without_blocking(store, service, verification, approvals, clock, tmp_path):
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("os.mkfifo is not available on this platform")
+
+    fifo = tmp_path / "pipe"
+    os.mkfifo(fifo)
+    helper_result: list[BaseException | bytes] = []
+
+    def read_helper() -> None:
+        try:
+            helper_result.append(ap._read_regular_bytes(fifo, ap.MAX_RECORD_BYTES))
+        except BaseException as exc:
+            helper_result.append(exc)
+
+    thread = threading.Thread(target=read_helper, daemon=True)
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive(), "_read_regular_bytes blocked on a FIFO"
+    assert len(helper_result) == 1 and isinstance(helper_result[0], OSError)
+
+    post = approved_and_scheduled(service, verification, approvals)
+    path, _record = record_of(store, post.id)
+    path.unlink()
+    os.mkfifo(path)
+    gate_result: list[list[str] | BaseException] = []
+
+    def check_gate() -> None:
+        try:
+            gate_result.append(gate_blockers(store, clock, post.id))
+        except BaseException as exc:
+            gate_result.append(exc)
+
+    gate_thread = threading.Thread(target=check_gate, daemon=True)
+    gate_thread.start()
+    gate_thread.join(5)
+    assert not gate_thread.is_alive(), "approval gate blocked on a FIFO"
+    assert len(gate_result) == 1 and isinstance(gate_result[0], list)
+    assert "missing or unreadable" in gate_result[0][0]
+
+
+def test_oversized_approval_record_is_refused(store, service, verification, approvals, clock, monkeypatch):
+    post = approved_and_scheduled(service, verification, approvals)
+    monkeypatch.setattr(ap, "MAX_RECORD_BYTES", 32)
+    assert "link or too large" in gate_blockers(store, clock, post.id)[0]
+
+
+@pytest.mark.parametrize("loop_kind", ["self", "two_node", "parent_dir"])
+def test_symlink_loop_record_returns_a_blocker(
+    store, service, verification, approvals, clock, loop_kind
+):
+    post = approved_and_scheduled(service, verification, approvals)
+    path, _record = record_of(store, post.id)
+    if loop_kind == "self":
+        path.unlink()
+        path.symlink_to(path)
+    elif loop_kind == "two_node":
+        peer = path.with_name("loop-peer.json")
+        path.unlink()
+        path.symlink_to(peer)
+        peer.symlink_to(path)
+    else:
+        post_dir = store.root / "approvals" / post.id
+        post_dir.rename(store.root / "moved-loop-target")
+        post_dir.symlink_to(post_dir)
+    assert gate_blockers(store, clock, post.id) == ["approval: the record file is a link or too large"]
+
+
+def test_read_maps_eloop_from_regular_reader_to_link_problem(
+    store, service, verification, approvals, clock, monkeypatch
+):
+    import errno
+
+    post = approved_and_scheduled(service, verification, approvals)
+    rel_path = store.load_post(post.id).approval_ref.path
+    trust = ap.TrustSettings.from_environment(publish_env())
+    verifier = ap.ApprovalVerifier(store, trust, clock)
+
+    def raise_eloop(_path, _max_bytes):
+        raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+
+    monkeypatch.setattr(ap, "_read_regular_bytes", raise_eloop)
+    assert verifier._read(rel_path, None) == (None, "the record file is a link or too large")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"NaN",
+        b"Infinity",
+        b"-Infinity",
+        b"1e309",
+        b"-1e309",
+        b'{"nested": NaN}',
+        b'{"nested": [Infinity]}',
+        b'{"nested": {"x": -Infinity}}',
+        b'{"nested": 1e309}',
+        b'{"nested": [-1e309]}',
+    ],
+)
+def test_loads_strict_json_rejects_non_finite_numbers(raw):
+    with pytest.raises(ValueError):
+        ap._loads_strict_json(raw)
+
+
+def test_loads_strict_json_accepts_finite_floats_and_records():
+    assert ap._loads_strict_json(b"1.5") == 1.5
+    assert ap._loads_strict_json(b'{"ok": true, "value": -0.25}') == {"ok": True, "value": -0.25}
+
+
+@pytest.mark.parametrize("bad_literal", [b"NaN", b"1e309"])
+def test_gate_rejects_non_finite_json_in_approval_record(
+    store, service, verification, approvals, clock, bad_literal
+):
+    post = approved_and_scheduled(service, verification, approvals)
+    path, _record = record_of(store, post.id)
+    payload = b'{"bad": ' + bad_literal + b"}"
+    path.write_bytes(payload)
+    repoint(store, post.id, store.load_post(post.id).approval_ref.path, payload)
+    assert gate_blockers(store, clock, post.id) == ["approval: the record is not valid JSON"]
+
+
+def test_recursion_error_in_json_loads_becomes_value_error_and_json_problem(
+    store, service, verification, approvals, clock, monkeypatch
+):
+    post = approved_and_scheduled(service, verification, approvals)
+    rel_path = store.load_post(post.id).approval_ref.path
+    trust = ap.TrustSettings.from_environment(publish_env())
+    verifier = ap.ApprovalVerifier(store, trust, clock)
+
+    def boom(*_args, **_kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(ap.json, "loads", boom)
+    with pytest.raises(ValueError, match="nesting"):
+        ap._loads_strict_json(b"{}")
+    assert verifier._read(rel_path, None) == (None, "the record is not valid JSON")
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_canonical_and_sign_reject_non_finite_floats(bad):
+    with pytest.raises(ValueError):
+        ap.canonical({"value": bad})
+    with pytest.raises(ValueError):
+        ap.sign({"value": bad}, KEY.encode())
+
+
+@pytest.mark.parametrize(
+    ("kind", "mutate", "expected_field"),
+    [
+        ("approval", lambda r: r["schedule"].update(date=r["schedule"]["date"] + "\n"), "schedule.date"),
+        ("schedule", lambda r: r["schedule"].update(time=r["schedule"]["time"] + "\n"), "schedule.time"),
+        (
+            "approval",
+            lambda r: r["verification"].update(sha256=r["verification"]["sha256"] + "\n"),
+            "verification.sha256",
+        ),
+        (
+            "approval",
+            lambda r: r.update(content_fingerprint=r["content_fingerprint"] + "\n"),
+            "content_fingerprint",
+        ),
+    ],
+)
+def test_trailing_newline_is_rejected_by_all_anchored_patterns(
+    store, service, verification, approvals, kind, mutate, expected_field
+):
+    post = approved_and_scheduled(service, verification, approvals)
+    approvals.authorize_schedule(post.id, new_date="2026-11-23", new_time="09:00")
+    if kind == "approval":
+        _path, record = record_of(store, post.id)
+        check = ap.approval_record_problems
+    else:
+        directory = store.root / "approvals" / post.id
+        name = next(p.name for p in directory.iterdir() if p.name.startswith("schedule-"))
+        record = json.loads((directory / name).read_text(encoding="utf-8"))
+        check = ap.schedule_record_problems
+
+    assert check(record) == []
+    mutate(record)
+    problems = check(record)
+    assert any(expected_field in item for item in problems), problems
+
+
+def test_correctly_signed_schedule_with_trailing_newline_is_not_honoured(
+    store, service, verification, approvals, clock
+):
+    post = approved_and_scheduled(service, verification, approvals)
+    approvals.authorize_schedule(post.id, new_date="2026-11-23")
+    directory = store.root / "approvals" / post.id
+    name = next(p.name for p in directory.iterdir() if p.name.startswith("schedule-"))
+    genuine = json.loads((directory / name).read_text(encoding="utf-8"))
+    body = {k: v for k, v in genuine.items() if k != "authentication"}
+    body["schedule"] = {"date": "2026-11-25\n", "time": None}
+    body["authorized_at"] = "2026-11-16T12:05:00Z"
+    bad_signed = ap.sign(body, KEY.encode())
+    (directory / "schedule-20261116T120500Z.json").write_text(json.dumps(bad_signed), encoding="utf-8")
+
+    loaded_post = store.load_post(post.id)
+    trust = ap.TrustSettings.from_environment(publish_env())
+    verifier = ap.ApprovalVerifier(store, trust, clock)
+    approval_record, problems = verifier.load(loaded_post, loaded_post.approval_ref)
+    assert problems == [] and approval_record is not None
+    assert verifier._authorized_schedule(loaded_post, approval_record) == (
+        {"date": "2026-11-23", "time": None},
+        "",
+    )
+    assert gate_blockers(store, clock, post.id) == []
+
+
+def test_is_text_rejects_control_characters_and_accepts_unicode():
+    for bad in ("line1\nline2", "line1\rline2", "null\x00byte", "\r", "\x00", ""):
+        assert not ap._is_text(bad)
+    for good in ("ordinary text", "café — 日本語", "github:owner#1001"):
+        assert ap._is_text(good)
+
+
+@pytest.mark.parametrize("target", ["approvals", "post_dir"])
+def test_linked_approvals_directory_returns_schedule_error_and_blocks_gate(
+    store, service, verification, approvals, clock, target
+):
+    post = approved_and_scheduled(service, verification, approvals)
+    trust = ap.TrustSettings.from_environment(publish_env())
+    verifier = ap.ApprovalVerifier(store, trust, clock)
+    loaded_post = store.load_post(post.id)
+    record, problems = verifier.load(loaded_post, loaded_post.approval_ref)
+    assert problems == [] and record is not None
+
+    approvals.authorize_schedule(post.id, new_date="2026-11-23")
+    updated_post = store.load_post(post.id)
+
+    link_path = store.root / "approvals" if target == "approvals" else store.root / "approvals" / post.id
+    moved = store.root / f"moved-{target}"
+    link_path.rename(moved)
+    link_path.symlink_to(moved)
+
+    assert verifier.schedule_problems(updated_post, record) == [
+        "the approvals directory of the post is a link; its schedule records cannot be trusted"
+    ]
+    assert gate_blockers(store, clock, post.id) == ["approval: the record file is a link or too large"]

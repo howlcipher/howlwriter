@@ -117,13 +117,13 @@ def format_utc(moment: datetime) -> str:
 
 
 def parse_utc(value: str) -> datetime:
-    if not isinstance(value, str) or not TIMESTAMP_PATTERN.match(value):
+    if not isinstance(value, str) or not TIMESTAMP_PATTERN.fullmatch(value):
         raise ValueError(f"not a UTC timestamp (YYYY-MM-DDTHH:MM:SSZ): {value!r}")
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
 def parse_local_date(value: str) -> date:
-    if not isinstance(value, str) or not DATE_PATTERN.match(value):
+    if not isinstance(value, str) or not DATE_PATTERN.fullmatch(value):
         raise ValueError(f"not a date (YYYY-MM-DD): {value!r}")
     try:
         return date.fromisoformat(value)
@@ -219,7 +219,9 @@ def content_fingerprint(
         "urls": list(urls),
         "media": [item.to_dict() for item in media],
     }
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    canonical = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -295,7 +297,7 @@ class Post:
         }
 
     def to_json(self) -> str:
-        return json.dumps(self.to_dict(), indent=2, ensure_ascii=False) + "\n"
+        return json.dumps(self.to_dict(), indent=2, ensure_ascii=False, allow_nan=False) + "\n"
 
     @classmethod
     def from_dict(cls, data: Any) -> "Post":
@@ -338,6 +340,10 @@ def _has_unpaired_surrogate(value: str) -> bool:
     except UnicodeEncodeError:
         return True
     return False
+
+
+def _has_empty_or_dot_segment(path: str) -> bool:
+    return any(part in ("", ".") for part in path.split("/"))
 
 
 class _PostParser:
@@ -415,10 +421,16 @@ class _PostParser:
         return post
 
     def _pattern(self, name: str, value: Any, pattern: re.Pattern[str]) -> bool:
-        if not isinstance(value, str) or not pattern.match(value):
+        if not isinstance(value, str) or not pattern.fullmatch(value):
             self.problems.append(f"{name} has an invalid value: {value!r}")
             return False
         return True
+
+    def _characters(self, name: str, value: str) -> None:
+        if "\x00" in value:
+            self.problems.append(f"{name} contains a NUL character")
+        if _has_unpaired_surrogate(value):
+            self.problems.append(f"{name} contains broken Unicode (an unpaired surrogate)")
 
     def _text(self, name: str, value: Any, limit: int, *, single_line: bool = False) -> None:
         if not isinstance(value, str) or not value.strip():
@@ -428,8 +440,7 @@ class _PostParser:
             self.problems.append(f"{name} is longer than {limit} characters")
         if single_line and ("\n" in value or "\r" in value):
             self.problems.append(f"{name} must be a single line")
-        if _has_unpaired_surrogate(value):
-            self.problems.append(f"{name} contains broken Unicode (an unpaired surrogate)")
+        self._characters(name, value)
 
     def _timestamp(self, name: str, value: Any) -> None:
         try:
@@ -459,8 +470,10 @@ class _PostParser:
         if len(value) > MAX_URLS:
             self.problems.append(f"urls has more than {MAX_URLS} entries")
         for item in value:
-            if not isinstance(item, str) or not URL_PATTERN.match(item) or len(item) > MAX_URL_CHARS:
+            if not isinstance(item, str) or not URL_PATTERN.fullmatch(item) or len(item) > MAX_URL_CHARS:
                 self.problems.append(f"urls entry is not an https URL: {item!r}")
+            else:
+                self._characters("urls entry", item)
         if len({item for item in value if isinstance(item, str)}) != len(value):
             self.problems.append("urls entries must be unique strings")
         return tuple(item for item in value if isinstance(item, str))
@@ -481,6 +494,9 @@ class _PostParser:
             if ok and ".." in item["path"]:
                 self.problems.append(f"{label}.path must not contain '..'")
                 ok = False
+            if ok and _has_empty_or_dot_segment(item["path"]):
+                self.problems.append(f"{label}.path must not contain empty or '.' segments")
+                ok = False
             ok = self._pattern(f"{label}.sha256", item["sha256"], SHA256_PATTERN) and ok
             before = len(self.problems)
             self._text(f"{label}.alt_text", item["alt_text"], MAX_ALT_TEXT_CHARS)
@@ -497,6 +513,9 @@ class _PostParser:
         ok = self._pattern(f"{name}.path", value["path"], ARTIFACT_PATH_PATTERN)
         if ok and (".." in value["path"] or value["path"].startswith("/")):
             self.problems.append(f"{name}.path must stay inside the repository")
+            ok = False
+        if ok and _has_empty_or_dot_segment(value["path"]):
+            self.problems.append(f"{name}.path must not contain empty or '.' segments")
             ok = False
         ok = self._pattern(f"{name}.sha256", value["sha256"], SHA256_PATTERN) and ok
         ok = (
@@ -530,6 +549,8 @@ class _PostParser:
                 self.problems.append(
                     f"{label}.detail must be a string of at most {MAX_DETAIL_CHARS} characters"
                 )
+            else:
+                self._characters(f"{label}.detail", item["detail"])
             try:
                 outcome = AttemptOutcome(item["outcome"])
             except ValueError:
@@ -569,10 +590,16 @@ class _PostParser:
                     or len(item[key]) > MAX_TITLE_CHARS
                 ):
                     self.problems.append(f"{label}.{key} must be a short non-empty string")
+                else:
+                    if "\n" in item[key] or "\r" in item[key]:
+                        self.problems.append(f"{label}.{key} must be a single line")
+                    self._characters(f"{label}.{key}", item[key])
             if not isinstance(item["detail"], str) or len(item["detail"]) > MAX_DETAIL_CHARS:
                 self.problems.append(
                     f"{label}.detail must be a string of at most {MAX_DETAIL_CHARS} characters"
                 )
+            else:
+                self._characters(f"{label}.detail", item["detail"])
             if len(self.problems) == before:
                 result.append(
                     HistoryEvent(
