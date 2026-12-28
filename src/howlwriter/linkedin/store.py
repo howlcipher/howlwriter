@@ -22,6 +22,8 @@ import contextlib
 import enum
 import json
 import os
+import stat
+import tempfile
 from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path, PurePosixPath
@@ -45,6 +47,36 @@ CONTROL_SCHEMA = "howlwriter.linkedin_control/v1"
 LEDGER_SCHEMA = "howlwriter.linkedin_ledger_day/v1"
 LOCK_FILENAME = ".publisher.lock"
 GITIGNORE_LINES = (LOCK_FILENAME, "*.tmp", "verification/howlproof/ledger.lock")
+MAX_STORE_FILE_BYTES = 2 * 1024 * 1024
+
+
+def _reject_json_constant(value: str) -> Any:
+    raise ValueError(f"unsupported JSON constant: {value}")
+
+
+def _read_json(path: Path) -> Any:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    descriptor = os.open(path, flags)
+    fd_owned = True
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{path.name} is not a regular file")
+        if info.st_size > MAX_STORE_FILE_BYTES:
+            raise ValueError(f"{path.name} exceeds maximum size of {MAX_STORE_FILE_BYTES} bytes")
+        with os.fdopen(descriptor, "rb") as handle:
+            fd_owned = False
+            raw_bytes = handle.read(MAX_STORE_FILE_BYTES + 1)
+    finally:
+        if fd_owned:
+            os.close(descriptor)
+    if len(raw_bytes) > MAX_STORE_FILE_BYTES:
+        raise ValueError(f"{path.name} exceeds maximum size of {MAX_STORE_FILE_BYTES} bytes")
+    text = raw_bytes.decode("utf-8")
+    try:
+        return json.loads(text, parse_constant=_reject_json_constant)
+    except RecursionError as error:
+        raise ValueError(f"{path.name} is nested too deeply") from error
 
 
 def _fsync_directory(directory: Path) -> None:
@@ -255,6 +287,19 @@ class QueueStore:
         """
         created: list[str] = []
         extra_files = extra_files or {}
+        for name in extra_files:
+            if (
+                not isinstance(name, str)
+                or not name
+                or name == "."
+                or "\x00" in name
+                or "/" in name
+                or "\\" in name
+                or ".." in name
+                or Path(name).is_absolute()
+                or PurePosixPath(name).is_absolute()
+            ):
+                raise StoreError(f"invalid extra file name: {name!r}")
         self.root.mkdir(parents=True, exist_ok=True)
         for directory in (
             self.posts_dir,
@@ -295,29 +340,53 @@ class QueueStore:
             yield
 
     def _replace(self, path: Path, payload: bytes) -> None:
+        if path.is_symlink():
+            raise StoreError(f"refusing to replace symlink: {path}")
+        if len(payload) > MAX_STORE_FILE_BYTES:
+            raise StoreError(f"payload exceeds maximum size of {MAX_STORE_FILE_BYTES} bytes: {path.name}")
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        descriptor, temporary_name = tempfile.mkstemp(
+            dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+        )
+        temporary = Path(temporary_name)
+        fd_owned = True
         try:
-            with open(temporary, "wb") as handle:
+            if hasattr(os, "fchmod"):
+                os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "wb") as handle:
+                fd_owned = False
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
+            if path.is_symlink():
+                raise StoreError(f"refusing to replace symlink: {path}")
             os.replace(temporary, path)
             _fsync_directory(path.parent)
-        finally:
+        except BaseException:
+            if fd_owned:
+                with contextlib.suppress(OSError):
+                    os.close(descriptor)
             with contextlib.suppress(FileNotFoundError):
                 temporary.unlink()
+            raise
 
     def _create_exclusive(self, path: Path, payload: bytes) -> None:
         """Create a file that must not already exist. Raises FileExistsError otherwise."""
         path.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd_owned = True
         try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(descriptor, 0o600)
             with os.fdopen(descriptor, "wb") as handle:
+                fd_owned = False
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
         except BaseException:
+            if fd_owned:
+                with contextlib.suppress(OSError):
+                    os.close(descriptor)
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()
             raise
@@ -330,14 +399,14 @@ class QueueStore:
 
     def load_control(self) -> ControlState:
         try:
-            raw = json.loads(self.control_path.read_text(encoding="utf-8"))
+            raw = _read_json(self.control_path)
         except FileNotFoundError:
             return ControlState()
         except (OSError, ValueError) as error:
             raise LedgerCorruptError(f"control file is unreadable: {error}") from error
         try:
             return _parse_control(raw)
-        except ValueError as error:
+        except (ValueError, RecursionError) as error:
             raise LedgerCorruptError(f"control file is invalid: {error}") from error
 
     def save_control(self, control: ControlState, expected_revision: int) -> ControlState:
@@ -356,12 +425,15 @@ class QueueStore:
     def load_post(self, post_id: str) -> Post:
         path = self.post_path(post_id)
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = _read_json(path)
         except FileNotFoundError:
             raise PostNotFoundError(f"no post with ID {post_id!r}")
         except (OSError, ValueError) as error:
             raise PostValidationError([f"{path.name} is not readable JSON: {error}"])
-        post = Post.from_dict(raw)
+        try:
+            post = Post.from_dict(raw)
+        except RecursionError as error:
+            raise PostValidationError([f"{path.name} is nested too deeply: {error}"]) from error
         if post.id != post_id:
             raise PostValidationError([f"{path.name} contains post ID {post.id!r}"])
         return post
@@ -410,6 +482,14 @@ class QueueStore:
 
     def media_file(self, relative_path: str) -> Path:
         """Resolve a media reference, refusing anything that leaves the repository."""
+        if (
+            not isinstance(relative_path, str)
+            or not relative_path
+            or "\x00" in relative_path
+            or PurePosixPath(relative_path).is_absolute()
+            or Path(relative_path).is_absolute()
+        ):
+            raise StoreError(f"invalid media path: {relative_path!r}")
         root = self.root.resolve()
         candidate = (root / relative_path).resolve()
         if root not in candidate.parents:
@@ -446,14 +526,14 @@ class QueueStore:
     def load_ledger_day(self, day: date) -> LedgerDay | None:
         path = self.ledger_path(day)
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = _read_json(path)
         except FileNotFoundError:
             return None
         except (OSError, ValueError) as error:
             raise LedgerCorruptError(f"ledger file {path.name} is unreadable: {error}") from error
         try:
             return _parse_ledger_day(raw, day.isoformat())
-        except ValueError as error:
+        except (ValueError, RecursionError) as error:
             raise LedgerCorruptError(f"ledger file {path.name} is invalid: {error}") from error
 
     def claim_day(self, day: date, entry: LedgerEntry, max_per_day: int) -> LedgerDay:
@@ -462,6 +542,8 @@ class QueueStore:
         The claim is persisted before anything is sent, so the daily limit
         survives crashes and never depends on memory.
         """
+        if isinstance(max_per_day, bool) or not isinstance(max_per_day, int) or max_per_day < 1:
+            raise StoreError(f"max_per_day must be a positive integer, got {max_per_day!r}")
         parse_local_date(day.isoformat())
         with self.lock():
             current = self.load_ledger_day(day)
@@ -508,6 +590,10 @@ class QueueStore:
                 day = date.fromisoformat(path.stem)
             except ValueError:
                 raise LedgerCorruptError(f"unexpected file in the ledger: {path.name}")
+            if path.parent.name != f"{day.year:04d}" or path.stem != day.isoformat():
+                raise LedgerCorruptError(
+                    f"unexpected file in the ledger: {path.parent.name}/{path.name}"
+                )
             loaded = self.load_ledger_day(day)
             for entry in loaded.entries if loaded else ():
                 if entry.attempt_id == attempt_id:
