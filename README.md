@@ -747,8 +747,9 @@ The root `.howlproject` marker identifies the canonical HowlWriter plan.
 new side features are added.
 
 The optional `plane` extra and real HowlPlane integration CI use the same reviewed
-immutable revision `4ba3e71a777747445173b381ca6db0a3d5366fe2`. This includes Mission007
-state-exit and published-Frame artifact fixes; no owner-installed package is changed
+immutable revision `49b33ba433dc1d6917b52265d5a27e22a42f31e8`. This includes Mission007
+state-exit and published-Frame artifact fixes, and writing prompts reach Claude
+unchanged; no owner-installed package is changed
 by source verification. Source pins require reviewed release replacement before
 published-install readiness can be claimed.
 
