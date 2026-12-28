@@ -44,7 +44,7 @@ Furthermore, we must delve into this tapestry. The team achieved 95% satisfactio
 resulting_text: |
   # Quarterly Report
 
-  We examined our progress. The team achieved 95% satisfaction on Tuesday.
+  We must look at our progress. The team achieved 95% satisfaction on Tuesday.
 changes_made:
   - "removed 'delve into this tapestry'"
   - "simplified transition"
@@ -64,7 +64,7 @@ rationale: "Natural prose with all facts preserved."
 
     res = run_howl_pipeline(draft, config, custom_backend=fake_backend)
 
-    assert "We examined our progress" in res.final_document.text
+    assert "We must look at our progress" in res.final_document.text
     assert res.report.status == "READY"
     assert res.report.meaning_preservation == "PASS"
     assert res.report.semantic_meaning_status == "PASS"

@@ -180,10 +180,10 @@ def test_identical_text_reports_no_polarity_change():
 def test_moving_a_negation_between_sentences_is_not_cancelled_out():
     """Total negation counts cancel; what each negation governs does not."""
     original = Document.parse(
-        "The firewall does not block SSH. The firewall permits HTTP traffic."
+        "The firewall does not log SSH. The firewall logs HTTP traffic."
     )
     revised = Document.parse(
-        "The firewall permits SSH. The firewall does not block HTTP traffic."
+        "The firewall logs SSH. The firewall does not log HTTP traffic."
     )
 
     result = MeaningPreservationReviewer().compare(original, revised)
@@ -192,6 +192,13 @@ def test_moving_a_negation_between_sentences_is_not_cancelled_out():
     kinds = {d.kind for d in result.diffs}
     assert "negation_removed" in kinds
     assert "negation_added" in kinds
+
+
+def test_not_blocking_is_permitting():
+    original = Document.parse("The firewall does not block SSH. The firewall permits HTTP traffic.")
+    revised = Document.parse("The firewall permits SSH. The firewall does not block HTTP traffic.")
+
+    assert MeaningPreservationReviewer().compare(original, revised).diffs == []
 
 
 def test_curly_apostrophe_negation_is_still_tracked():
@@ -213,18 +220,15 @@ def test_apostrophe_style_change_alone_is_not_a_meaning_change():
     assert [d for d in result.diffs if d.kind.startswith("negation_")] == []
 
 
-def test_rewording_a_negation_is_reported_as_a_rephrase_not_an_inversion():
+def test_a_reworded_negation_is_not_reported():
     """"not considered a valid source" and "not treated as a valid source"
-    negate the same proposition and must not read as a polarity flip."""
+    negate the same proposition."""
     original = Document.parse("Model memory is never considered a valid source.")
     revised = Document.parse("Model memory is never treated as a valid source.")
 
     result = MeaningPreservationReviewer().compare(original, revised)
 
-    kinds = {d.kind for d in result.diffs}
-    assert "negation_removed" not in kinds
-    assert "negation_added" not in kinds
-    assert "negation_rephrased" in kinds
+    assert (result.status, result.diffs) == ("PASS", [])
 
 
 CODE = "def f():\n    a = 1\n\n    return a"
@@ -248,14 +252,41 @@ def test_code_must_stay_the_same(before, after, kinds):
 @pytest.mark.parametrize("before, after, reasons", [
     ("It costs $45,000.", "It costs $45000.", []),
     ("It costs $1,234,567.50.", "It costs $1,234,568.50.", [
-        '"1,234,567.50" appeared 1x in the original vs 0x in the revision.',
-        '"1,234,568.50" appears 1x in the revision vs 0x in the original.']),
+        '"$1,234,567.50" appeared 1x in the original vs 0x in the revision. In: "It costs $1,234,567.50."',
+        '"$1,234,568.50" appears 1x in the revision vs 0x in the original. In: "It costs $1,234,568.50."']),
     ("In 2019,100 people came.", "In 2019, 100 people came.", []),
     ("Ports 80,443 and 8080,9090.", "Ports 80, 443, 8080 and 9090.", []),
 ])
 def test_a_number_with_separators_is_one_number(before, after, reasons):
     result = MeaningPreservationReviewer().compare(Document.parse(before), Document.parse(after))
     assert [diff.description for diff in result.diffs if diff.kind.startswith("number_")] == reasons
+
+
+def test_the_author_finds_the_place():
+    """The sentence of the original for what is gone, the one of the revision for what is new."""
+    before = "The pump is new. " + "Staff must " + "really " * 20 + "check it."  # shortened in the report
+    result = MeaningPreservationReviewer().compare(
+        Document.parse(before + " It was built in 1920."), Document.parse("The pump is new. It may leak."))
+    assert [diff.description for diff in result.diffs] == [
+        'This sentence was left out: "Staff must ' + "really " * 15 + 'r..."',
+        '"1920" appeared 1x in the original vs 0x in the revision. In: "It was built in 1920."',
+    ]
+
+
+@pytest.mark.parametrize("before, after, kinds", [
+    ("Validated 25 of 28 repositories.", "Validated 25 of 28 deployment paths.", ["number_unit_changed"]),
+    ("The line took 3,200 callers.", "The line took 3,200 calls.", ["number_unit_changed"]),
+    ("Our team built the pipeline.", "I built the pipeline.", ["scope_qualifier_removed"]),
+    ("Collaborated on the design of 3 sites.", "Designed 3 sites.", ["scope_qualifier_removed"]),
+    # The same figure for the same thing.
+    ("He scored in a 39 point game.", "He scored in a 39-point game.", []),
+    ("The boy was born on 13 january 1960.", "The boy was born on 13 January 1960.", []),
+    ("Purchases over 500 dollars need a receipt.", "A receipt is needed for purchases over $500.", []),
+    ("Our team needs a week.", "We need a week.", []),
+])
+def test_what_a_number_counts_and_who_did_it(before, after, kinds):
+    result = MeaningPreservationReviewer().compare(Document.parse(before), Document.parse(after))
+    assert [diff.kind for diff in result.diffs] == kinds
 
 
 def test_what_the_author_should_look_at():

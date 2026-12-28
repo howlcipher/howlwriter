@@ -140,8 +140,9 @@ See [docs/architecture.md](docs/architecture.md) for the full walkthrough.
   withheld when the evidence cannot support them, plus voice-drift findings
   and before/after comparison with meaning, factual, citation and requirement
   checks
-- Meaning-preservation review (number/attribution/hedge diffing, plus number-to-unit
-  binding and scope-qualifier checks shared with the native fidelity engine)
+- Meaning-preservation review: fixed rules compare each changed sentence with the one it
+  was (figures and units, names, who says or does it, certainty, negation, quantities,
+  conditions, order, causes, obligations, sentences left out), and a second model reads both
 - Native structured copy path (`howlwriter native`): Dream-native request intake,
   one bounded howl-provider-core call, a fidelity-checked `howlwriter.copy_package/v1`
   with `FACTUALLY_PRESERVED` / `FACTUAL_REVIEW_REQUIRED` / `FACTUAL_UNIT_DRIFT` /
