@@ -1,5 +1,10 @@
 """How many sources an assignment asks for, in its settings and in its sentences."""
 
+from datetime import date
+import io
+import urllib.parse
+import urllib.request
+
 import pytest
 
 from howlwriter.academic import research
@@ -98,3 +103,102 @@ def test_as_many_sources_are_looked_for_as_a_sentence_asks_for(monkeypatch, sent
     AcademicResearcher(given).execute_research(AssignmentSpec(topic="Tides", requirements=[sentence]))
 
     assert bool(searches) == is_searched
+
+
+OLD = Source("S6", "An old study", [], authority=SourceAuthority.SCHOLARLY, doi="10.5555/6",
+             publication_date=date(2009, 5, 1))
+NEW = Source("S7", "A new study", [], authority=SourceAuthority.SCHOLARLY, doi="10.5555/7",
+             publication_date=date(2019, 5, 1))
+
+
+@pytest.mark.parametrize("sentence, cited, lines", [
+    ("Use sources published after 2015", [NEW, OLD, HANDOUT], ["An old study: it is from 2009."]),
+    ("Use sources published after 2015", [NEW, STUDY],
+     ["A study: HowlWriter does not know from when it is."]),
+    ("Use sources published after 2015", [NEW], None),
+    ("Use at least two sources published between 2015 and 2020", [NEW, OLD],
+     ["An old study: it is from 2009."]),
+    ("Use at least one source published between 2015 and 2020", [NEW, OLD], None),
+])
+def test_sources_from_other_years_are_named(sentence, cited, lines):
+    said = broken_source_rule(sentence, cited, citations=4)
+
+    assert said[1:-1] == (lines or []) and bool(said) == bool(lines)
+
+
+def _queries(monkeypatch, topic, *requirements, given=(), answer=b"{}", **settings):
+    """What the databases are asked, as (host, words, results, filter)."""
+    asked = []
+
+    def urlopen(request, timeout):
+        url = urllib.parse.urlparse(request.full_url)
+        fields = {name: value for name, (value,) in urllib.parse.parse_qs(url.query).items()}
+        asked.append((url.hostname.split(".")[1], fields.get("query") or fields["search_query"],
+                      int(fields.get("rows") or fields["max_results"]), fields.get("filter", "")))
+        return io.BytesIO(answer)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    AcademicResearcher(list(given)).execute_research(
+        AssignmentSpec(title="Sea", topic=topic, requirements=list(requirements), **settings))
+    return asked
+
+
+def test_an_assignment_without_rules_is_searched_as_before(monkeypatch):
+    assert _queries(monkeypatch, "Tidal power", outline=["Introduction", "Costs"]) == [
+        ("crossref", "Tidal power", 3, ""), ("arxiv", "all:Tidal power", 3, ""),
+        ("crossref", "Tidal power Costs", 3, ""), ("arxiv", "all:Tidal power Costs", 3, "")]
+
+
+def test_the_databases_are_asked_for_the_subject_and_not_for_the_rules(monkeypatch):
+    assert _queries(monkeypatch, "Write a 5-page paper on tidal power. Use APA 7, double-spaced.") == [
+        ("crossref", "tidal power", 3, ""), ("arxiv", "all:tidal power", 3, "")]
+    assert _queries(monkeypatch, "Use APA 7. Double-spaced.")[0][1] == "Sea"
+
+
+ARTICLES = "type:journal-article,type:proceedings-article"
+
+
+@pytest.mark.parametrize("sentence, expected", [
+    # arXiv has preprints only
+    ("Use only peer-reviewed sources", [("crossref", "Tides", 8, ARTICLES)]),
+    ("Use at least 3 peer-reviewed sources published between 2015 and 2020",
+     [("crossref", "Tides", 6, ARTICLES + ",from-pub-date:2015,until-pub-date:2020")]),
+    ("Use sources published after 2015",
+     [("crossref", "Tides", 4, "from-pub-date:2016"),
+      ("arxiv", "(all:Tides) AND submittedDate:[201601010000 TO 299912312359]", 4, "")]),
+    ("Use sources published before 2015",
+     [("crossref", "Tides", 4, "until-pub-date:2014"),
+      ("arxiv", "(all:Tides) AND submittedDate:[190001010000 TO 201412312359]", 4, "")]),
+    # as many as are needed, but within bounds
+    ("Cite at least six sources", [("crossref", "Tides", 3, ""), ("arxiv", "all:Tides", 3, "")]),
+    ("Cite at least ten sources", [("crossref", "Tides", 10, ""), ("arxiv", "all:Tides", 10, "")]),
+    ("Cite at least 90 sources", [("crossref", "Tides", 20, ""), ("arxiv", "all:Tides", 20, "")]),
+])
+def test_the_databases_are_asked_for_what_a_sentence_wants(monkeypatch, sentence, expected):
+    assert _queries(monkeypatch, "Tides", sentence) == expected
+
+
+@pytest.mark.parametrize("sentence, is_searched", [
+    ("Use at least one source", False), ("Use at least one source published after 2015", True),
+    ("Use at least one source published before 2015", False)])
+def test_given_sources_from_other_years_do_not_end_the_search(monkeypatch, sentence, is_searched):
+    assert bool(_queries(monkeypatch, "Tides", sentence, given=[OLD])) == is_searched
+
+
+def test_given_sources_that_do_not_count_leave_room_for_others(monkeypatch):
+    given = [Source(f"S{number}", f"Old {number}", [], doi=f"10.5555/{number}",
+                    publication_date=date(2009, 1, 1)) for number in range(12)]
+
+    assert _queries(monkeypatch, "Tides", "Use sources published after 2015", given=given)
+
+
+def test_every_source_has_to_be_of_the_kind_and_not_only_one():
+    assert broken_source_rule("Every source must be peer-reviewed", [STUDY, PREPRINT], 3)[1] == (
+        "A preprint: HowlWriter takes it for a preprint.")
+
+
+def test_a_wish_is_searched_for_but_holds_nothing_back(monkeypatch):
+    wish = "Preferably use peer-reviewed sources"
+
+    assert broken_source_rule(wish, [PREPRINT], 3) == []
+    assert _queries(monkeypatch, "Tides", wish) == [("crossref", "Tides", 8, ARTICLES)]

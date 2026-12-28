@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 import html
 import json
+import math
 from pathlib import Path
 import re
 import urllib.parse
@@ -17,8 +18,9 @@ from howlwriter.academic.research_diagnostics import (
     failure,
     success,
 )
-from howlwriter.academic.source_limits import resolve_source_limits
+from howlwriter.academic.source_limits import WantedSources, resolve_source_limits, wanted_sources
 from howlwriter.academic.spec import AssignmentSpec
+from howlwriter.academic.stated_rules import subject_of
 from howlwriter.domain.source import (
     ORIGIN_AUTOMATIC_RESEARCH,
     ORIGIN_USER_SUPPLIED,
@@ -38,6 +40,9 @@ from howlwriter.research.authority import classify_source_authority
 
 # What the databases learn about who asks: the program, and nothing about the person.
 _CLIENT = {"User-Agent": f"HowlWriter/{__version__}"}
+
+#: How many results one search returns, unless the assignment needs more, and the most that it may ask for.
+_FEWEST_RESULTS, _MOST_RESULTS = 3, 20
 
 # Keep distinctive technical tokens (e.g. C++, C#, Rust/C++) intact while
 # stripping decorative punctuation.
@@ -77,12 +82,20 @@ def _extract_concepts(text: str) -> set[str]:
     }
 
 
+def subject_for_search(spec: AssignmentSpec) -> str:
+    """What the paper is about, without the rules that a pasted assignment holds.
+
+    A topic that holds nothing but rules says nothing about that, and the title has to do.
+    """
+    return subject_of(spec.topic).strip() or (spec.title.strip() if spec.topic.strip() else "")
+
+
 def derive_research_plan(spec: AssignmentSpec, max_queries: int = 6) -> list[str]:
     """Derives a focused, bounded list of research query strings from assignment spec and outline."""
     queries: list[str] = []
 
     # 1. Core topic query: preserve distinctive language tokens (C++, Rust, etc.)
-    clean_base = _clean_research_query(spec.topic.strip().split("\n")[0])
+    clean_base = _clean_research_query(subject_for_search(spec).split("\n")[0])
     if clean_base:
         queries.append(clean_base)
 
@@ -121,15 +134,23 @@ def fetch_arxiv_sources(
     query: str,
     max_results: int = 3,
     diagnostics: list[ResearchDiagnostic] | None = None,
+    since: int | None = None,
+    until: int | None = None,
 ) -> list[Source]:
     """Fetches real preprint and academic paper metadata directly from arXiv API.
+
+    `since` and `until` are years, both included.
 
     Failures never raise (research is best-effort) but, when ``diagnostics`` is
     given, each lookup appends a structured outcome so a failed lookup is
     distinguishable from one that simply found nothing."""
-    encoded_query = urllib.parse.quote_plus(query)
+    search = f"all:{urllib.parse.quote_plus(query)}"
+    if since or until:
+        # Without the brackets the years count only for the last word: arXiv joins the words with OR.
+        search = (f"%28{search}%29+AND+submittedDate:"
+                  f"%5B{since or 1900}01010000+TO+{until or 2999}12312359%5D")
     url = (
-        f"https://export.arxiv.org/api/query?search_query=all:{encoded_query}"
+        f"https://export.arxiv.org/api/query?search_query={search}"
         f"&start=0&max_results={max_results}"
     )
 
@@ -223,12 +244,23 @@ def fetch_crossref_sources(
     query: str,
     max_results: int = 3,
     diagnostics: list[ResearchDiagnostic] | None = None,
+    since: int | None = None,
+    until: int | None = None,
+    only_articles: bool = False,
 ) -> list[Source]:
-    """Fetches real peer-reviewed journal and conference publications from Crossref API.
+    """Fetches publications that are registered at Crossref: articles, books, reports and more.
+
+    `since` and `until` are years, both included. `only_articles` leaves out everything but articles of
+    journals and conferences.
 
     See :func:`fetch_arxiv_sources` for the diagnostics contract."""
     encoded_query = urllib.parse.quote_plus(query)
+    filters = ["type:journal-article", "type:proceedings-article"] if only_articles else []
+    filters += [f"from-pub-date:{since}"] if since else []
+    filters += [f"until-pub-date:{until}"] if until else []
     url = f"https://api.crossref.org/works?query={encoded_query}&rows={max_results}"
+    if filters:
+        url += f"&filter={','.join(filters)}"
 
     req = urllib.request.Request(url, headers=_CLIENT)
 
@@ -375,6 +407,15 @@ def classify_source_relevance(
     return RELEVANCE_TANGENTIAL
 
 
+def _results_per_search(wanted: WantedSources) -> int:
+    """Twice as many as are missing, because some are about something else, shared by the databases."""
+    is_ruled = wanted.peer_reviewed or wanted.since or wanted.until
+    databases = 1 if wanted.peer_reviewed else 2
+    if not is_ruled and wanted.number <= databases * _FEWEST_RESULTS:
+        return _FEWEST_RESULTS
+    return min(max(math.ceil(2 * wanted.number / databases), _FEWEST_RESULTS), _MOST_RESULTS)
+
+
 class AcademicResearcher:
     """Orchestrates truthful academic source retrieval across scholarly APIs and local sources."""
 
@@ -391,8 +432,9 @@ class AcademicResearcher:
         """Executes research plan for an assignment and returns collected Source objects.
 
         Sources are classified for relevance and evidence depth as they are
-        retrieved. Retrieval stops once the assignment's minimum usable-source
-        requirement is met or the total budget is exhausted, whichever comes
+        retrieved. The databases are asked for the kind and the years that the
+        assignment names. Retrieval stops once it has the sources that the
+        assignment needs or the total budget is exhausted, whichever comes
         first -- but the returned list still includes any additional collected
         sources so the report can be truthful about what was found.
         """
@@ -400,7 +442,10 @@ class AcademicResearcher:
         if max_sources_total is None:
             # Give a small retrieval budget above the minimum so the result
             # is not arbitrarily capped at exactly the minimum.
-            max_sources_total = max(minimum_usable + 4, 10)
+            max_sources_total = max(2 * minimum_usable, 10)
+            if self.existing_sources:
+                # Sources that do not count must not use up what the search may find.
+                max_sources_total = max(max_sources_total, len(self.existing_sources) + 2 * minimum_usable)
 
         collected: list[Source] = []
         seen_identifiers: set[str] = set()
@@ -425,18 +470,20 @@ class AcademicResearcher:
             _add_source(s)
 
         # If caller explicitly provided enough usable sources, do not search.
-        if self.existing_sources and sum(1 for s in collected if s.is_usable) >= minimum_usable:
+        if self.existing_sources and wanted_sources(spec, collected) is None:
             return collected
 
         # 2. Derive research queries
         queries = derive_research_plan(spec)
-        topic_clean = _clean_research_query(spec.topic.strip().split("\n")[0])
+        subject = subject_for_search(spec)
+        topic_clean = _clean_research_query(subject.split("\n")[0])
 
         # 3. Query scholarly APIs for each plan item
         for q in queries:
-            usable_so_far = sum(1 for s in collected if s.is_usable)
-            if len(collected) >= max_sources_total or usable_so_far >= minimum_usable:
+            wanted = wanted_sources(spec, collected)
+            if len(collected) >= max_sources_total or wanted is None:
                 break
+            results = _results_per_search(wanted)
 
             # Infer the outline topic that produced this query.
             if topic_clean and q.startswith(topic_clean):
@@ -446,12 +493,14 @@ class AcademicResearcher:
 
             # Query Crossref
             try:
-                crossref_res = fetch_crossref_sources(q, max_results=3, diagnostics=self.diagnostics)
+                crossref_res = fetch_crossref_sources(
+                    q, max_results=results, diagnostics=self.diagnostics, since=wanted.since,
+                    until=wanted.until, only_articles=wanted.peer_reviewed)
                 for s in crossref_res:
                     s.origin = ORIGIN_AUTOMATIC_RESEARCH
                     s.relevance = classify_source_relevance(
                         s,
-                        topic=spec.topic,
+                        topic=subject,
                         query=q,
                         outline_topic=outline_topic,
                     )
@@ -461,17 +510,20 @@ class AcademicResearcher:
             except Exception as exc:
                 self.diagnostics.append(failure("crossref", q, exc))
 
+            # Query arXiv, which has preprints: they do not count as peer-reviewed.
             if len(collected) >= max_sources_total:
                 break
-
-            # Query arXiv
+            if wanted.peer_reviewed:
+                continue
             try:
-                arxiv_res = fetch_arxiv_sources(q, max_results=3, diagnostics=self.diagnostics)
+                arxiv_res = fetch_arxiv_sources(
+                    q, max_results=results, diagnostics=self.diagnostics, since=wanted.since,
+                    until=wanted.until)
                 for s in arxiv_res:
                     s.origin = ORIGIN_AUTOMATIC_RESEARCH
                     s.relevance = classify_source_relevance(
                         s,
-                        topic=spec.topic,
+                        topic=subject,
                         query=q,
                         outline_topic=outline_topic,
                     )

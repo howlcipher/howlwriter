@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
+from datetime import date
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
@@ -47,6 +48,13 @@ _NUMBERS |= {"fifteen": "15", "twenty": "20"}
 _ABOUT_CITING = re.compile(r"\b(?:cit(?:e|ed|es|ing|ations?)|references?|sources?|bibliography|apa|back)\b")
 _SOURCE = re.compile(
     r"\b(?:sources?|references?|citations?|articles?|journals?|studies|publications?|works)\b")
+_SOURCES = re.compile(r"\b(?:articles|citations|journals|publications|references|sources|studies|works)\b")
+_ONE_SOURCE = re.compile(r"\b(?:article|journal|publication|reference|source|study)\b")
+#: These are about every source, unlike "at least 5 articles in scholarly journals".
+_FOR_ALL = re.compile(
+    r"\b(?:all|any|no|none|only)\b|"
+    r"\b(?:articles?|publications?|references?|sources?|studies|works)\b.*"
+    r"\b(?:are|can|have|is|may|must|needs?|shall|should)\b")
 _NEGATED = re.compile(r"\b(?:no|not|never|cannot|without)\b")
 
 _QUANTITY = re.compile(
@@ -61,7 +69,9 @@ _MORE_THAN = re.compile(r"\b(?:(?:more|longer) than|over|above|exceed)\b")
 _LESS_THAN = re.compile(r"\b(?:(?:less|fewer|shorter) than|under|below)\b")
 
 #: Where one rule of a sentence ends and the next begins.
-_BREAK = re.compile(r"[,;()!?]|\.(?!\d)|\b(?:and|but|citing|in|using|with)\b")
+_BREAK = re.compile(
+    r"[,;()!?]|\.(?!\d)|\b(?:and|but|citing|in|using|with)\b|"
+    r"(?=\b(?:ideally|preferably)\b(?!.*\b(?:pages?|words?)\b))")
 #: A number of words or pages in a clause with these is about a part of the paper or about another text.
 _PART = re.compile(
     r"\b(?:articles|back|bibliography|cit(?:e|ed|es|ing|ations?)|front|journals?|publications?|references?|"
@@ -80,13 +90,26 @@ _EXTENT = re.compile(
     r"\d+ pages? of)\b)+|"
     r"\bincluding(?:[ ,]+(?:an?|and|any|back|bibliography|citations|front|or|references|the|your|"
     r"\d+ pages? of)\b)+")
-#: Numbers of something else that stand in the same sentence: the type, the margins, the age of the sources.
-_ASIDE = re.compile(
-    r"\b(?:font )?size \d+\b|\b\d+(?:\.\d+)?[ -]*(?:points?|pt|inch(?:es)?)\b|"
-    r"\b(?:(?:published|written) )?(?:(?:from|within|in|during) )?(?:the )?(?:last|past) \d+ years?\b|"
-    r"\b(?:no|not) (?:older|more) than \d+ years?\b(?: old)?|"
-    r"\b(?:(?:published|written) )?(?:after|since|from|in) (?:19|20)\d\d\b(?!-| words)"
-    r"(?: or (?:later|newer))?")
+#: Numbers of something else that stand in the same sentence: the type and the margins.
+_ASIDE = re.compile(r"\b(?:font )?size \d+\b|\b\d+(?:\.\d+)?[ -]*(?:points?|pt|inch(?:es)?)\b")
+_YEAR = r"(?:19|20)\d\d"
+#: From which years the sources may be: "within the last 5 years", "not older than 2015", "2010-2020".
+_YEARS = re.compile(
+    r"\b(?:(?P<no>no|none|not) )?(?:(?:are|be|been|were|dated|published|released|written) )*(?:"
+    r"(?:(?:during|from|in|over|within) )?(?:the )?(?:last|past|previous) (?:\d+-)?(?P<last>\d+) y(?:ea)?rs?|"
+    r"within (?:\d+-)?(?P<within>\d+) y(?:ea)?rs?(?: old)?|"
+    r"(?:fewer|less|newer|younger) than (?P<younger>\d+) y(?:ea)?rs?(?: ago| old)?|"
+    r"(?P<or_less>\d+) y(?:ea)?rs?(?: old)?,? or (?:less|newer|younger)(?: old)?|"
+    r"(?:more|older) than (?P<older>\d+) y(?:ea)?rs?(?: ago| old)?|"
+    rf"(?:(?:between|from|in) )?(?P<first>{_YEAR})-(?P<final>{_YEAR})|"
+    rf"(?:from )?(?:earlier than|before|older than|prior to) (?P<before>{_YEAR})|"
+    rf"(?:after|(?:later|more recent|newer) than) (?P<after>{_YEAR})|"
+    rf"(?:(?:from|in|since) )?(?P<or_later>{_YEAR})(?: (?:forward|on|onwards?)|"
+    r",? (?:and|or) (?:after|beyond|later|more recent|newer)|"
+    r" ?(?:-|and|through|to|until) ?(?:the )?(?:date|now|present|today))|"
+    rf"(?:from|since|(?:in|on) or after) (?P<since>{_YEAR})|in (?P<only>{_YEAR}))\b(?![-/]| words)")
+#: "Preferably from the last 5 years" is a wish. The search follows it, and a paper need not.
+_WISH = re.compile(r"\b(?:ideally|preferably)\b")
 
 _AMOUNT = (
     r"(?:(?:about|approximately|around|at (?:least|most)|between|exactly|over|roughly|under|up to|"
@@ -140,12 +163,19 @@ _REQUEST = re.compile(
     rf"(?:an?|one|the)\s+{_PART_ABOUT})", re.IGNORECASE)
 #: "in your own words", "with at least two examples": how the paper has to do it.
 _MANNER = re.compile(
-    r"[\s,]+(?:by|in|using|with|without)\b(?!-)(?=.*\b(?:"
+    r"[\s,]+(?:by|citing|in|using|with|without)\b(?!-)(?=.*\b(?:"
     r"citations?|citing|colloquialisms|contractions|depth|details?|evidence|examples?|figures?|format|"
     r"jargon|language|manner|pages?|paragraphs?|person|quot(?:es?|ations?|ing)|references?|sentences?|slang|"
     r"sources?|style|tables?|tense|terms|tone|voice|way|words?)\b)", re.IGNORECASE)
 #: It stands at the end and is no longer than this.
 _LONGEST_MANNER = 300
+#: What says something about the sources can stand in front, too: "Using at least five sources, explain ...".
+_FIRST = re.compile(rf"((?:citing|using|with)\b[^,]*),\s*(?={_LEAD[1:]}{_DO})", re.IGNORECASE)
+_BRACKET = re.compile(r"\s*\(([^()]*)\)\W*$")
+#: "Write a research paper about the tides" is about the tides.
+_PAPER_ABOUT = re.compile(
+    rf"^(?:(?:an?|the|your) )?{_ADJECTIVES}(?:case study|essay|literature review|paper|project|proposal)\s+"
+    r"(?:about|on|regarding|that|which)\b\s*", re.IGNORECASE)
 #: Parts that a paper names if it has them. "Include an abstract" is checked, "Strong introduction" is not.
 _PARTS = (
     r"(?:abstract|appendi(?:x|ces)|background|conclusions?|discussion|figures?|introduction|limitations|"
@@ -250,9 +280,12 @@ class StatedLimit:
     unit: str  # "words", "pages", "sources" or "citations"
     low: float | None = None
     high: float | None = None
-    #: "about 1500 words" is an aim and "at most 1500 words" a limit.
+    #: "about 1500 words" and "preferably peer-reviewed" are aims, "at most 1500 words" is a limit.
     is_aim: bool = False
     kind: str | None = None
+    #: The years from which the sources may be, both included.
+    since: int | None = None
+    until: int | None = None
 
 
 #: Different ways to say the same, applied in this order.
@@ -276,6 +309,12 @@ _SAME = tuple((re.compile(pattern), same) for pattern, same in (
     (r"\(?(?:\+/-|\u00b1|plus or minus) ?10 ?(?:%|percent)\)?", ""),
     (rf"\b(?:{'|'.join(_NUMBERS)})\b", lambda word: _NUMBERS[word[0]]),
     (r"\b(\d+)[ -]hundred\b", r"\g<1>00"), (r"\b(\d+)[ -]thousand\b", r"\g<1>000"),
+    (r"\b(last|past|previous) decade\b", r"\1 10 years"),
+    (r"^(?:each|every)(?: single)?(?= (?:[a-z-]+ ){0,2}(?:article|publication|reference|source|study) (?:can|has|"
+     r"have|is|may|must|needs?|shall|should|will)\b)(?!.*\b(?:pages?|words?)\b)", "any"),
+    # "Recent sources (2018+)" are no 2018 sources, and "2000+" words are no year.
+    (rf"^((?=.*\b(?:articles?|references?|sources?)\b)(?!.*\b(?:length|pages?|words?)\b).*?\b{_YEAR})\+",
+     r"\1 or later"),
     (r"\b(\d+) \(\1\)", r"\1"),
     # The limit stands with its number: "1500 words (minimum)", "at a minimum, the paper must be 5 pages"
     (r"^(at (?:an? )?(?:max(?:imum)?|min(?:imum)?)),", r"\1"),
@@ -295,7 +334,8 @@ _SAME = tuple((re.compile(pattern), same) for pattern, same in (
 ))
 #: "At least 5 sources, 3 of which must be peer-reviewed": the 3 are sources, too.
 _OF_THESE = re.compile(
-    r"\b(\d+)(?: of (?:which|them|these|those))?(?= (?:(?:must|should|need to|have to) be|are|being)\b)")
+    rf"\b(?!{_YEAR}\b)(\d+)(?: of (?:which|them|these|those))?"
+    r"(?= (?:(?:must|should|need to|have to) be|are|being|dated|from|published|within)\b)")
 
 
 #: What a list has in front of a sentence: "2) ", "- ", "Part 1: ".
@@ -338,8 +378,9 @@ def _consists_of(plain: str, words: frozenset[str]) -> bool:
 
 def _clauses(plain: str) -> list[str]:
     """The rules in the sentence. "At least 3 scholarly and peer-reviewed sources" is one."""
-    numbers = [match.span() for match in _QUANTITY.finditer(plain)]
-    breaks = [cut.span() for cut in _BREAK.finditer(plain)
+    whole = _YEARS.sub(lambda years: "_" * len(years[0]), plain)  # No rule ends within "in the last 5 years".
+    numbers = [match.span() for match in _QUANTITY.finditer(whole)]
+    breaks = [cut.span() for cut in _BREAK.finditer(whole)
               if not any(start < cut.start() < end for start, end in numbers)]
     starts, ends = [0, *(end for _, end in breaks)], [*(start for start, _ in breaks), len(plain)]
     return [plain[start:end].strip() for start, end in zip(starts, ends)]
@@ -355,7 +396,9 @@ def _opening(plain: str, openings: tuple[re.Pattern[str], ...]) -> re.Match[str]
 def _read(text: str) -> tuple[list[str], str, str]:
     """The rules that can be about the whole paper, all that the sentence says about form, and the rest."""
     plain = _EXTENT.sub(", ", _ASIDE.sub("", _plain(text)))
-    if _consists_of(plain, LIMIT_WORDS):
+    bare = _YEARS.sub("", plain)
+    about_all = _SOURCES.search(bare) and not re.search(r"\d", bare)  # "Support claims with scholarly sources"
+    if _consists_of(bare, CITING_WORDS if about_all else LIMIT_WORDS):
         return _clauses(plain), plain, ""
     opening = _opening(plain, _OPENINGS)
     if not opening:
@@ -363,27 +406,57 @@ def _read(text: str) -> tuple[list[str], str, str]:
     rest = plain[opening.end():]
     # "... with at least 4 sources" at the end
     end = next((cut.start() for cut in re.finditer(r"\b(?:and|cit(?:e|es|ing)|us(?:e|es|ing)|with)\b", rest)
-                if _consists_of(rest[cut.start():], LIMIT_WORDS)), len(rest))
+                if _consists_of(_YEARS.sub("", rest[cut.start():]), LIMIT_WORDS)), len(rest))
     return [opening["limit"], *_clauses(rest[end:])], opening[0] + rest[end:], rest[:end]
+
+
+def _years(clause: str, negated: bool) -> dict[str, int]:
+    """The `since` and `until` that a clause states. Nothing if it has no years, or those of two rules."""
+    found = [*_YEARS.finditer(clause)]
+    if len(found) != 1:
+        return {}
+    said = {name: number for name, number in found[0].groupdict().items() if number}
+    negated = bool(said.pop("no", None)) or negated
+    (name, year), *more = [(name, int(number)) for name, number in said.items()]
+    if name in ("last", "or_less", "older", "within", "younger"):
+        year = date.today().year - year
+    if name in ("before", "older"):  # "Do not use sources from before 2010" allows those from 2010.
+        return {"since": year} if negated else {"until": year - 1}
+    if negated:
+        return {}
+    if name in ("first", "only"):
+        return {"since": year, "until": more[0][1] if more else year}
+    return {"since": year + (name == "after")}
 
 
 def stated_limits(text: str) -> list[StatedLimit]:
     """What the sentence says about the length of the whole paper and about its sources."""
     found: list[StatedLimit] = []
-    for clause in _read(text)[0]:
-        quantity, kind = _QUANTITY.search(clause), _kind(clause)
+    about_sources = False
+    for said in _read(text)[0]:
+        clause = _YEARS.sub("", said)
+        about_sources = about_sources or bool(_SOURCE.search(clause))
+        quantity, kind, wish = _QUANTITY.search(clause), _kind(clause), _WISH.search(clause)
         negated = bool(_NEGATED.search(clause))
+        years = _years(said, negated and not quantity)
         if len(re.findall(r"\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?", clause)) != (1 if quantity else 0):
             return []  # It has a number of something else, or numbers that belong together.
         if not quantity:
-            if not kind:
+            if not kind and not years:
                 continue
-            if negated or re.search(r"\bincluding\b", clause):
+            if kind and negated or re.search(r"\bincluding\b", clause):
                 return []  # Some of them have to be of the kind, and the sentence does not say how many.
-            if found and found[-1].unit == "sources" and not found[-1].kind:
-                found[-1] = replace(found[-1], kind=kind)  # "five sources, all of which must be scholarly"
-            elif _SOURCE.search(clause):
-                found.append(StatedLimit(text, "sources", kind=kind))
+            for_all = _FOR_ALL.search(said) or _NEGATED.search(said)
+            is_one = not for_all and _ONE_SOURCE.search(clause) and not _SOURCES.search(clause)
+            if is_one and re.search(r"\b(?:that|the|this)\b", clause):
+                return []  # "Cite the article from 2019" says nothing about other sources.
+            last = found[-1] if found and found[-1].unit == "sources" else None
+            if (last and not (for_all or is_one or wish)
+                    and not (kind and last.kind or years and (last.since or last.until))):
+                found[-1] = replace(last, kind=kind or last.kind, **years)  # "five sources, scholarly and new"
+            elif about_sources:
+                found.append(StatedLimit(
+                    text, "sources", 1.0 if is_one else None, is_aim=bool(wish), kind=kind, **years))
             continue
         unit = re.sub(r"s$", "", quantity["unit"]) + "s"
         is_length = unit in ("words", "pages")
@@ -412,15 +485,20 @@ def stated_limits(text: str) -> list[StatedLimit]:
             is_aim = True
         elif re.search(r"\bexactly\b", clause):
             high = low
-        found.append(StatedLimit(text, unit, low, high, is_aim, kind))
-    aims = [limit.unit for limit in found if limit.is_aim]
+        if is_length:
+            years = {}
+        elif wish and quantity.start() < wish.start():  # "Use 5 preferably scholarly sources"
+            found += [StatedLimit(text, unit, low, high), StatedLimit(text, unit, None, None, True, kind, **years)]
+            continue
+        found.append(StatedLimit(text, unit, low, high, is_aim or bool(wish) and not is_length, kind, **years))
+    aims = [limit.unit for limit in found if limit.is_aim and limit.unit in ("words", "pages")]
     return found if len(aims) == len(set(aims)) else []
 
 
 def says_how_to_cite(text: str) -> bool:
     """Whether the sentence only asks for citations, for APA style or for a reference page."""
     plain = _plain(text)
-    return (_consists_of(plain, CITING_WORDS) and bool(_ABOUT_CITING.search(plain))
+    return (_consists_of(plain, CITING_WORDS) and bool(_ABOUT_CITING.search(plain)) and not _kind(plain)
             and not _NEGATED.search(plain) and not re.search(r"\d|\bexcluding\b", plain))
 
 
@@ -452,13 +530,21 @@ def asks_for_content(text: str) -> bool:
     return bool(asks) and not says_how_to_write(text)
 
 
+def _is_about_form(text: str) -> bool:
+    return _consists_of(_YEARS.sub("", _plain(text)), FORM_WORDS)
+
+
 def _request(text: str) -> tuple[str, str]:
     """What the paper has to have and in which manner: "how tides work" and "in your own words"."""
     text = _bare(text)
+    first = _FIRST.match(text)
+    if first and not _is_about_form(first[1]):
+        first = None
+    text = text[first.end():] if first else text
     wanted = text[request.end():] if (request := _REQUEST.search(text)) else text
     manner = next((cut.start() for cut in _MANNER.finditer(wanted, max(0, len(wanted) - _LONGEST_MANNER))
-                   if _consists_of(_plain(wanted[cut.start():]), FORM_WORDS)), len(wanted))
-    return wanted[:manner].strip(), wanted[manner:].strip()
+                   if _is_about_form(wanted[cut.start():])), len(wanted))
+    return wanted[:manner].strip(), ", ".join(filter(None, (first and first[1], wanted[manner:].strip(" ,"))))
 
 
 def content_of(text: str) -> str:
@@ -497,11 +583,17 @@ def split_what_is_forbidden(text: str) -> list[str]:
 
 def says_more_than_it_checks(text: str) -> bool:
     """Whether a sentence with a limit, a rule for citing or a content also has a rule that nothing checks."""
-    if not stated_limits(text) and not says_how_to_cite(text):
+    limits = stated_limits(text)
+    if not limits and not says_how_to_cite(text):
         return bool(_request(text)[1])
     plain, (_, form, rest) = _plain(text), _read(text)
-    looks = r"\b(?:current|font|margins?|person|recent|spac(?:ed|ing)|typed)\b"
-    return bool(re.search(r"\d", rest) or _ASIDE.search(plain) or re.search(looks, form or plain))
+    of_sources = [limit for limit in limits if limit.unit == "sources"]
+    if not any(limit.since or limit.until for limit in of_sources) and (
+            _YEARS.search(plain) or re.search(r"\b(?:current|recent)\b", form or plain)):
+        return True
+    looks = r"\b(?:font|margins?|person|spac(?:ed|ing)|typed)\b"
+    return bool(re.search(r"\d", rest) or _ASIDE.search(plain) or re.search(looks, form or plain)
+                or any(limit.is_aim for limit in of_sources))
 
 
 def _parts_in(plain: str, is_content: bool) -> str:
@@ -656,6 +748,49 @@ def _rules_in(topic: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     return tuple(rules), (*unused, *named, *form)
 
 
+def _in_passing(sentence: str) -> tuple[str, str]:
+    """What a sentence asks for, and what it says about the paper: "tides" and "5 pages, APA 7"."""
+    bracket = _BRACKET.search(sentence)
+    if bracket and not (re.search(r"\d", bracket[1]) and _is_about_form(bracket[1])):
+        bracket = None
+    wanted, manner = _request(sentence[:bracket.start()] if bracket else sentence)
+    return wanted, ", ".join(filter(None, (manner, bracket and bracket[1])))
+
+
+def _own_words(text: str, plain: str) -> str:
+    """The end of the text that _plain turns into this, without the "on" or "that" it begins with."""
+    words = text.split()
+    ends = (" ".join(words[start:]) for start in range(len(words)))
+    found = next((end for end in ends if _plain(end) == plain.strip()), plain)
+    return re.sub(r"^(?:\W*\b(?:about|for|of|on|regarding|that|to|which)\b)*\W*", "", found, flags=re.IGNORECASE)
+
+
+def subject_of(topic: str) -> str:
+    """What a pasted assignment is about: "the tides" of "Write a 5-page paper on the tides. Use APA 7."
+
+    What follows the length of the paper says it best. Without that, it is what the sentences ask for, and
+    nothing if they are all rules. A topic without a rule is returned as it is.
+    """
+    main: list[str] = []
+    others: list[str] = []
+    found = _kinds_in(topic)
+    has_rules = len(found) != sum(kind == "content" for _, kind in found)
+    for sentence, kind in found:
+        plain = _plain(sentence)
+        opening = _opening(plain, (*_OPENINGS, *_TOPIC_OPENINGS))
+        rest = _read(sentence)[2] if kind == "rule" else plain[opening.end():] if opening else ""
+        if opening and rest.strip(" ."):
+            main.append(_own_words(sentence, rest))
+        elif kind == "content":
+            wanted, manner = _in_passing(sentence)
+            others.append(_PAPER_ABOUT.sub("", wanted))
+            has_rules = has_rules or bool(opening or manner)
+    if not has_rules and not main:
+        return topic
+    says_it = main and words_of(_plain(" ".join(main))) - FORM_WORDS
+    return " ".join(main if says_it or not others else others)
+
+
 def rules_of(spec: "AssignmentSpec") -> list[str]:
     """The requirements, and the rules in the topic."""
     return [*_rules_in(spec.topic)[0], *spec.requirements]
@@ -667,5 +802,10 @@ def unchecked_in_the_topic(spec: "AssignmentSpec") -> list[str]:
 
 
 def limits_of(spec: "AssignmentSpec") -> list[StatedLimit]:
+    """The limits for the paper. What a question says about its own sources is an aim, which the search follows."""
     rules = [rule for text in rules_of(spec) for rule in split_rules(text)[0]]
-    return [limit for rule in rules for limit in stated_limits(rule)]
+    passing = [_in_passing(sentence)[1] for text in (spec.topic, *spec.requirements) if not author_content(text)
+               for sentence, kind in _kinds_in(text) if kind == "content"]
+    return [*(limit for rule in rules for limit in stated_limits(rule)),
+            *(replace(limit, is_aim=True) for said in passing if said for limit in stated_limits(said)
+              if limit.unit == "sources")]

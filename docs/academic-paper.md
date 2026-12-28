@@ -77,12 +77,12 @@ With `scholarly_or_authoritative: true` a paper is `NEEDS_REVIEW` when it cites 
 | Kind | Examples | What happens |
 | --- | --- | --- |
 | Length | "The paper must be 3 to 5 pages", "At least 1500 words" | The number limits the length of the paper. |
-| Sources | "Cite at least five sources", "Use at least five sources, three of which must be peer-reviewed", "Use only scholarly sources" | At least that many sources are looked for, and the cited ones are counted by their [kind](source-integrity.md#what-counts-as-scholarly-or-authoritative). |
+| Sources | "Cite at least five sources", "Use at least five sources, three of which must be peer-reviewed", "Use only scholarly sources", "Use sources from the last five years" | The [search](#what-the-search-asks-for) looks for such sources, and the cited ones are counted by their [kind](source-integrity.md#what-counts-as-scholarly-or-authoritative) and year. A source without a date is from no year. |
 | Citing | "Include an APA 7 reference page", "Support factual claims with citations" | Kept if the paper cites a collected source. HowlWriter writes the reference list itself. |
 | Content | "Discuss both security risks and possible controls", "Compare at least two hash functions", "Explain why backups do not replace archives" | The paper has to have the words for it. Those of the instruction, such as "Discuss" and "in your own words", do not count. |
 | Prohibition | "Do not invent exact technical identifiers", "Do not fabricate sources" | The identifiers and the citations have to be in the collected sources. |
 | Style | "Keep the paper concise; avoid padding" | The paper is searched for repetitions. |
-| Not checked | "Do not use Wikipedia", "Avoid jargon", "Write in the third person", "Proofread your paper", "Strong introduction and conclusion", "Use 12-point Times New Roman", "Use sources from the last five years", "The introduction must be at least 200 words" | The report and the web page name the sentence, so that you can check it. It does not hold the paper back. |
+| Not checked | "Do not use Wikipedia", "Avoid jargon", "Write in the third person", "Proofread your paper", "Strong introduction and conclusion", "Use 12-point Times New Roman", "The introduction must be at least 200 words" | The report and the web page name the sentence, so that you can check it. It does not hold the paper back. |
 
 A sentence is a rule about the writing if its words fit a paper on any topic. One with other words is content. If HowlWriter takes a rule for content, the paper is `NEEDS_REVIEW` and the report quotes the sentence. Then leave that rule out, or put it under `metadata`.
 
@@ -164,6 +164,17 @@ WRITING REPORT & RUN RECORD DIAGNOSTICS
 ```
 
 ---
+
+### What the search asks for
+
+HowlWriter searches Crossref and arXiv if the sources you gave do not suffice.
+
+- **Subject.** If you paste the whole assignment into `topic`, the databases get its subject and not its rules: "tidal power" of "Write a 5-page paper on tidal power. Use APA 7." If it holds nothing but rules, they get the `title`.
+- **Kind.** For peer-reviewed sources only Crossref is asked, and only for articles of journals and conferences. arXiv has preprints, which do not count.
+- **Years.** Both databases are asked for the years that a sentence names. "The last five years" begin five years before the current one.
+- **Number.** A search returns 3 results of each database, or more if the assignment needs more, but never more than 20. There are at most 6 searches, one for the subject and one for each point of the outline.
+
+"Preferably peer-reviewed" is searched for in the same way, but does not hold a paper back.
 
 ## CLI Usage
 

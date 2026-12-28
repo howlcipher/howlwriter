@@ -281,6 +281,8 @@ TWO = {"text": "A plan that nobody tried out is a guess (Kim, 2024; Lee, 2024)."
     (rule("Use only scholarly sources", about={"source_type": SourceType.NEWS_ARTICLE}),
      "The sources may not be what the assignment asks for",
      ['"Use only scholarly sources"', "Restores in practice: HowlWriter takes it for a news article."]),
+    (rule("Use sources published before 2015"), "The sources may not be what the assignment asks for",
+     ['"Use sources published before 2015"', "Restores in practice: it is from 2024."]),
     (rule("Include at least 3 in-text citations"), "The sources may not be what the assignment asks for",
      ["(citations in the text: 1)"]),
     (rule("Use no more than one source", **TWO), "The sources may not be what the assignment asks for",

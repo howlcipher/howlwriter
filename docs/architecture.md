@@ -169,7 +169,7 @@ filename heuristics second; the ledger records which. What each may be used for:
    `origin: user_supplied`. Both pass through the same relevance, authority, freshness,
    claim-verification and citation gates as any other source.
 3. **Automatic Crossref/arXiv research**, used only when 2 does not already meet the
-   minimum-source requirement (`origin: automatic_research`).
+   requirements for sources: their number, kind and years (`origin: automatic_research`).
 
 Files that cannot be read as text (pcap, video, images, archives, scanned PDFs) stay in the
 ledger with `REQUIRES_EXTERNAL_INSPECTION`, `UNSUPPORTED_FOR_TEXT_EXTRACTION` or
