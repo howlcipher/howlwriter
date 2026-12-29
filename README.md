@@ -254,7 +254,7 @@ howlwriter howl proposal.md --instruction "Shorten to 90 words and use the activ
 howlwriter red-pen draft.md          # or: howlwriter critique draft.md
 
 # Real, deterministic claim extraction (every claim starts UNVERIFIABLE)
-howlwriter fact-check draft.md
+howlwriter fact-check draft.md --material notes.md
 
 # Citations from collected source metadata: apa7, mla, chicago, ieee or harvard
 howlwriter cite apa7 sources.json --form in-text

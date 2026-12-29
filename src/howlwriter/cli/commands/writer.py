@@ -22,6 +22,7 @@ from howlwriter.domain.modes import WritingMode, parse_mode
 from howlwriter.domain.markdown import count_body_words
 from howlwriter.domain.outline import Outline
 from howlwriter.domain.source import Source
+from howlwriter.facts.material import check_material, read_material
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
 from howlwriter.integration.model_role import (
     NotConfiguredRole,
@@ -63,6 +64,14 @@ def add_subparser(
         help="Optional path to sources.json to ground an academic draft.",
     )
     parser.add_argument(
+        "--material",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="A file with the facts for the text, such as notes, a report or a change log. Can be repeated. "
+             "The model gets it, and every figure of the draft is compared with it.",
+    )
+    parser.add_argument(
         "--target-words",
         type=int,
         default=None,
@@ -97,7 +106,7 @@ def add_subparser(
         action="store_true",
         help=(
             "Exit 3 when the draft cites a work, or names an exact identifier such as a CVE, "
-            "that is not in --sources or the prompt."
+            "that is not in --sources, --material or the prompt."
         ),
     )
     parser.set_defaults(handler=run)
@@ -110,6 +119,10 @@ def run(args: argparse.Namespace) -> int:
         raise ValueError(
             f"--sources grounds an academic draft and cannot be used with --mode {args.mode}. "
             "Leave out --mode, or use --mode academic.")
+
+    if args.material and (args.sources or mode is WritingMode.ACADEMIC):
+        raise ValueError("--material is for texts that cite nothing; an academic draft takes --sources")
+    material = read_material(args.material)
 
     bridge = get_howlplane_bridge()
     if not bridge.is_role_configured(WritingRole.WRITER):
@@ -143,7 +156,7 @@ def run(args: argparse.Namespace) -> int:
                           target_words=resolve_length_bounds(spec).target_words if stated else None)
         if not args.no_voice:
             voice = voice_for(outline, _named_kind(args), local=_writer_is_local(bridge), voice=args.voice)
-        draft = OutlineWriter().draft(outline, voice_block=voice.block)
+        draft = OutlineWriter().draft(outline, voice_block=voice.block, material=material)
         gaps = draft.gaps
     document = draft.document
 
@@ -152,7 +165,9 @@ def run(args: argparse.Namespace) -> int:
         if not (isinstance(claim, dict) and claim.get("source_id"))
     ]
     facts = facts_to_check(review_additions(added, outline, research_backed=False))
-    problems = _unsupported_specifics(document, sources, args.prompt)
+    given = {"the request": args.prompt, **material}
+    problems = _unsupported_specifics(document, sources, "\n".join(given.values()))
+    compared = check_material(document.text, given) if material else None
     code = 3 if problems and args.fail_if_blocked else 0
     if args.out:
         atomic_write_text(args.out, document.text)
@@ -166,6 +181,7 @@ def run(args: argparse.Namespace) -> int:
             "assumptions": getattr(draft, "assumptions", []),
             "question": getattr(draft, "question", "") or None,
             "facts_to_check": facts,
+            "material_check": compared.to_dict() if compared else None,
             "gaps": gaps,
             "problems": problems,
             "warnings": draft.warnings,
@@ -185,6 +201,9 @@ def run(args: argparse.Namespace) -> int:
         print(f"note: your answer would change the text most: {question}", file=sys.stderr)
     if facts:
         print("note: check these facts, which the model added:", *facts, sep="\n  - ", file=sys.stderr)
+    if compared and compared.findings:
+        print("note: check these figures against the material:",
+              *(finding.message for finding in compared.findings), sep="\n  - ", file=sys.stderr)
     for problem in problems:
         print(f"warning: {problem}", file=sys.stderr)
     return code

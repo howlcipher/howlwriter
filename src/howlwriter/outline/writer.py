@@ -72,12 +72,16 @@ class OutlineWriter:
         *,
         mode: WritingMode | None = None,
         voice_block: str = "",
+        material: dict[str, str] | None = None,
         run_id: str | None = None,
         cwd: Path | str | None = None,
         custom_backend: Any | None = None,
         timeout_seconds: int = 600,
     ) -> OutlineDraftResult:
-        """A draft of the outline. `mode` outranks the kind of text that the outline names."""
+        """A draft of the outline. `mode` outranks the kind of text that the outline names.
+
+        `material` maps the name of a file to its text: the facts that the draft may use.
+        """
         bridge = get_howlplane_bridge()
         assessment = assess_freedom(outline)
         named = parse_mode(outline.mode)
@@ -87,6 +91,7 @@ class OutlineWriter:
             assessment,
             voice_block=voice_block,
             mode_rules=rules_for(mode, assessment.freedom),
+            material=material,
         )
 
         result = bridge.execute_writing_role(

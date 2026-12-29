@@ -17,8 +17,12 @@ howlwriter --provider codex humanize draft.md
 howlwriter --provider claude writer "Write a runbook for sizing PgBouncer" --out runbook.md
 howlwriter --provider claude writer "LinkedIn post about why we test backups" --json
 
+# Facts for the text: the model gets the files, and every figure of the draft is compared with them.
+howlwriter --provider claude writer "Write release notes for the unreleased changes" --material change_log.md --json
+
 # Read-only and deterministic: no model, nothing leaves the machine.
 howlwriter evaluate draft.md --identity william --mode academic --json
+howlwriter fact-check draft.md --material notes.md --material results.txt --json   # exit 3: figures to check
 howlwriter lint draft.md
 howlwriter lint drafts/ notes.md --json      # several documents or folders
 howlwriter evaluate drafts/ --json
@@ -44,6 +48,7 @@ code, not the prose.
 
 `writer --json` is meant for one sentence from a person: pass it on as it is, without asking for more
 first. The object has `text`, `kind`, `words`, `assumptions`, `question`, `facts_to_check`, `gaps`,
+`material_check` (with `--material`: the figures that do not agree with it, else null),
 `problems` (invented sources and identifiers), `warnings` and `voice` (whether one was used, and why).
 Show the person the text together with `question`, `gaps` and `facts_to_check`. Do not answer the question
 or fill a gap for them. The voice is chosen from the kind of text that the sentence names, or `--mode`.
@@ -145,7 +150,7 @@ observations. Leave the file alone if you do not know how it was made.
   (for example "assisted"), ask which code they mean.
 - **Never write a Workshop answer for the owner.** Only text they wrote
   themselves may be saved as `--self-written`.
-- **Ask before sending anything remote.** `--allow-remote`,
+- **Ask before sending anything remote.** `writer --material` with a private file, `--allow-remote`,
   `authorize-remote`, `--voice-examples on` with a remote model (it sends
   passages of the owner's writing), and `X-HowlWriter-Send-Confirmed: 1` all
   send private material to a provider. Say what will be sent and to whom,
@@ -184,7 +189,7 @@ own: the change may have been written.
 | 0 | Success. |
 | 1 | Error (bad argument or other usage error, including missing/conflicting/negative `runs prune` retention settings, unknown project or identity, or a model was chosen but HowlPlane, which runs it, cannot be imported); the message is on stderr. |
 | 2 | A model step had no model chosen; `project`: refused by the remote-inference gate or browser policy; `voice scan`/`sync`: the drive is not mounted. Nothing was changed or sent. |
-| 3 | Finished, but not ready: the `paper` report status is not `READY` (the lines below it say why), the `project validate` verdict is not `READY_FOR_HUMAN_REVIEW`, `citations verify` found a citation that is not `VERIFIED`, `reply check` found a reply that is not `GROUNDED`, `assignment check` is not `READY_FOR_HUMAN_REVIEW`, or a voice profile could not be built. The `linkedin` commands use 3 for the same outcome (`list` found invalid queue files, `validate` failed a check, `verify` found the post not eligible, `review` found it not approvable, `reschedule-all` found conflicts); their errors exit 1. A `project draft` reports its verdict in its output and provenance and exits 0, unless you pass `--fail-if-blocked`, which makes a not-ready draft exit 3 (the draft is still saved). `writer --fail-if-blocked` exits 3 when the draft cites a work, or names an exact identifier such as a CVE, that is not in `--sources` or the prompt; without the flag it warns on stderr and exits 0. |
+| 3 | Finished, but not ready: the `paper` report status is not `READY` (the lines below it say why), the `project validate` verdict is not `READY_FOR_HUMAN_REVIEW`, `citations verify` found a citation that is not `VERIFIED`, `reply check` found a reply that is not `GROUNDED`, `assignment check` is not `READY_FOR_HUMAN_REVIEW`, `fact-check --material` found a figure to check, or a voice profile could not be built. The `linkedin` commands use 3 for the same outcome (`list` found invalid queue files, `validate` failed a check, `verify` found the post not eligible, `review` found it not approvable, `reschedule-all` found conflicts); their errors exit 1. A `project draft` reports its verdict in its output and provenance and exits 0, unless you pass `--fail-if-blocked`, which makes a not-ready draft exit 3 (the draft is still saved). `writer --fail-if-blocked` exits 3 when the draft cites a work, or names an exact identifier such as a CVE, that is not in `--sources` or the prompt; without the flag it warns on stderr and exits 0. |
 | 4 | An owner-only decision was asked for without a terminal or `--owner-confirmed`, or `publish --section` without a terminal or `--confirm`. Nothing was changed. |
 | 130 | `project`: cancelled. |
 
