@@ -16,7 +16,7 @@ from typing import Any
 import yaml
 
 #: Top-level keys that may follow ``body_markdown`` in a writer reply.
-_ENVELOPE_KEYS = ("claims_made", "added_claims", "gaps", "word_count_estimate", "warnings")
+_ENVELOPE_KEYS = ("claims_made", "added_claims", "gaps", "word_count_estimate", "warnings", "assumptions", "question")
 _BODY_KEY = re.compile(r"^body_markdown:\s*[|>]?[-+]?\s*$", re.MULTILINE)
 #: The opening fence of the reply's YAML block.
 _OPENING_FENCE = re.compile(r"^```(?:ya?ml)?[ \t]*$", re.MULTILINE)
@@ -123,7 +123,7 @@ def _read_apart(tail: str) -> dict[str, Any]:
             entries = [entry.strip().strip("\"'") for entry in _LIST_ENTRY.findall(block)]
             if key == "added_claims":
                 found[key] = [{"claim": entry} for entry in entries]
-            elif key in ("gaps", "warnings"):
+            elif key in ("gaps", "warnings", "assumptions"):
                 found[key] = entries
     return found
 

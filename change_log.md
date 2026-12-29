@@ -6,6 +6,8 @@ The root project marker identifies the canonical HowlWriter plan.
 
 ## Unreleased
 
+* `howlwriter writer --json` gives an AI tool one object: the text, what the writer assumed, the facts to check, the gaps that only the author can fill, and at most one question, which comes with the text and never holds it back.
+* `howlwriter writer` uses the voice profile of `preferred_identity` for the kind of text that the request names, without being asked. `--voice` names another and `--no-voice` turns it off. A remote model gets measured traits only: no name of the profile, no sentence of the author, none of their notes, nothing learned from messages. Whether the voice makes the text better has not been measured yet.
 * `howlwriter writer` no longer aims for 500 words when the request names no length. The kind of text decides: a post stays short, and a guide gets the room that its reader needs. Academic texts keep 500 words. `docs/evaluation.md` has the measurement with one sentence as the request.
 * Pin the `plane` extra and its CI check to HowlPlane `49b33ba`. It accepts a finished text that contains words such as "require approval", which the version pinned before took for a missing permission. It also passes a writing prompt to Claude as it is. Versions between the two added a note for code reviewers.
 * The comparison with direct use of the model was repeated on new tasks. HowlWriter was better than the bare task in 10 of 11 and better than one careful prompt in 3 of 11, which is below the limit set before. `docs/evaluation.md` has the result.
