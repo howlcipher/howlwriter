@@ -49,6 +49,8 @@ class OutlineDraftResult:
     added_claims: list[dict[str, Any]] = field(default_factory=list)
     gaps: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    assumptions: list[str] = field(default_factory=list)
+    question: str = ""
     provider: str | None = None
     model: str | None = None
     duration_seconds: float | None = None
@@ -127,6 +129,8 @@ class OutlineWriter:
             ] if isinstance(added, list) else [],
             gaps=remarks(structured, "gaps"),
             warnings=remarks(structured, "warnings"),
+            assumptions=remarks(structured, "assumptions"),
+            question=str(structured.get("question") or "").strip(),
             provider=result.provider,
             model=result.model,
             duration_seconds=result.duration_seconds,

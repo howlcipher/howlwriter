@@ -15,6 +15,7 @@ howlwriter --provider codex humanize draft.md
 # A short request is enough. The kind of text decides form and length unless the request names them.
 # stderr lists the facts to check and the gaps that only the owner can fill.
 howlwriter --provider claude writer "Write a runbook for sizing PgBouncer" --out runbook.md
+howlwriter --provider claude writer "LinkedIn post about why we test backups" --json
 
 # Read-only and deterministic: no model, nothing leaves the machine.
 howlwriter evaluate draft.md --identity william --mode academic --json
@@ -37,9 +38,15 @@ howlwriter assignment check package.yaml --records records.json --offline --json
 howlwriter lint draft.md --workflow-leakage --genre academic_discussion --json
 ```
 
-Use `--json` wherever a command offers it (`evaluate`, `lint`, `project`,
+Use `--json` wherever a command offers it (`writer`, `evaluate`, `lint`, `project`,
 `sources`, `benchmark`, `citations verify`, `reply check`, `assignment check`, and the `voice` identity commands) and read the exit
 code, not the prose.
+
+`writer --json` is meant for one sentence from a person: pass it on as it is, without asking for more
+first. The object has `text`, `kind`, `words`, `assumptions`, `question`, `facts_to_check`, `gaps`,
+`problems` (invented sources and identifiers), `warnings` and `voice` (whether one was used, and why).
+Show the person the text together with `question`, `gaps` and `facts_to_check`. Do not answer the question
+or fill a gap for them. The voice is chosen from the kind of text that the sentence names, or `--mode`.
 
 `lint` and `evaluate` take several documents and folders. A folder is read with its
 subfolders, without hidden files. With one file the output is that document's alone.

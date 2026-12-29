@@ -63,6 +63,13 @@ not fill the gap with a plausible invention. A convincing fabricated anecdote is
 the worst possible output here -- it is indistinguishable from the real thing
 and the author cannot stand behind it."""
 
+#: A short request leaves decisions to the writer. The person sees them instead of being asked beforehand.
+OPEN_DECISIONS = (
+    "assumptions:\n"
+    "  - \"<a decision that the topic left to you: the kind of text, its reader, its scope>\"\n"
+    "question: \"<the one question whose answer would change the text most, or empty if none would>\"\n"
+)
+
 #: A fixed length made a post too long and a runbook too thin (docs/evaluation.md, "One sentence as the request").
 LENGTH_BY_KIND = (
     "LENGTH: unless something below names one, take the length that a good text of this kind has. A message or a post is short: "
@@ -237,6 +244,7 @@ def render_outline_prompt(
         "gaps:\n"
         "  - \"<any point that needed a personal detail the author did not supply>\"\n"
         "warnings: []\n"
+        + ("" if outline.nodes else OPEN_DECISIONS) +
         "```\n"
         "List every factual assertion you added under `added_claims`, including "
         "ones you consider obvious. An empty list means you added none, and it "

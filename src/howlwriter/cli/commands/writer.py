@@ -7,6 +7,7 @@ text is drafted like an outline that consists of its topic, with the rules of it
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 
 from howlwriter.academic.citations import AcademicCitationManager
@@ -18,6 +19,7 @@ from howlwriter.academic.writer import ModelAcademicWriter
 from howlwriter.config.loader import ConfigLoader
 from howlwriter.domain.io import atomic_write_text
 from howlwriter.domain.modes import WritingMode, parse_mode
+from howlwriter.domain.markdown import count_body_words
 from howlwriter.domain.outline import Outline
 from howlwriter.domain.source import Source
 from howlwriter.integration.howlplane_bridge import get_howlplane_bridge
@@ -26,6 +28,8 @@ from howlwriter.integration.model_role import (
     WritingRole,
 )
 from howlwriter.outline.claims import facts_to_check, review_additions
+from howlwriter.integration.provider_choice import is_local
+from howlwriter.outline.short_request import RequestVoice, kind_of, voice_for
 from howlwriter.outline.writer import OutlineWriter
 
 
@@ -70,6 +74,24 @@ def add_subparser(
         default=None,
         help="Write drafted text to this file.",
     )
+    voice = parser.add_mutually_exclusive_group()
+    voice.add_argument(
+        "--voice",
+        default=None,
+        help=(
+            "Name of a personal voice. Without it the profile of your preferred_identity for this kind of "
+            "text is used, if there is one. A remote model gets measured traits, never your sentences."
+        ),
+    )
+    voice.add_argument("--no-voice", action="store_true", help="Write without a personal voice.")
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help=(
+            "Print one JSON object with the text, what was assumed, the facts to check, the gaps only the "
+            "author can fill, and at most one question."
+        ),
+    )
     parser.add_argument(
         "--fail-if-blocked",
         action="store_true",
@@ -107,7 +129,11 @@ def run(args: argparse.Namespace) -> int:
         print(f"error: {length.contradiction.replace('target_words', '--target-words')}", file=sys.stderr)
         return 1
     stated = args.target_words is not None or length.stated
+    voice = RequestVoice(reason="--no-voice was given")
     if args.sources or mode is WritingMode.ACADEMIC:
+        if args.voice:
+            raise ValueError("--voice cannot be used for an academic draft; `howlwriter paper` takes a voice")
+        voice = RequestVoice(reason="an academic draft has no voice here; `howlwriter paper` takes one")
         if not stated:
             spec.target_words = 500
         outline, gaps = None, []
@@ -115,12 +141,38 @@ def run(args: argparse.Namespace) -> int:
     else:
         outline = Outline(topic=args.prompt, mode=args.mode or "",
                           target_words=resolve_length_bounds(spec).target_words if stated else None)
-        draft = OutlineWriter().draft(outline)
+        if not args.no_voice:
+            voice = voice_for(outline, _named_kind(args), local=_writer_is_local(bridge), voice=args.voice)
+        draft = OutlineWriter().draft(outline, voice_block=voice.block)
         gaps = draft.gaps
     document = draft.document
 
+    added = [
+        claim for claim in draft.added_claims
+        if not (isinstance(claim, dict) and claim.get("source_id"))
+    ]
+    facts = facts_to_check(review_additions(added, outline, research_backed=False))
+    problems = _unsupported_specifics(document, sources, args.prompt)
+    code = 3 if problems and args.fail_if_blocked else 0
     if args.out:
         atomic_write_text(args.out, document.text)
+    if args.json:
+        kind = WritingMode.ACADEMIC if outline is None else _named_kind(args)
+        print(json.dumps({
+            "text": document.text,
+            "out": args.out,
+            "kind": kind.value if kind else None,
+            "words": count_body_words(document.text),
+            "assumptions": getattr(draft, "assumptions", []),
+            "question": getattr(draft, "question", "") or None,
+            "facts_to_check": facts,
+            "gaps": gaps,
+            "problems": problems,
+            "warnings": draft.warnings,
+            "voice": voice.to_dict(),
+        }, indent=2, ensure_ascii=False))
+        return code
+    if args.out:
         print(f"Wrote {args.out}")
     else:
         print(document.text)
@@ -129,13 +181,26 @@ def run(args: argparse.Namespace) -> int:
         print(f"note: only you can fill this gap: {gap}", file=sys.stderr)
     for remark in draft.warnings:
         print(f"warning: {remark}", file=sys.stderr)
-    added = [claim for claim in draft.added_claims if not (isinstance(claim, dict) and claim.get("source_id"))]
-    if facts := facts_to_check(review_additions(added, outline, research_backed=False)):
+    if question := getattr(draft, "question", ""):
+        print(f"note: your answer would change the text most: {question}", file=sys.stderr)
+    if facts:
         print("note: check these facts, which the model added:", *facts, sep="\n  - ", file=sys.stderr)
-    problems = _unsupported_specifics(document, sources, args.prompt)
     for problem in problems:
         print(f"warning: {problem}", file=sys.stderr)
-    return 3 if problems and args.fail_if_blocked else 0
+    return code
+
+
+def _writer_is_local(bridge) -> bool:
+    """Whether the writer runs on this machine. A provider that is not known counts as remote."""
+    provider = bridge.chosen_provider(WritingRole.WRITER)
+    if not provider and bridge.registry is not None:
+        provider = getattr(bridge.registry.get_binding("writing", WritingRole.WRITER.value), "provider", None)
+    return is_local(provider)
+
+
+def _named_kind(args: argparse.Namespace) -> WritingMode | None:
+    """The kind of text from --mode, else from the request itself."""
+    return parse_mode(args.mode) if args.mode else kind_of(args.prompt)
 
 
 def _unsupported_specifics(document, sources: list[Source], prompt: str) -> list[str]:
