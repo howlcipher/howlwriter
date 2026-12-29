@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from howlwriter.academic.length import count_body_words, resolve_length_bounds
+from howlwriter.academic.passages import fit_sources
 from howlwriter.academic.prompts import ACADEMIC_PRIORITY_ORDERING_GUIDANCE
 from howlwriter.domain.genres import PROFILES, parse_genre
 from howlwriter.replies.untrusted import FENCE_RULE, fence_untrusted, one_line
@@ -86,7 +87,9 @@ class ModelAcademicWriter:
         source_context_lines: list[str] = []
         usable_sources = [source for source in sources if source.is_usable]
         years = citation_years(usable_sources)
-        for s in usable_sources:
+        assignment = " ".join([spec.title, spec.topic, *spec.requirements, *spec.outline])
+        fitted, shortened = fit_sources(usable_sources, assignment)
+        for s in fitted:
             year_str = years[s.id]
             parenthetical = one_line(formatter.in_text_parenthetical(s, year=year_str).text, 120)
             narrative = one_line(formatter.narrative(s, year=year_str).text, 120)
@@ -290,7 +293,10 @@ warnings: []
             provider=result.provider,
             model=result.model,
             duration_seconds=result.duration_seconds,
-            warnings=remarks(structured, "warnings"),
+            warnings=remarks(structured, "warnings") + ([
+                f"The writer was given only the passages of {', '.join(shortened)} that fit the assignment best: "
+                "the sources are longer than one prompt. Claims were compared with all of the text."
+            ] if shortened else []),
             metadata=result.metadata,
         )
 
