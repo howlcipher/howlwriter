@@ -35,6 +35,7 @@ from howlwriter.domain.source import (
     SourceFreshness,
     SourceType,
     read_sources,
+    title_as_text,
 )
 from howlwriter.research.authority import classify_source_authority
 
@@ -330,7 +331,7 @@ def fetch_crossref_sources(
             retrieved_text = abstract
             evidence_depth = DEPTH_ABSTRACT
         else:
-            retrieved_text = f"Published academic work by {publisher or 'author'}: {title}"
+            retrieved_text = title_as_text(publisher, title)
             evidence_depth = DEPTH_METADATA_ONLY
 
         src = Source(

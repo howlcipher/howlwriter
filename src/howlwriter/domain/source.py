@@ -174,6 +174,11 @@ class Evidence(DataClassSerializationMixin):
     notes: str = ""
 
 
+def title_as_text(publisher: str | None, title: str) -> str:
+    """What stands in place of a text when a database gave only the entry of a work."""
+    return f"Published academic work by {publisher or 'author'}: {title}"
+
+
 def _recorded_date(value: object) -> date | None:
     """A date. A year or a month alone is stored as its first day, as research does."""
     text = str(value or "").strip()
@@ -213,7 +218,11 @@ def _read_source(data: dict) -> tuple[Source, list[str]]:
             entry["authority"] = SourceAuthority(entry["authority"])
         except ValueError:
             entry["authority"] = SourceAuthority.UNKNOWN
-    return Source.from_dict(entry), read.unknown
+    source = Source.from_dict(entry)
+    # Older files do not record how much of a work was read, and a title is no evidence.
+    if not entry.get("evidence_depth") and source.retrieved_text == title_as_text(source.publisher, source.title):
+        source.evidence_depth = DEPTH_METADATA_ONLY
+    return source, read.unknown
 
 
 def source_from_dict(entry: dict) -> Source:
