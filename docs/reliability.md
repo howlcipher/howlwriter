@@ -341,3 +341,44 @@ rule are the defense; a reply that repeats an embedded instruction is flagged.
 - Reply grounding and meaning preservation are heuristic.
 - Only Google Docs is a destination with read-back; other destinations keep the
   previous behavior.
+
+## Figures against the material
+
+```bash
+howlwriter fact-check draft.md --material notes.md --material results.txt
+```
+
+Every figure of the document is looked for in the material: numbers, amounts, times, dates, versions, commits. No
+model is asked, and nothing leaves the machine. Exit code 3 means that there are figures to check.
+
+| Report | Meaning |
+| :--- | :--- |
+| `not_in_material` | The material does not contain the figure. It may be invented, calculated or from elsewhere. |
+| `said_of_something_else` | The material contains it, but in no statement that has enough in common with this one. |
+| `other_order` | A table row has the figures of a row of the material, in another order. |
+
+**What it does not see.** A sentence without a figure is not checked, and the report says how many there are. A
+number in words that may count parts of the document itself ("three lessons") is left out. A figure that was found
+can still be used in a wrong sense. No report is therefore no proof that a text is right.
+
+**How much it notices (29 December 2026).** The rules were developed with two case studies written from one page. Then
+they were measured once on four texts by GPT-6.2 about two other subjects. One figure at a time was replaced, by an
+invented one or by another real figure of the material. The limits were set before.
+
+| | Limit | Result | |
+| :--- | ---: | ---: | :--- |
+| Invented figures noticed | 95% | 105 of 108 (97%) | reached |
+| Figures from another place of the material noticed | 55% | 62 of 101 (61%) | reached |
+| Unchanged figures reported | 8% | 14 of 121 (12%) | **missed** |
+
+Of the 14, seven were the 4 in "Gate 4" and one was a percentage that the model had calculated. Names such as "Gate 4"
+are compared as names since then, and `#118` is read as a figure. After that, two published release notes were compared
+with the change log of their project: 43 of 43 invented and 29 of 41 moved figures were noticed, and 17 of 68
+unchanged ones were reported, most of them because the change log really does not have them. The limit for unchanged
+figures is therefore still not shown to be met. Read the report as a list of places to look at.
+
+**HowlProof on the same texts.** The figures of a text with eleven planted errors were also handed to HowlProof as a
+claim bundle, with the material as acquired evidence and one `text_presence` check for each figure. It refuted
+invented figures, but it confirmed each figure that stands anywhere in the material, so none of the moved ones was
+noticed. This command reported all eleven. HowlProof is the right tool for sources that it fetched itself and for
+sealed evidence, not for this comparison, so HowlWriter has no export for it.

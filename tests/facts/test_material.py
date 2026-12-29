@@ -1,0 +1,114 @@
+"""Figures of a document against the material that it was written from. All texts are made up."""
+
+import json
+
+import pytest
+
+from howlwriter.cli.main import main
+from howlwriter.facts.material import (
+    NOT_IN_MATERIAL, OTHER_ORDER, SAID_OF_SOMETHING_ELSE, check_material, read_material,
+)
+
+MATERIAL = """# Trial of the parser (2026-03-14)
+
+The new parser read 412 of 480 files. The old parser read 371 files.
+
+| Step | Old parser | New parser |
+| --- | ---: | ---: |
+| Median time for a file | 48 ms | 19 ms |
+| Memory | 310 MB | 295 MB |
+
+The trial ran on version 2.4.1 at commit `4ba3e71`. Reviewers rejected 7 patches in the spring.
+Gate 4 was missed. Issue #118 covers 30% of the failures, and 1,250 users were asked.
+"""
+
+
+def found(document: str, material: str = MATERIAL) -> list[tuple[str, str]]:
+    return [(f.figure, f.problem) for f in check_material(document, {"notes.md": material}).findings]
+
+
+@pytest.mark.parametrize("document", [
+    "The new parser read 412 of 480 files.",
+    "The new parser read 412/480 files.",
+    "On March 14, 2026 the trial began.",
+    "On 14 March the trial began.",
+    "| Median time for a file | 48 ms | 19 ms |",
+    "The trial used version 2.4.1, commit `4ba3e71`.",
+    "Gate 4 stays open.",
+    "Issue 118 covers 30 percent of the failures.",
+    "They asked 1250 users.",
+    "This note draws three lessons.",
+    "## 9. What the parser does",
+    "```\nretry = 77\n```",
+])
+def test_a_figure_that_the_material_supports_is_not_reported(document):
+    assert found(document) == []
+
+
+@pytest.mark.parametrize("document, figure, problem", [
+    ("The new parser read 421 of 480 files.", "421", NOT_IN_MATERIAL),
+    ("The trial used version 2.4.7.", "2.4.7", NOT_IN_MATERIAL),
+    ("On March 15 the trial began.", "March 15", NOT_IN_MATERIAL),
+    ("Issue #119 covers the failures.", "119", NOT_IN_MATERIAL),
+    ("Three of 480 files were lost.", "Three", NOT_IN_MATERIAL),
+    ("The new parser read 7 of 480 files.", "7", SAID_OF_SOMETHING_ELSE),
+    ("Our bakery sells 310 loaves.", "310", SAID_OF_SOMETHING_ELSE),
+    ("| Median time for a file | 19 ms | 48 ms |", "19", OTHER_ORDER),
+])
+def test_a_wrong_figure_is_reported_with_the_reason(document, figure, problem):
+    assert (figure, problem) in found(document)
+
+
+def test_a_finding_names_the_line_and_what_the_material_says():
+    result = check_material("# Report\n\nIntro without a figure.\n\nThe new parser read 421 of 480 files.",
+                            {"notes.md": MATERIAL})
+    (finding,) = result.findings
+    assert finding.line == 5 and finding.sentence == "The new parser read 421 of 480 files."
+    assert finding.nearest == "The new parser read 412 of 480 files." and finding.nearest_source == "notes.md"
+    assert result.figures == 2 and result.sentences_without_figures == 1
+
+
+def test_a_figure_that_a_row_repeats_is_reported_once():
+    assert found("| Bakeries | 55 | 55 | 55 |") == [("55", NOT_IN_MATERIAL)]
+
+
+def test_the_name_of_a_file_or_branch_is_no_figure():
+    assert found("The parser is on docs/issue-34-33 and in tool_v9.9.9_<os>.tar.gz.") == []
+
+
+def test_the_command_prints_what_to_check_and_exits_3(tmp_path, capsys):
+    notes, good, bad = tmp_path / "notes.md", tmp_path / "good.md", tmp_path / "bad.md"
+    notes.write_text(MATERIAL, encoding="utf-8")
+    good.write_text("The new parser read 412 of 480 files.", encoding="utf-8")
+    bad.write_text("The new parser read 421 of 480 files.", encoding="utf-8")
+
+    assert main(["fact-check", str(good), "--material", str(notes)]) == 0
+    assert "2 figures compared, 0 to check" in capsys.readouterr().out
+    assert main(["fact-check", str(bad), "--material", str(notes)]) == 3
+    out = capsys.readouterr().out
+    assert "bad.md:1: 421 is not in the material" in out and "412 of 480 files.  (notes.md)" in out
+    assert main(["fact-check", str(bad), "--material", str(notes), "--json"]) == 3
+    result = json.loads(capsys.readouterr().out)
+    assert result["findings"][0]["figure"] == "421" and "Only figures are compared" in result["limitation"]
+
+
+@pytest.mark.parametrize("options, message", [
+    (["--json"], "--json needs --material"),
+    (["--verify", "--material", "notes.md"], "cannot be used with --verify"),
+    (["--material", "empty.md"], "contains no text"),
+    (["--material", "missing.md"], "missing.md"),
+])
+def test_an_option_or_a_file_that_cannot_be_used_is_an_error(tmp_path, monkeypatch, capsys, options, message):
+    monkeypatch.chdir(tmp_path)
+    for name, text in {"draft.md": "One text.", "notes.md": MATERIAL, "empty.md": " \n"}.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    assert main(["fact-check", "draft.md", *options]) == 1
+    captured = capsys.readouterr()
+    assert message in captured.err and "figures compared" not in captured.out
+
+
+def test_every_file_is_read(tmp_path):
+    for name in ("a.md", "b.txt"):
+        (tmp_path / name).write_text(name, encoding="utf-8")
+    paths = [str(tmp_path / "a.md"), str(tmp_path / "b.txt")]
+    assert read_material(paths) == {paths[0]: "a.md", paths[1]: "b.txt"}

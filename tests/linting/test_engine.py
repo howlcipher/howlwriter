@@ -84,6 +84,14 @@ def test_excessive_em_dash_detected_when_configured():
     assert rules.AI_STYLE_EXCESSIVE_EM_DASH in codes
 
 
+def test_table_rules_options_and_comments_are_no_em_dashes():
+    config = HowlWriterConfig(banned_patterns=["excessive_em_dash"])
+    table = "| a | b | c |\n| --- | ---: | --- |\n| 1 | 2 | -- |\n\n---\n\nUse `--json` or `--out`. <!-- note -->\n"
+    assert _codes(table * 4, config) == set()
+    typed = "It works -- mostly. It fails -- rarely. It stops--often. It waits -- always."
+    assert rules.AI_STYLE_EXCESSIVE_EM_DASH in _codes(typed, config)
+
+
 def test_excessive_em_dash_silent_when_pattern_not_configured():
     config = HowlWriterConfig(banned_patterns=[])
     text = "One—two—three—four—five."

@@ -23,13 +23,15 @@ _EM_DASH_THRESHOLD = 4
 _HEADING_RATIO_THRESHOLD = 0.4  # headings as a fraction of all paragraphs
 _HEADING_MIN_COUNT = 3
 _BOLD_THRESHOLD = 5
+_TYPED_DASH = re.compile(r"(?<=\w)--(?=\w)|(?<=[^\s|:-]) -- (?=[^\s|:-])")
 _BOLD_PATTERN = re.compile(r"\*\*[^*]+\*\*")
 
 
 def check_excessive_em_dash(document: Document, config: HowlWriterConfig) -> list[RuleMatch]:
     if "excessive_em_dash" not in config.banned_patterns:
         return []
-    count = document.text.count("—") + document.text.count("--")
+    # "--" stands for a dash only between words: not in "| --- |", a rule, an option or a comment of HTML.
+    count = document.text.count("—") + len(_TYPED_DASH.findall(document.text))
     if count < _EM_DASH_THRESHOLD:
         return []
     return [

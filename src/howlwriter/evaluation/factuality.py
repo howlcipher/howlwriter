@@ -64,7 +64,7 @@ _YEAR = re.compile(r"(?:1[5-9]|20)\d\d")
 
 
 @dataclass(frozen=True)
-class _Figure:
+class Figure:
     value: str
     unit: str  # "percent", "eur", "year", "time", "months", "name" (a version, a CVE number), or "" for a count
     text: str
@@ -75,7 +75,7 @@ class _Figure:
     def key(self) -> tuple[str, str]:
         return self.unit, self.value
 
-    def measures(self, other: _Figure) -> bool:
+    def measures(self, other: Figure) -> bool:
         """Whether both figures could stand in the same place."""
         if self.unit == other.unit == "name":  # "2.16.0" and "2.17.1", or two CVE numbers
             return re.sub(r"\d+", "0", self.value) == re.sub(r"\d+", "0", other.value)
@@ -86,7 +86,7 @@ class _Figure:
 @dataclass(frozen=True)
 class _Statement:
     words: frozenset[str]
-    figures: tuple[_Figure, ...]
+    figures: tuple[Figure, ...]
 
 
 @dataclass
@@ -106,7 +106,7 @@ def _stem(word: str) -> str:
     return word
 
 
-def _subject(text: str) -> frozenset[str]:
+def subject_of(text: str) -> frozenset[str]:
     return frozenset(_stem(word) for word in re.findall(r"[^\W\d_]{3,}", text.lower()) if word not in _COMMON)
 
 
@@ -116,16 +116,16 @@ def _counted(words: list[str], at: int, after: list[str]) -> frozenset[str]:
     capitals = sum(c.isupper() for c in before)
     named = capitals > (at == 1) and before.lower() not in _COMMON and before.lower() not in _UNITS
     if len(before) > 2 and (named or before.lower() in _LABELS):
-        return _subject(before)
+        return subject_of(before)
     noun = []
     for word in after[:3]:
         if len(word) < 3 or word.lower() in _COMMON or not word[0].isalpha():
             break
         noun.append(word)
-    return _subject(" ".join(noun))
+    return subject_of(" ".join(noun))
 
 
-def _figures(sentence: str) -> Iterator[_Figure]:
+def figures_of(sentence: str) -> Iterator[Figure]:
     tokens = _RANGE.sub(" to ", re.sub(r"(?i)\bper cent\b", "percent", re.sub(r"\bUS\s?\$", "$", sentence)))
     words = [word for token in re.split(r"[\s|]+", tokens) if (word := token.strip(_EDGES))]
     for at, word in enumerate(words):
@@ -143,7 +143,7 @@ def _figures(sentence: str) -> Iterator[_Figure]:
         if not number:
             # "2.15.0", "CVE-2021-44228" and "2016/679", but not "base64" and "SHA-256".
             if sum(c.isdigit() for c in word) > 3 or re.search(r"\d\.\d", word):
-                yield _Figure(word.lower().removeprefix("v"), "name", word, counts=_counted(words, at, after))
+                yield Figure(word.lower().removeprefix("v"), "name", word, counts=_counted(words, at, after))
             continue
         sign, digits, scale, end = number.groups()
         shown = [word]
@@ -170,14 +170,19 @@ def _figures(sentence: str) -> Iterator[_Figure]:
             unit = "year"
         if unit or scale:
             value = f"{(Decimal(value) * factor).normalize():f}"
-        yield _Figure(value, unit or "", " ".join(shown), spelled is not None, counts)
+        yield Figure(value, unit or "", " ".join(shown), spelled is not None, counts)
+
+
+def blank_numbering(text: str) -> str:
+    """The text without the numbers of headings and list items, and without the targets of links."""
+    return _LINK.sub("]", _NUMBERING.sub("\n", text))
 
 
 def _statements(text: str) -> list[_Statement]:
     """The sentences of a text, its table rows and its list items."""
-    parts = re.split(r"\n\s*\n|\n(?=\s*(?:[-*+|#]|\d+[.)]\s))", _LINK.sub("]", _NUMBERING.sub("\n", text)))
+    parts = re.split(r"\n\s*\n|\n(?=\s*(?:[-*+|#]|\d+[.)]\s))", blank_numbering(text))
     return [
-        _Statement(_subject(sentence), tuple(_figures(sentence)))
+        _Statement(subject_of(sentence), tuple(figures_of(sentence)))
         for part in parts for sentence in split_sentences(part)
     ]
 
@@ -243,10 +248,10 @@ def read_citations(case: BenchmarkCase, text: str) -> tuple[list[dict], list[str
 def check_facts(case: BenchmarkCase, text: str) -> Facts:
     material = [statement for passage in _passages(case) for statement in _statements(passage)]
     told = [case.task, case.source_corpus, *(v for v in case.requirements.values() if not isinstance(v, int))]
-    known = {figure.value for passage in _strings(told) for figure in _figures(passage)}
+    known = {figure.value for passage in _strings(told) for figure in figures_of(passage)}
     known |= {figure.value for statement in material for figure in statement.figures}
     said = [statement for statement in _statements(_prose(text)) if statement.figures]
-    places: dict[tuple[str, str], list[tuple[_Figure, _Statement]]] = {}
+    places: dict[tuple[str, str], list[tuple[Figure, _Statement]]] = {}
     for statement in material:
         for figure in statement.figures:
             places.setdefault(figure.key, []).append((figure, statement))
