@@ -382,3 +382,9 @@ claim bundle, with the material as acquired evidence and one `text_presence` che
 invented figures, but it confirmed each figure that stands anywhere in the material, so none of the moved ones was
 noticed. This command reported all eleven. HowlProof is the right tool for sources that it fetched itself and for
 sealed evidence, not for this comparison, so HowlWriter has no export for it.
+
+## Claims against the cited source
+
+A paper's claim counts as supported when the source that it cites was read, uses its words, has its percentage and is not weaker than it. This finds a claim that cites the wrong work or a work of which only the title is known. In eleven papers of our own, 49 of 203 claims that counted as supported before did not after this was corrected.
+
+**It does not find an invented statement about a long source.** A standard of 100 pages uses the words of nearly every statement about its subject. Of 12 invented statements about six standards, 11 counted as supported, and so did "OAuth 2.1 removes the implicit grant" although the only source that names OAuth 2.1 says that it "will incorporate security recommendations". Looking for the words close together does not help: invented statements were as close to a passage (median 0.40) as true ones (0.40). Read "supported" as "not contradicted by these rules", and read the passage yourself.

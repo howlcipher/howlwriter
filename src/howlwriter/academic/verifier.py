@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 from howlwriter.academic.attack import validate_attack_mapping
+from howlwriter.academic.citations import cited_sources_finder
 from howlwriter.academic.freshness import (
     FreshnessFinding,
     FreshnessSeverity,
@@ -687,6 +688,8 @@ class AcademicVerifier:
         freshness_findings: list[FreshnessFinding] = []
         freshness_warnings: list[str] = []
 
+        cited_in = cited_sources_finder(sources)
+
         # 4. Verify each claim against source text
         for claim_id, claim in claim_map.items():
             graph.add_claim(claim)
@@ -701,6 +704,10 @@ class AcademicVerifier:
             # Look for matching source
             matched_source: Source | None = None
             matched_snippet: str | None = None
+            # A citation says which work the claim rests on. That another collected
+            # work says it does not make the citation right.
+            cited = cited_in(claim.text)
+            cited_is_silent = False
 
             # First check if explicit source ID is attached
             for s in sources:
@@ -712,7 +719,7 @@ class AcademicVerifier:
             if not matched_source:
                 claim_words = set(re.findall(r"\b\w{4,}\b", claim_lower))
                 best_overlap = 0
-                for s in sources:
+                for s in cited or sources:
                     s_text = (s.retrieved_text or "").lower()
                     if not s_text:
                         continue
@@ -722,6 +729,9 @@ class AcademicVerifier:
                         best_overlap = overlap
                         matched_source = s
                         matched_snippet = _best_snippet(claim.text, s.retrieved_text or "")
+                if cited and not matched_source:
+                    matched_source = next((s for s in cited if s.retrieved_text), None)
+                    cited_is_silent = matched_source is not None
 
             if matched_source and matched_source.retrieved_text:
                 has_page_spec = bool(_PAGE_NUMBER_RE.search(claim.text))
@@ -734,6 +744,7 @@ class AcademicVerifier:
                 )
                 if (
                     _source_can_support(matched_source)
+                    and not cited_is_silent
                     and not depth_inadequate_for_page
                     and not _claim_escalates_evidence(
                         claim, matched_source.retrieved_text
@@ -853,6 +864,8 @@ class AcademicVerifier:
                             "the claim cites a page but the source was only "
                             "retrieved at abstract depth"
                         )
+                    elif cited_is_silent:
+                        reason = "the retrieved text of this cited source does not say it"
                     else:
                         reason = "the claim is stronger than the source supports"
                     ev = Evidence(

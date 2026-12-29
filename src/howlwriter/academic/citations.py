@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 import re
+from typing import Callable
 
 from howlwriter.citations.apa7 import APA7Formatter, CitationWarning, _short_title, citation_years
 from howlwriter.citations.common import PARTICLES, Name, authors_of, parse_name, plain_letters
@@ -107,6 +108,23 @@ def _resolve(
     fits = [(_fit(citation, sources[i]), i) for i in dated]
     shortened = [i for fit, i in fits if fit == _SHORTENED]
     return [i for fit, i in fits if fit == _IN_FULL] or (shortened if len(shortened) == 1 else [])
+
+
+def cited_sources_finder(sources: list[Source]) -> Callable[[str], list[Source]]:
+    """A function that gives the sources which a passage cites, in the order of the list.
+
+    It reads citations as the References page does, so that both name the same works.
+    """
+    usable = [s for s in sources if s.is_usable]
+    years = citation_years(usable)
+    labels = [_label_names(APA7Formatter(), s, years[s.id]) for s in usable]
+    known = set().union(*labels)
+
+    def find(text: str) -> list[Source]:
+        cited = {i for c in extract_in_text_citations(text, known) for i in _resolve(c, usable, years, labels)}
+        return [usable[i] for i in sorted(cited)]
+
+    return find
 
 
 @dataclass

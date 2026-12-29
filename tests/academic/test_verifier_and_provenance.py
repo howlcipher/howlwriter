@@ -1,8 +1,10 @@
 from datetime import date
 
+import pytest
+
 from howlwriter.academic.verifier import AcademicVerifier
 from howlwriter.domain.document import Document
-from howlwriter.domain.source import Source, SourceType
+from howlwriter.domain.source import Source, SourceType, read_sources
 
 
 def test_provenance_and_supported_claim_mapping():
@@ -685,3 +687,48 @@ def test_a_metric_named_after_a_movement_is_not_self_contradictory():
         f"Revenue growth fell by 15 percent {_KUBE} (Alvarez, 2024).",
         f"Revenue growth increased by 15 percent {_KUBE}.",
     )
+
+
+def _work(sid, author, year, text, **more):
+    return Source(id=sid, title=f"Work {sid}", authors=[author], publication_date=date(year, 1, 1),
+                  retrieved_text=text, **more)
+
+
+_SEGMENTS = _work("S001", "Smith, Ann", 2024,
+                  "Zero trust segmentation reduces lateral movement by 41% in enterprise networks.")
+_PASSWORDS = _work("S002", "Jones, Bo", 2020,
+                   "Students reuse passwords across many services and rarely change them.")
+_FINDING = "ero trust segmentation reduces lateral movement by 41% in enterprise networks"
+
+
+def _verified(text, sources):
+    graph, summary = AcademicVerifier().build_provenance_and_verify(Document.parse(f"# Paper\n\n{text}\n"), sources)
+    return graph, summary
+
+
+@pytest.mark.parametrize("text", [f"Z{_FINDING} (Jones, 2020).", f"Jones (2020) found that z{_FINDING}."])
+def test_a_claim_is_not_supported_by_a_source_that_it_does_not_cite(text):
+    graph, summary = _verified(text, [_SEGMENTS, _PASSWORDS])
+    assert (summary.supported_claims, summary.unsupported_claims, summary.status) == (0, 1, "NEEDS_REVIEW")
+    assert [(e.source_id, e.supports) for e in graph.evidence] == [("S002", False)]
+
+
+@pytest.mark.parametrize("citation", ["(Smith, 2024)", "(Jones, 2020; Smith, 2024)"])
+def test_a_claim_is_supported_by_one_of_the_sources_that_it_cites(citation):
+    graph, summary = _verified(f"Z{_FINDING} {citation}.", [_PASSWORDS, _SEGMENTS])
+    assert summary.status == "PASS"
+    assert [(e.source_id, e.supports) for e in graph.evidence] == [("S001", True)]
+
+
+def test_a_claim_without_a_citation_is_still_compared_with_every_source():
+    graph, summary = _verified(f"Z{_FINDING}.", [_PASSWORDS, _SEGMENTS])
+    assert summary.supported_claims == 1
+
+
+def test_an_older_source_file_with_a_title_in_place_of_a_text_supports_nothing():
+    title = "Zero trust architectures reduce lateral movement in enterprise networks"
+    entry = {"id": "S001", "title": title, "authors": ["Smith, Ann"], "publisher": "Example Press",
+             "publication_date": "2024-01-01", "retrieved_text": f"Published academic work by Example Press: {title}"}
+    assert _verified(f"{title} (Smith, 2024).", read_sources([entry]))[1].supported_claims == 0
+    abstract = {**entry, "retrieved_text": f"We find that {title.lower()}."}
+    assert _verified(f"{title} (Smith, 2024).", read_sources([abstract]))[1].supported_claims == 1
