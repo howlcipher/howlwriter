@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 import re
 
@@ -57,6 +57,8 @@ class Statement:
     line: int
     words: frozenset[str]
     figures: tuple[Figure, ...]
+    #: Words of the statements around it: its heading, the names of its columns, and its neighbours.
+    around: frozenset[str] = frozenset()
 
     @property
     def is_row(self) -> bool:
@@ -146,15 +148,29 @@ def _same(one: Figure, other: Figure) -> bool:
     return "" in (one.unit, other.unit) and _digits(one) == _digits(other)
 
 
-def _has(place: Statement, figure: Figure) -> bool:
+def has_figure(place: Statement, figure: Figure) -> bool:
     return any(_same(figure, other) for other in place.figures)
 
 
 def _shared(place: Statement, said: Statement, without: Figure) -> int:
     """How much two statements have in common besides one figure. A figure counts as much as two words."""
-    figures = sum(_has(place, other) for other in {f.key: f for f in said.figures}.values()
+    figures = sum(has_figure(place, other) for other in {f.key: f for f in said.figures}.values()
                   if not _same(other, without))
     return 2 * figures + len(place.words & said.words)
+
+
+def _in_context(places: list[Statement]) -> list[Statement]:
+    """A table or a list names its subject once, in its first row or its heading, not beside each figure."""
+    result, heading, columns = [], frozenset(), frozenset()
+    for at, place in enumerate(places):
+        if place.text.startswith("#"):
+            heading = place.words
+        if place.is_row and not (at and places[at - 1].is_row):
+            columns = place.words
+        neighbours = places[max(0, at - 1):at + 2]
+        beside = [columns] if place.is_row else [other.words for other in neighbours if not other.is_row]
+        result.append(replace(place, around=heading.union(*beside) - place.words))
+    return result
 
 
 def _is_own_count(figure: Figure, said: Statement) -> bool:
@@ -171,14 +187,15 @@ def _name_with(figure: Figure, place: Statement) -> str | None:
 def _problem(figure: Figure, said: Statement, places: list[Statement]) -> str | None:
     if _is_own_count(figure, said):
         return None
-    holding = [place for place in places if _has(place, figure)]
+    holding = [place for place in places if has_figure(place, figure)]
     if not holding:
         return NOT_IN_MATERIAL
     if figure.unit in ("name", "date"):
         return None  # a version or a date is unmistakable
     if (name := _name_with(figure, said)) and any(name == _name_with(figure, place) for place in holding):
         return None
-    fit = max(_shared(place, said, figure) for place in holding)
+    fit = max(_shared(place, said, figure) + min(_RELATED, len(place.around & said.words))
+              for place in holding)
     if fit < _RELATED:
         return SAID_OF_SOMETHING_ELSE
     # Another statement has all the rest of this one, and another figure in this place.
@@ -188,7 +205,8 @@ def _problem(figure: Figure, said: Statement, places: list[Statement]) -> str | 
 
 def check_material(document: str, material: dict[str, str]) -> MaterialCheck:
     """`material` maps a name, such as the path of a file, to its text."""
-    sources = [(name, place) for name, text in material.items() for place in read_statements(text)]
+    sources = [(name, place) for name, text in material.items()
+               for place in _in_context(list(read_statements(text)))]
     places = [place for _, place in sources]
     result = MaterialCheck()
     for said in read_statements(_without_code(document)):

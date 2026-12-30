@@ -43,6 +43,9 @@ _EXPERIENTIAL_MARKERS = re.compile(
 )
 
 
+_HEADINGS = re.compile(r"\A(?:\s*#{1,6}[ \t][^\n]*(?:\n|\Z))+")
+
+
 class HeuristicClaimExtractor:
     def extract(self, document: Document, *, include_non_body: bool = False) -> list[Claim]:
         claims: list[Claim] = []
@@ -53,6 +56,9 @@ class HeuristicClaimExtractor:
         )
         for p_index, s_index, sentence in sentence_stream:
             text = sentence.text
+            # A heading names a subject and states nothing. The text can follow it without an empty line.
+            if not _HEADINGS.sub("", text).strip():
+                continue
             # Strip list item enumeration prefixes (e.g., "1.", "(2)", "[3]") to avoid false positives
             clean_text = _ENUM_PREFIX.sub("", text)
 

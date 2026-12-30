@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from howlplane.control_plane.role_binding import (
     RoleBinding,
@@ -12,6 +14,13 @@ from howlplane.control_plane.role_binding import (
 
 from howlwriter.integration.howlplane_bridge import HowlPlaneWritingBridge, set_howlplane_bridge
 from howlwriter.integration.model_role import WritingRole
+
+
+def _confirm_all(prompt: str) -> str:
+    """The answer of a reviewer that finds each claim in its first passage."""
+    asked = [json.loads(line) for line in prompt.splitlines() if line.startswith('{"id"')]
+    return json.dumps([{"id": one["id"], "answer": "supported", "quote": (one["passages"] or [""])[0]}
+                       for one in asked])
 
 
 class Model:
@@ -25,6 +34,9 @@ class Model:
     def execute(self, request, custom_backend=None):
         self.requests.append(request)
         text = self.answers.get(request.role)
+        if (request.context or {}).get("stage") == "claim_review":
+            confirmed = _confirm_all(request.prompt) if "final_reviewer" in self.answers else None
+            text = self.answers.get("claim_review", confirmed)
         if isinstance(text, list):
             text = text.pop(0)
         # As HowlPlane says it: a review is independent if it avoided another provider.
@@ -43,7 +55,8 @@ class Model:
 def model():
     """model(writer="Text.") answers that role with the text, a list one call after the other.
 
-    A call for any other role fails. The role `without` has no model.
+    A call for any other role fails. Where the final reviewer answers, the review of the claims
+    confirms all of them, unless `claim_review` has its answer. The role `without` has no model.
     """
 
     def configure(tokens: int | None = None, without: str = "", **answers: str | list[str]) -> Model:

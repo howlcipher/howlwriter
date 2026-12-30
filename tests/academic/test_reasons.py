@@ -56,13 +56,15 @@ CHECKED = {"verify_sources": True, "citation_providers": [Records()], "integrity
 
 def paper(model, text=TEXT, edited=None, added="[]", meaning=PASSED, consistency=PASSED, freshness=None,
           read="A plan that nobody tried out is a guess.", about=None, more=(), options=None, without="",
+          claims=None,
           **spec):
     def block(name, body):
         body = textwrap.indent(body, "  ")
         return f"```yaml\n{name}: |\n{body}\nadded_claims: {added}\nchanges_made: []\n```"
 
     model(writer=block("body_markdown", text), humanizer=block("resulting_text", edited or text),
-          final_reviewer=[meaning, consistency], without=without)
+          final_reviewer=[meaning, consistency], without=without,
+          **({} if claims is None else {"claim_review": claims}))
     source = Source("S001", "Restores in practice", ["Lee, Ana"], publication_date=date(2024, 5, 1),
                     retrieved_text=read, freshness=freshness or SourceFreshness(),
                     **(about or {"doi": "10.5555/restores"}))
@@ -107,6 +109,17 @@ CASES = {
         {"Citations changed in the edit or do not fit the reference list":
          'its citation was dropped: "Teams that rehearse a restore',
          "The meaning may have changed": 'The citation "(Lee, 2024)" was dropped. In: "Teams that rehearse a restore'}),
+    "a reviewer does not find the claim in the source": (
+        {"claims": '[{"id": "claim-001",'
+                   ' "answer": "not_stated", "quote": "", "reason": "it speaks of tapes"}]'},
+        {"Claims without support in the sources": "does not carry this claim: it speaks of tapes"}),
+    "a reviewer finds only a part of the claim": (
+        {"claims": '[{"id": "claim-001",'
+                   ' "answer": "partly", "quote": "", "reason": "only for tapes"}]'},
+        {"Claims that the sources carry only in part": "does not carry this claim: only for tapes"}),
+    "the review of the claims cannot be read": (
+        {"claims": "I looked at everything."},
+        {"Claims that no reviewer compared with their source": "1 claims passed the rules only."}),
     "nobody confirms the source": (
         {"options": {**CHECKED, "citation_providers": []}},
         {"Records do not confirm the cited works": "in practice: No authoritative record was retrieved."}),
@@ -198,6 +211,12 @@ def test_a_paper_without_a_problem_is_ready(model):
 
 def test_an_edit_that_changed_nothing_needs_no_reviewer(model):
     assert paper(model, options=CHECKED, without="final_reviewer").reasons == []
+
+
+@pytest.mark.parametrize("without, is_said", [("", False), ("final_reviewer", True)])
+def test_the_report_says_when_only_rules_compared_the_claims(model, without, is_said):
+    said = [w for w in paper(model, without=without).warnings if w.startswith("Only fixed rules compared")]
+    assert bool(said) is is_said
 
 
 def test_a_remark_that_holds_nothing_back_is_shown_too(model):

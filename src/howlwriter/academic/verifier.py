@@ -13,6 +13,7 @@ from howlwriter.academic.freshness import (
     FreshnessSeverity,
     evaluate_source_freshness_for_claim,
 )
+from howlwriter.academic.grounding import ClaimReview, find_gap
 from howlwriter.academic.identifiers import find_ungrounded_identifiers
 from howlwriter.academic.telemetry import find_telemetry_mismatches_in_text
 from howlwriter.domain.claim import Claim, ClaimTemporalContext, ClaimType, VerificationStatus
@@ -51,6 +52,18 @@ class VerificationSummary(DataClassSerializationMixin):
     source_integrity_findings: list[Any] = field(default_factory=list)
     source_integrity_warnings: list[str] = field(default_factory=list)
     status: str = "PASS"  # "PASS" | "NEEDS_REVIEW" | "BLOCKED" | "REJECTED"
+    #: None when only the rules compared the claims with their sources.
+    model_review: ClaimReview | None = None
+
+    def count_claims(self, graph: ProvenanceGraph) -> None:
+        """Count again after a review withdrew support."""
+        found = [claim.verification_status for claim in graph.claims.values()]
+        self.supported_claims = found.count(VerificationStatus.SUPPORTED)
+        self.partially_supported_claims = found.count(VerificationStatus.PARTIALLY_SUPPORTED)
+        self.unsupported_claims = found.count(VerificationStatus.UNSUPPORTED)
+        self.contradicted_claims = found.count(VerificationStatus.CONTRADICTED)
+        if self.status == "PASS" and self.supported_claims + self.opinion_or_inference_claims < self.total_claims:
+            self.status = "NEEDS_REVIEW"
 
     @classmethod
     def from_dict(cls, data: dict) -> VerificationSummary:
@@ -60,6 +73,8 @@ class VerificationSummary(DataClassSerializationMixin):
                 FreshnessFinding.from_dict(f) if isinstance(f, dict) else f
                 for f in data["freshness_findings"]
             ]
+        if isinstance(data.get("model_review"), dict):
+            data["model_review"] = ClaimReview(**data["model_review"])
         return super().from_dict(data)
 
 
@@ -719,14 +734,19 @@ class AcademicVerifier:
             if not matched_source:
                 claim_words = set(re.findall(r"\b\w{4,}\b", claim_lower))
                 best_overlap = 0
+                best_fit = False
                 for s in cited or sources:
                     s_text = (s.retrieved_text or "").lower()
                     if not s_text:
                         continue
                     s_words = set(re.findall(r"\b\w{4,}\b", s_text))
                     overlap = len(claim_words & s_words)
-                    if overlap > best_overlap and overlap >= 3:
-                        best_overlap = overlap
+                    if overlap < 3:
+                        continue
+                    # A source with a passage that says it comes before one with only more of the words.
+                    fits = find_gap(claim.text, s.retrieved_text or "", s.title) is None
+                    if (fits, overlap) > (best_fit, best_overlap):
+                        best_fit, best_overlap = fits, overlap
                         matched_source = s
                         matched_snippet = _best_snippet(claim.text, s.retrieved_text or "")
                 if cited and not matched_source:
@@ -742,8 +762,10 @@ class AcademicVerifier:
                 subject_grounded = _claim_subject_grounded_in_source(
                     claim, matched_source.retrieved_text
                 )
+                gap = find_gap(claim.text, matched_source.retrieved_text, matched_source.title)
                 if (
                     _source_can_support(matched_source)
+                    and gap is None
                     and not cited_is_silent
                     and not depth_inadequate_for_page
                     and not _claim_escalates_evidence(
@@ -866,6 +888,8 @@ class AcademicVerifier:
                         )
                     elif cited_is_silent:
                         reason = "the retrieved text of this cited source does not say it"
+                    elif gap is not None:
+                        reason = gap.reason
                     else:
                         reason = "the claim is stronger than the source supports"
                     ev = Evidence(
@@ -882,8 +906,12 @@ class AcademicVerifier:
                         ),
                     )
                     graph.add_evidence(ev)
-                    claim.verification_status = VerificationStatus.UNSUPPORTED
-                    unsupported_count += 1
+                    if gap is not None and gap.is_partial and reason == gap.reason:
+                        claim.verification_status = VerificationStatus.PARTIALLY_SUPPORTED
+                        partially_supported_count += 1
+                    else:
+                        claim.verification_status = VerificationStatus.UNSUPPORTED
+                        unsupported_count += 1
             else:
                 # Factual claim without evidence is UNSUPPORTED
                 if claim.claim_type in (ClaimType.STATISTICAL, ClaimType.FACTUAL):

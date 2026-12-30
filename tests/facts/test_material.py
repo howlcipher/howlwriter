@@ -72,6 +72,30 @@ def test_a_figure_that_a_row_repeats_is_reported_once():
     assert found("| Bakeries | 55 | 55 | 55 |") == [("55", NOT_IN_MATERIAL)]
 
 
+LIMITS = """## Upload limits
+
+| Plan | Largest file | Files per day |
+| --- | --- | --- |
+| Free | 20 MB | 35 |
+| Team | 90 MB | 800 |
+
+The nightly export needs a token. It handles 60 requests per minute.
+The archive has 45 shelves.
+"""
+
+
+@pytest.mark.parametrize("document", [
+    "The largest file on uploads is 20 MB.",  # the subject is the name of the column
+    "The nightly export with a token accepts 60 calls.",  # the subject is in the sentence before
+])
+def test_a_figure_belongs_also_to_its_columns_and_its_neighbours(document):
+    assert found(document, LIMITS) == []
+
+
+def test_the_neighbours_do_not_lend_a_figure_to_everything():
+    assert found("The nightly export needs 800 tokens.", LIMITS) == [("800", SAID_OF_SOMETHING_ELSE)]
+
+
 def test_the_name_of_a_file_or_branch_is_no_figure():
     assert found("The parser is on docs/issue-34-33 and in tool_v9.9.9_<os>.tar.gz.") == []
 
