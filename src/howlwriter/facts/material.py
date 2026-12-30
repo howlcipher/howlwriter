@@ -194,7 +194,7 @@ def _problem(figure: Figure, said: Statement, places: list[Statement]) -> str | 
         return None  # a version or a date is unmistakable
     if (name := _name_with(figure, said)) and any(name == _name_with(figure, place) for place in holding):
         return None
-    fit = max(_shared(place, said, figure) + min(_RELATED, len(place.around & said.words))
+    fit = max(_shared(place, said, figure) + min(1, len(place.around & said.words))
               for place in holding)
     if fit < _RELATED:
         return SAID_OF_SOMETHING_ELSE

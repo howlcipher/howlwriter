@@ -5,9 +5,9 @@ true of nearly every claim, also of an invented one. Here a claim is compared wi
 closest: they must share its rare words, contain its figures, and have the same requirement level.
 
 Rules cannot see that a sentence turns the meaning round or names the wrong actor. A reviewing model can,
-so `review_claims` asks one, with only these passages. A claim whose figure, words or requirement level the source
-does not have stays rejected, whatever the model says. A claim that the rules only did not find in one place
-is the model's to decide, and its "supported" counts only with a quotation that stands in the source.
+so `review_claims` asks one, with only these passages. A claim with a figure that the source does not have
+stays rejected, whatever the model says. The rest is the model's to decide, since the source may say it in
+other words, and its "supported" counts only with a quotation that stands in the source.
 """
 
 from __future__ import annotations
@@ -114,6 +114,25 @@ class Gap:
 
     reason: str
     is_partial: bool = False
+    #: No reader can find it either: a figure that the source does not have anywhere.
+    is_final: bool = False
+
+
+_ROUND = {"100": "hundred", "1000": "thousand", "1000000": "million", "1000000000": "billion"}
+
+
+def _has_figure(places: Iterable[material.Statement], figure: material.Figure) -> bool:
+    """Whether a figure stands there in any form: 1970 is in "1970-01-01", and 1,000 is "one thousand"."""
+    places = list(places)
+    if any(material.has_figure(place, figure) for place in places):
+        return True
+    number = re.search(r"\d[\d,]*(?:\.\d+)?", figure.text)
+    if number is None:
+        return False
+    digits = number[0].rstrip(",").replace(",", "")
+    text = " ".join(place.text for place in places)
+    return bool(re.search(rf"(?<![\d.]){re.escape(digits)}(?!\.?\d)", re.sub(r"(?<=\d),(?=\d{3})", "", text))
+                or digits in _ROUND and re.search(rf"\b(?:a|one) {_ROUND[digits]}\b", text, re.I))
 
 
 def _name_of(figure: str, text: str) -> str | None:
@@ -143,10 +162,11 @@ def find_gap(claim: str, source_text: str, title: str = "") -> Gap | None:
             # "HTTP 1.1" and "RFC 2119" name a thing. The source must know it, not repeat it everywhere.
             if name in " ".join(source_text.split()).lower() or figure.text in title:
                 continue
-        if not any(material.has_figure(statement, figure) for statement in near) and not (
+        if not _has_figure(near, figure) and not (
             _SEVERAL.search(said.text) and any(_SEVERAL.search(statement.text) for statement in near)
         ):
-            return Gap(f"the passages about this do not contain the figure {figure.text}")
+            return Gap(f"the passages about this do not contain the figure {figure.text}",
+                       is_final=not _has_figure(source.statements, figure))
     if is_scattered:
         return Gap("no passage of the source says this in one place", is_partial=True)
     # The level belongs to one sentence: its neighbours often have another one.
@@ -235,7 +255,7 @@ class ClaimReview:
 
     reviewed: int = 0
     withdrawn: int = 0
-    confirmed: int = 0  # that the rules did not find in one place
+    confirmed: int = 0  # that the rules did not find
     unanswered: int = 0
     provider: str = ""
     error: str = ""
@@ -247,13 +267,15 @@ def review_claims(graph: ProvenanceGraph, sources: list[Source], ask: Any) -> Cl
     `ask` takes a prompt and returns a result with `success`, `raw_output`, `provider` and `error_message`.
     """
     texts = {source.id: source.retrieved_text or "" for source in sources}
+    titles = {source.id: source.title for source in sources}
     accepted: list[tuple[Claim, str]] = []
     for claim in graph.claims.values():
         rests_on = [item.source_id for item in graph.evidence_for_claim(claim.id)]
         if not rests_on:
             continue
-        undecided = claim.verification_status == VerificationStatus.PARTIALLY_SUPPORTED and (
-            (gap := find_gap(claim.text, texts.get(rests_on[0], ""))) is not None and gap.is_partial)
+        gap = find_gap(claim.text, texts.get(rests_on[0], ""), titles.get(rests_on[0], ""))
+        undecided = gap is not None and not gap.is_final and graph.evidence_for_claim(
+            claim.id)[0].notes.endswith(f"{gap.reason}.")
         if undecided or claim.verification_status == VerificationStatus.SUPPORTED:
             accepted.append((claim, rests_on[0]))
     review = ClaimReview()

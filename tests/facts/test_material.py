@@ -85,8 +85,8 @@ The archive has 45 shelves.
 
 
 @pytest.mark.parametrize("document", [
-    "The largest file on uploads is 20 MB.",  # the subject is the name of the column
-    "The nightly export with a token accepts 60 calls.",  # the subject is in the sentence before
+    "The largest file for Free is 20 MB.",  # half of the subject is the name of the column
+    "The nightly export handles 60 calls.",  # half of the subject is in the sentence before
 ])
 def test_a_figure_belongs_also_to_its_columns_and_its_neighbours(document):
     assert found(document, LIMITS) == []

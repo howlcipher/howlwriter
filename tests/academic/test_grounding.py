@@ -145,6 +145,13 @@ def test_a_model_decides_what_the_rules_did_not_find_in_one_place(monkeypatch):
     assert claim.verification_status is VerificationStatus.PARTIALLY_SUPPORTED
 
 
+@pytest.mark.parametrize("written, claimed", [
+    ("since 1970-01-01T00:00:00Z", "since 1970"), ("one thousand times", "1,000 times"), ("7 200 of", "200 of")])
+def test_a_figure_counts_in_each_form(written, claimed):
+    text = MANUAL.replace("The rust", f"The counter on the crane was read {written} the shifts. The rust")
+    assert _status(f"The counter on the crane was read {claimed} the shifts", text) is VerificationStatus.SUPPORTED
+
+
 def test_the_number_of_a_name_is_no_figure():
     text = MANUAL.replace("The rust", "Pump controllers follow HPC 2.0 and its annex. The rust")
     assert _status("Under HPC 2.0 the operators must inspect the float switch every 14 days", text) \
@@ -179,8 +186,8 @@ def test_a_heading_is_no_claim():
         "Operators must inspect the float switch every 14 days."]
 
 
-def test_a_model_cannot_give_support_that_the_rules_refused():
-    graph, _ = _verify("Operators must inspect the float switch every 300 days")
+def test_a_model_cannot_find_a_figure_that_the_source_does_not_have():
+    graph, _ = _verify("Operators must inspect the float switch every 975 days")
     (claim,) = graph.claims.values()
     prompts = []
     review = grounding.review_claims(graph, [_source()], _reviewer(
