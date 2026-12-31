@@ -361,20 +361,23 @@ model is asked, and nothing leaves the machine. Exit code 3 means that there are
 number in words that may count parts of the document itself ("three lessons") is left out. A figure that was found
 can still be used in a wrong sense. No report is therefore no proof that a text is right.
 
-**How much it notices (30 December 2026).** A figure belongs also to its heading, to the names of its columns and to
-the label above it, as in a table that lost its lines. Ranges and round numbers in words are read. The rules were then
-measured once on five new articles by Codex about release notes and limits of public software. One figure at a time
-was replaced, by an invented one or by another real figure of the material. The limits were set before.
+**How much it notices (31 December 2026).** A figure belongs also to its heading, to the names of its columns, to the
+label above it and to the version in the heading of its section, as in a change log. Rare words count more than common
+ones. The rules were measured once on six new articles by Codex about release notes and limits of public software. One
+figure at a time was replaced, by an invented one or by another real figure of the material. The limits were set before
+the first rules were written.
 
 | | Limit | Before | Now | |
 | :--- | ---: | ---: | ---: | :--- |
-| Invented figures noticed | 95% | 196 of 200 (98%) | 196 of 200 (98%) | reached |
-| Figures from another place of the material noticed | 60% | 108 of 192 (56%) | 104 of 192 (54%) | **missed** |
-| Unchanged figures reported | 8% | 52 of 249 (21%) | 39 of 249 (16%) | **missed** |
+| Invented figures noticed | 95% | 222 of 231 (96%) | 227 of 231 (98%) | reached |
+| Figures from another place of the material noticed | 60% | 124 of 222 (56%) | 158 of 222 (71%) | reached |
+| Unchanged figures reported | 8% | 41 of 297 (14%) | 29 of 302 (10%) | **missed** |
 
-Every new set of texts was worse than the ones used for development (4 to 6%). A dense reference page says a value far
-from the name of the thing. Expect about one correct figure in six to be reported, and read the report as a list of
-places to look at. An earlier measurement on four texts gave 14 of 121 (12%).
+This was the fifth set of new texts since the limits were set, and the first four missed at least one limit. The fourth
+gave 43 of 347 (12%), 275 of 292 (94%) and 153 of 267 (57%) for an earlier version of these rules. After each set the
+rules changed and the next set was new. Expect about one correct figure in ten to be reported, and read the report as a
+list of places to look at. Some reports are useful although the figure is right: in the fourth set 12 of 43 were
+figures that the writer had counted or calculated, such as "39 releases", and the material does not contain them.
 
 **HowlProof on the same texts.** The figures of a text with eleven planted errors were also handed to HowlProof as a
 claim bundle, with the material as acquired evidence and one `text_presence` check for each figure. It refuted
@@ -400,7 +403,7 @@ sealed evidence, not for this comparison, so HowlWriter has no export for it.
 | `unsupported`, `contradicted` | The source does not say it, or says something else. |
 | `unverifiable` | The rules found nothing against it, and the reviewer did not answer. It does not count as supported. |
 
-**How much it notices (30 December 2026).** The test has true and false claims about ten long public standards and
+**How much it notices (30 December 2026).** The test has true and false claims about 13 public standards and
 guides. A false claim is invented, has a wrong number, a changed condition, a reversed meaning or a wrong actor, or it is
 a true claim that cites another document. The limits were set before the rules were written. No claim of a test set was
 read before it was scored.
@@ -411,9 +414,11 @@ read before it was scored.
 | Set 1: true claims not called supported | 15% | 0 of 53 | 10 of 53 (19%) | 14 of 53 (26%), **missed** |
 | Set 2: false claims called supported | 15% | 94 of 99 (95%) | 43 of 99 (43%) | 0 of 99 |
 | Set 2: true claims not called supported | 15% | 2 of 60 (3%) | 12 of 60 (20%) | 6 of 60 (10%) |
+| Set 3: false claims called supported | 15% | 56 of 60 (93%) | 27 of 60 (45%) | 0 of 60 |
+| Set 3: true claims not called supported | 15% | 0 of 36 | 3 of 36 (8%) | 1 of 36 (3%) |
 
 After set 1 the reviewer got the last word on more claims, which set 2 then tested. For rules alone the limit for false
-claims was 50%. They miss the limit for true claims, and they notice nearly no reversed meaning and no wrong actor. Of
+claims was 50%. They miss the limit for true claims in two of three sets, and they notice nearly no reversed meaning and no wrong actor. Of
 twelve invented statements about six standards, 11 counted as supported before and none do with the review.
 
 **What it does not see.**
@@ -421,6 +426,7 @@ twelve invented statements about six standards, 11 counted as supported before a
 - Only sentences with a number, a citation or a phrase such as "according to" are compared. In a paper of 500 words these
   were 10 sentences. A false sentence without any of these is not noticed.
 - A claim without a citation is compared with the source that shares most words, which can be the wrong one.
-- The test claims were written by models (set 1 with Codex, set 2 with Antigravity) and not checked by a
-  person. Agreement of models is no proof. Read the quoted passage yourself before you rely on a claim.
+- The test claims were written by models (sets 1 and 3 with Codex, set 2 with Antigravity) and not checked by a
+  person. Claude labelled set 3 again without seeing the labels and agreed on all 78 claims, but Claude is also the
+  reviewer that was tested. Agreement of models is no proof. Read the quoted passage yourself before you rely on a claim.
 
