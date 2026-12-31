@@ -109,7 +109,8 @@ The import is +3% ~ +12% faster. Rooms have 77 chairs.
 
 
 @pytest.mark.parametrize("document", [
-    "| Setting | Default |\n| --- | --- |\n| `max_open_jobs` | 1000 |",  # the label stands above, and the value in words
+    # The label stands above, and the value in words.
+    "| Setting | Default |\n| --- | --- |\n| `max_open_jobs` | 1000 |",
     "| Limit | Value |\n| --- | --- |\n| Number of shelves | 4,711 |",  # a table that lost its lines
     "The import is 3\u201312% faster.",
 ])
@@ -120,6 +121,60 @@ def test_a_figure_is_found_in_the_text_of_a_page(document):
 def test_a_figure_of_another_part_of_the_page_is_still_reported():
     assert found("| Limit | Value |\n| --- | --- |\n| Number of shelves | 77 |", PAGE) == [
         ("77", SAID_OF_SOMETHING_ELSE)]
+
+
+CHANGES = """26.1 (2026-04-26)
+=================
+
+- Let ``--before`` take a duration in days.
+- Add scripts with :pep:`723` to the installer.
+
+26.0 (2026-01-30)
+=================
+
+- Drop the wheel cache of the resolver.
+
+2026/12/23 : 3.0.35
+
+- Fix the crash of the stream parser.
+
+Old releases have one and a half years of support.
+
+The release limits the threads of a search. The cap is 64 now.
+"""
+
+
+@pytest.mark.parametrize("document", [
+    "Version 26.1 lets `--before` take a duration.",  # the version stands in the heading of the section
+    "The installer adds scripts of PEP 723.",
+    "On December 23, 2026 the stream parser was fixed.",
+    "On Dec 23, 2026 the stream parser was fixed.",
+    "The 3.0 series fixes a crash of the stream parser.",
+    "Old releases have 18 months of support.",
+    "The release limits the threads of a search to 64.",  # the next sentence says it
+])
+def test_a_figure_is_found_in_a_change_log(document):
+    assert found(document, CHANGES) == []
+
+
+@pytest.mark.parametrize("document, wrong", [
+    ("Version 26.4 lets `--before` take a duration.", "26.4"),
+    ("On December 24, 2026 the stream parser was fixed.", "December 24, 2026"),
+    ("Old releases have 41 months of support.", "41 months"),
+    ("The 3.1 series fixes a crash of the stream parser.", "3.1"),
+])
+def test_a_wrong_figure_about_a_change_log_is_reported(document, wrong):
+    assert found(document, CHANGES) == [(wrong, NOT_IN_MATERIAL)]
+
+
+def test_a_figure_that_shares_only_common_words_is_said_of_something_else():
+    material = "\n\n".join([
+        *(f"The room of team {name} has a table." for name in ("Ash", "Birch", "Cedar", "Elm", "Fir")),
+        "The room of the library has a table and 40 chairs.", "The room of the cellar is empty.",
+        "The greenhouse grows 12 white orchids beside a table."])
+    said = "The greenhouse room grows 40 white orchids beside a table."
+    assert found(said, material) == [("40", SAID_OF_SOMETHING_ELSE)]
+    assert found("The library room has 40 chairs.", material) == []
 
 
 def test_the_neighbours_do_not_lend_a_figure_to_everything():
