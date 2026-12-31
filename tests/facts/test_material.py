@@ -72,6 +72,60 @@ def test_a_figure_that_a_row_repeats_is_reported_once():
     assert found("| Bakeries | 55 | 55 | 55 |") == [("55", NOT_IN_MATERIAL)]
 
 
+LIMITS = """## Upload limits
+
+| Plan | Largest file | Files per day |
+| --- | --- | --- |
+| Free | 20 MB | 35 |
+| Team | 90 MB | 800 |
+
+The nightly export needs a token. It handles 60 requests per minute.
+The archive has 45 shelves.
+"""
+
+
+@pytest.mark.parametrize("document", [
+    "The largest file for Free is 20 MB.",  # half of the subject is the name of the column
+    "The nightly export handles 60 calls.",  # half of the subject is in the sentence before
+])
+def test_a_figure_belongs_also_to_its_columns_and_its_neighbours(document):
+    assert found(document, LIMITS) == []
+
+
+PAGE = """Limits of the server
+
+max_open_jobs (integer) #
+
+Sets how many jobs may be open at the same time.
+
+The default is one thousand. It can only be set at the start.
+
+number of shelves
+
+4,711
+
+The import is +3% ~ +12% faster. Rooms have 77 chairs.
+"""
+
+
+@pytest.mark.parametrize("document", [
+    "| Setting | Default |\n| --- | --- |\n| `max_open_jobs` | 1000 |",  # the label stands above, and the value in words
+    "| Limit | Value |\n| --- | --- |\n| Number of shelves | 4,711 |",  # a table that lost its lines
+    "The import is 3\u201312% faster.",
+])
+def test_a_figure_is_found_in_the_text_of_a_page(document):
+    assert found(document, PAGE) == []
+
+
+def test_a_figure_of_another_part_of_the_page_is_still_reported():
+    assert found("| Limit | Value |\n| --- | --- |\n| Number of shelves | 77 |", PAGE) == [
+        ("77", SAID_OF_SOMETHING_ELSE)]
+
+
+def test_the_neighbours_do_not_lend_a_figure_to_everything():
+    assert found("The nightly export needs 800 tokens.", LIMITS) == [("800", SAID_OF_SOMETHING_ELSE)]
+
+
 def test_the_name_of_a_file_or_branch_is_no_figure():
     assert found("The parser is on docs/issue-34-33 and in tool_v9.9.9_<os>.tar.gz.") == []
 

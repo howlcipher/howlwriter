@@ -72,6 +72,7 @@ from howlwriter.provenance.assemble import (
     save_provenance,
     summarize_outline,
 )
+from howlwriter.academic.grounding import review_claims
 from howlwriter.academic.verifier import AcademicVerifier, VerificationSummary
 from howlwriter.academic.writer import ModelAcademicWriter
 from howlwriter.config.defaults import default_config
@@ -618,6 +619,22 @@ def _run_academic_pipeline(
         additional_grounding_texts=[spec.topic, *spec.requirements, *spec.known_identifiers],
         spec=spec,
     )
+    if can_use_models and bridge.is_role_configured(WritingRole.FINAL_REVIEWER):
+        verif_summary.model_review = review_claims(
+            provenance_graph, sources,
+            lambda prompt: bridge.execute_writing_role(
+                role=WritingRole.FINAL_REVIEWER, prompt=prompt, timeout_seconds=300, cwd=cwd,
+                custom_backend=custom_backend, context={"stage": "claim_review", "run_id": active_run_id},
+            ),
+        )
+        verif_summary.count_claims(provenance_graph)
+        if claim_reviewer := verif_summary.model_review.provider:
+            provenance.reviewer_independence_by_stage["claim_review"] = (
+                "SAME_PROVIDER" if claim_reviewer == writer_provider else "INDEPENDENT")
+    if verif_summary.supported_claims and not (verif_summary.model_review and verif_summary.model_review.reviewed):
+        provenance.warnings.append(
+            "Only fixed rules compared the claims with their sources. They do not notice a sentence that turns "
+            "the meaning of its source round or names the wrong actor.")
     unsupported_ids = {c.id for c in provenance_graph.unsupported_claims()}
     supported_additions = {
         claim.text
@@ -977,6 +994,16 @@ def _run_academic_pipeline(
             for claim in provenance_graph.claims.values()
             if claim.verification_status in (VerificationStatus.UNSUPPORTED, VerificationStatus.CONTRADICTED)
         ], "critical")
+    if verif_summary.partially_supported_claims:
+        hold("SOURCE_CLAIM_SUPPORT", "Claims that the sources carry only in part", [
+            " ".join([claim.text, *(item.notes for item in provenance_graph.evidence_for_claim(claim.id))])
+            for claim in provenance_graph.claims.values()
+            if claim.verification_status == VerificationStatus.PARTIALLY_SUPPORTED
+        ])
+    if verif_summary.model_review and verif_summary.model_review.unanswered:
+        hold("SOURCE_CLAIM_SUPPORT", "Claims that no reviewer compared with their source",
+             [f"{verif_summary.model_review.unanswered} claims passed the rules only. "
+              f"{verif_summary.model_review.error}".strip()])
     if claim_review.blocks_readiness:
         hold("SOURCE_CLAIM_SUPPORT", "The writer added facts without a source",
              facts_to_check(claim_review, supported_additions), "critical")

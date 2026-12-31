@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 import re
 
@@ -47,6 +48,9 @@ _BLOCK = re.compile(r"\n[ \t]*\n|\n(?=\s*(?:[-*+|#]|\d+[.)]\s))")
 _ROW = re.compile(r"\s*\|")
 _RELATED = 2  # two common words, or one common figure
 _MUCH_CLOSER = 4
+_ROUND = {"100": "hundred", "1000": "thousand", "1000000": "million", "1000000000": "billion"}
+_FRAGMENT = 6  # words of a cell or a label
+_IN_RANGE = r"[%\w]{0,3}\s?[-–—~]\s?[+-]?\d"
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,10 @@ class Statement:
     line: int
     words: frozenset[str]
     figures: tuple[Figure, ...]
+    #: Words of the statements around it: its heading, the names of its columns, and its neighbours.
+    around: frozenset[str] = frozenset()
+    #: Names such as `max_connections` in it and in its heading.
+    names: frozenset[str] = frozenset()
 
     @property
     def is_row(self) -> bool:
@@ -134,6 +142,7 @@ def _without_code(text: str) -> str:
     return body
 
 
+@lru_cache(maxsize=100_000)
 def _digits(figure: Figure) -> str:
     number = re.search(r"\d[\d,.]*", figure.text)
     return number[0].replace(",", "").rstrip(".") if number else figure.value
@@ -146,15 +155,59 @@ def _same(one: Figure, other: Figure) -> bool:
     return "" in (one.unit, other.unit) and _digits(one) == _digits(other)
 
 
-def _has(place: Statement, figure: Figure) -> bool:
-    return any(_same(figure, other) for other in place.figures)
+def has_figure(place: Statement, figure: Figure) -> bool:
+    return any(_same(figure, other) for other in place.figures) or _is_written_otherwise(place, figure)
+
+
+def _is_written_otherwise(place: Statement, figure: Figure) -> bool:
+    """"+4% ~ +13%" has a 4 and a 13%, and "one thousand" is 1,000."""
+    digits = _digits(figure)
+    if digits in _ROUND and re.search(rf"\b(?:a|one) {_ROUND[digits]}\b", place.text, re.I):
+        return True
+    if digits not in place.text:
+        return False
+    digits = re.escape(digits)
+    return bool(re.search(rf"(?<![\d.]){digits}{_IN_RANGE}|\d[%\w]{{0,3}}\s?[-–—~]\s?[+-]?{digits}(?![\d]|\.\d)",
+                          place.text))
 
 
 def _shared(place: Statement, said: Statement, without: Figure) -> int:
     """How much two statements have in common besides one figure. A figure counts as much as two words."""
-    figures = sum(_has(place, other) for other in {f.key: f for f in said.figures}.values()
+    figures = sum(has_figure(place, other) for other in {f.key: f for f in said.figures}.values()
                   if not _same(other, without))
     return 2 * figures + len(place.words & said.words)
+
+
+def _is_fragment(place: Statement) -> bool:
+    return len(place.text.split()) <= _FRAGMENT and not place.text.rstrip().endswith((".", "!", "?"))
+
+
+def _in_context(places: list[Statement]) -> list[Statement]:
+    """A table or a list names its subject once, in its first row or its heading, not beside each figure."""
+    result, heading, columns, names = [], frozenset(), frozenset(), frozenset()
+    for at, place in enumerate(places):
+        if place.text.startswith("#") or _is_fragment(place) and not place.is_row and not place.figures:
+            heading, names = place.words, _names(place.text)
+        if place.is_row and not (at and places[at - 1].is_row):
+            columns = place.words
+        if _is_fragment(place) and not place.is_row:
+            # A table that lost its lines: the name stands alone, and its value follows.
+            before = [other.words for other in places[max(0, at - 2):at] if not other.is_row]
+            place = replace(place, words=place.words.union(*before))
+        neighbours = places[max(0, at - 1):at + 2]
+        beside = [columns] if place.is_row else [other.words for other in neighbours if not other.is_row]
+        result.append(replace(place, around=heading.union(*beside) - place.words,
+                              names=names | _names(place.text)))
+    return result
+
+
+def _from_context(place: Statement, said: Statement) -> int:
+    """What the surroundings add: one word, or a name such as `max_connections`, which is unmistakable."""
+    return _RELATED if place.names & _names(said.text) else min(1, len(place.around & said.words))
+
+
+def _names(text: str) -> frozenset[str]:
+    return frozenset(re.findall(r"\w+_\w+", text)) if "_" in text else frozenset()
 
 
 def _is_own_count(figure: Figure, said: Statement) -> bool:
@@ -171,16 +224,19 @@ def _name_with(figure: Figure, place: Statement) -> str | None:
 def _problem(figure: Figure, said: Statement, places: list[Statement]) -> str | None:
     if _is_own_count(figure, said):
         return None
-    holding = [place for place in places if _has(place, figure)]
+    holding = [place for place in places if has_figure(place, figure)]
     if not holding:
         return NOT_IN_MATERIAL
     if figure.unit in ("name", "date"):
         return None  # a version or a date is unmistakable
     if (name := _name_with(figure, said)) and any(name == _name_with(figure, place) for place in holding):
         return None
-    fit = max(_shared(place, said, figure) for place in holding)
+    fit = max(_shared(place, said, figure) + _from_context(place, said)
+              for place in holding)
     if fit < _RELATED:
         return SAID_OF_SOMETHING_ELSE
+    if any(place.names & _names(said.text) for place in holding):
+        return None  # the material says it under the name that this statement uses
     # Another statement has all the rest of this one, and another figure in this place.
     best = max(_shared(place, said, figure) for place in places)
     return SAID_OF_SOMETHING_ELSE if best - fit >= _MUCH_CLOSER else None
@@ -188,7 +244,8 @@ def _problem(figure: Figure, said: Statement, places: list[Statement]) -> str | 
 
 def check_material(document: str, material: dict[str, str]) -> MaterialCheck:
     """`material` maps a name, such as the path of a file, to its text."""
-    sources = [(name, place) for name, text in material.items() for place in read_statements(text)]
+    sources = [(name, place) for name, text in material.items()
+               for place in _in_context(list(read_statements(text)))]
     places = [place for _, place in sources]
     result = MaterialCheck()
     for said in read_statements(_without_code(document)):
