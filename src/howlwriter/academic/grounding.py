@@ -118,11 +118,8 @@ class Gap:
     is_final: bool = False
 
 
-_ROUND = {"100": "hundred", "1000": "thousand", "1000000": "million", "1000000000": "billion"}
-
-
 def _has_figure(places: Iterable[material.Statement], figure: material.Figure) -> bool:
-    """Whether a figure stands there in any form: 1970 is in "1970-01-01", and 1,000 is "one thousand"."""
+    """Whether a figure stands there in any form: 1970 is in "1970-01-01", not only a year."""
     places = list(places)
     if any(material.has_figure(place, figure) for place in places):
         return True
@@ -131,8 +128,7 @@ def _has_figure(places: Iterable[material.Statement], figure: material.Figure) -
         return False
     digits = number[0].rstrip(",").replace(",", "")
     text = " ".join(place.text for place in places)
-    return bool(re.search(rf"(?<![\d.]){re.escape(digits)}(?!\.?\d)", re.sub(r"(?<=\d),(?=\d{3})", "", text))
-                or digits in _ROUND and re.search(rf"\b(?:a|one) {_ROUND[digits]}\b", text, re.I))
+    return bool(re.search(rf"(?<![\d.]){re.escape(digits)}(?!\.?\d)", re.sub(r"(?<=\d),(?=\d{3})", "", text)))
 
 
 def _name_of(figure: str, text: str) -> str | None:
@@ -202,6 +198,8 @@ def closest_passages(claim: str, source_text: str, count: int = 8) -> list[str]:
 
 #: Claims in one prompt, and its bytes. A provider that takes its prompt as an argument refuses 128 KB.
 BATCH = 15
+#: Questions that are asked again because an answer lacked some claims.
+_REPEATS = 2
 ROOM = 80_000
 _ANSWERS = {
     "supported": VerificationStatus.SUPPORTED,
@@ -251,7 +249,7 @@ def _answers(raw: str) -> dict[str, dict]:
 
 @dataclass
 class ClaimReview:
-    """What a model review of the claims did. `unanswered` claims keep what the rules said."""
+    """What a model review of the claims did. `unanswered` claims are not supported."""
 
     reviewed: int = 0
     withdrawn: int = 0
@@ -292,17 +290,31 @@ def review_claims(graph: ProvenanceGraph, sources: list[Source], ask: Any) -> Cl
         batches[-1][0].append((claim, source_id))
         batches[-1][1].append(part)
         room -= size
-    for batch, parts in batches:
+    repeats = 0
+    for batch, parts in batches:  # a repeated question is added while this runs
         result = ask(_PROMPT + "\n".join(parts))
         answers = _answers(getattr(result, "raw_output", None) or "") if result.success else {}
         if not answers:
             review.error = (getattr(result, "error_message", None) or "") or "the answer could not be read"
         else:
             review.provider = str(getattr(result, "provider", "") or "")
+        left_out = [at for at, (claim, _) in enumerate(batch) if claim.id not in answers]
+        if answers and left_out and repeats < _REPEATS:
+            # A long list of answers sometimes lacks one. A reviewer that failed is not asked again.
+            repeats += 1
+            batches.append(([batch[at] for at in left_out], [parts[at] for at in left_out]))
+            batch = [pair for at, pair in enumerate(batch) if at not in left_out]
         for claim, source_id in batch:
             row = answers.get(claim.id)
             if row is None:
                 review.unanswered += 1
+                if claim.verification_status == VerificationStatus.SUPPORTED:
+                    # The words are there. Nobody read whether the source says it.
+                    claim.verification_status = VerificationStatus.UNVERIFIABLE
+                    claim.supporting_sources.clear()
+                    for item in graph.evidence_for_claim(claim.id):
+                        item.supports = False
+                        item.notes = "The rules found nothing against it, and no reviewer compared it with the source."
                 continue
             review.reviewed += 1
             status, reason = _ANSWERS[row["answer"]], str(row.get("reason") or "").strip().rstrip(".")[:200]

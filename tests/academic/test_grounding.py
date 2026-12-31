@@ -203,7 +203,27 @@ def test_without_a_readable_answer_the_claims_count_as_not_reviewed(ask):
     graph, _ = _verify(TRUE)
     review = grounding.review_claims(graph, [_source()], ask)
     assert (review.reviewed, review.unanswered) == (0, 1) and review.error
-    assert next(iter(graph.claims.values())).verification_status is VerificationStatus.SUPPORTED
+    (claim,) = graph.claims.values()
+    assert claim.verification_status is VerificationStatus.UNVERIFIABLE and claim.supporting_sources == []
+    (evidence,) = graph.evidence_for_claim(claim.id)
+    assert not evidence.supports and "no reviewer compared it" in evidence.notes
+
+
+def test_a_claim_that_the_answer_left_out_is_asked_about_again():
+    graph, _ = _verify(TRUE, "Operators must inspect the float switch every 14 days")
+    first, second = graph.claims
+    quotes = {first: "The generator tank holds 300 litres of fuel.",
+              second: "Operators must inspect the float switch every 14 days."}
+    asked = []
+
+    def ask(prompt):
+        asked.append([one for one in quotes if f'"id": "{one}"' in prompt])
+        row = {"id": asked[-1][0], "answer": "supported", "quote": quotes[asked[-1][0]]}
+        return _reviewer(row)(prompt)
+
+    review = grounding.review_claims(graph, [_source()], ask)
+    assert asked == [[first, second], [second]]
+    assert (review.reviewed, review.unanswered) == (2, 0)
 
 
 def test_the_prompt_holds_the_right_passage_and_stays_within_its_room(monkeypatch):
@@ -214,6 +234,7 @@ def test_the_prompt_holds_the_right_passage_and_stays_within_its_room(monkeypatc
     assert len(prompts) == 1 and "The generator tank holds 300 litres of fuel." in prompts[0]
     assert "Vries" not in prompts[0]
     prompts.clear()
+    graph, _ = _verify(*claims)
     monkeypatch.setattr(grounding, "ROOM", 10)
     grounding.review_claims(graph, [_source()], _reviewer(prompts=prompts))
     assert len(prompts) == 3

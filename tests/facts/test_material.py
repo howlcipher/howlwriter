@@ -92,6 +92,36 @@ def test_a_figure_belongs_also_to_its_columns_and_its_neighbours(document):
     assert found(document, LIMITS) == []
 
 
+PAGE = """Limits of the server
+
+max_open_jobs (integer) #
+
+Sets how many jobs may be open at the same time.
+
+The default is one thousand. It can only be set at the start.
+
+number of shelves
+
+4,711
+
+The import is +3% ~ +12% faster. Rooms have 77 chairs.
+"""
+
+
+@pytest.mark.parametrize("document", [
+    "| Setting | Default |\n| --- | --- |\n| `max_open_jobs` | 1000 |",  # the label stands above, and the value in words
+    "| Limit | Value |\n| --- | --- |\n| Number of shelves | 4,711 |",  # a table that lost its lines
+    "The import is 3\u201312% faster.",
+])
+def test_a_figure_is_found_in_the_text_of_a_page(document):
+    assert found(document, PAGE) == []
+
+
+def test_a_figure_of_another_part_of_the_page_is_still_reported():
+    assert found("| Limit | Value |\n| --- | --- |\n| Number of shelves | 77 |", PAGE) == [
+        ("77", SAID_OF_SOMETHING_ELSE)]
+
+
 def test_the_neighbours_do_not_lend_a_figure_to_everything():
     assert found("The nightly export needs 800 tokens.", LIMITS) == [("800", SAID_OF_SOMETHING_ELSE)]
 
