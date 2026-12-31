@@ -361,21 +361,20 @@ model is asked, and nothing leaves the machine. Exit code 3 means that there are
 number in words that may count parts of the document itself ("three lessons") is left out. A figure that was found
 can still be used in a wrong sense. No report is therefore no proof that a text is right.
 
-**How much it notices (29 December 2026).** The rules were developed with two case studies written from one page. Then
-they were measured once on four texts by GPT-6.2 about two other subjects. One figure at a time was replaced, by an
-invented one or by another real figure of the material. The limits were set before.
+**How much it notices (30 December 2026).** A figure belongs also to its heading, to the names of its columns and to
+the label above it, as in a table that lost its lines. Ranges and round numbers in words are read. The rules were then
+measured once on five new articles by Codex about release notes and limits of public software. One figure at a time
+was replaced, by an invented one or by another real figure of the material. The limits were set before.
 
-| | Limit | Result | |
-| :--- | ---: | ---: | :--- |
-| Invented figures noticed | 95% | 105 of 108 (97%) | reached |
-| Figures from another place of the material noticed | 55% | 62 of 101 (61%) | reached |
-| Unchanged figures reported | 8% | 14 of 121 (12%) | **missed** |
+| | Limit | Before | Now | |
+| :--- | ---: | ---: | ---: | :--- |
+| Invented figures noticed | 95% | 196 of 200 (98%) | 196 of 200 (98%) | reached |
+| Figures from another place of the material noticed | 60% | 108 of 192 (56%) | 104 of 192 (54%) | **missed** |
+| Unchanged figures reported | 8% | 52 of 249 (21%) | 39 of 249 (16%) | **missed** |
 
-Of the 14, seven were the 4 in "Gate 4" and one was a percentage that the model had calculated. Names such as "Gate 4"
-are compared as names since then, and `#118` is read as a figure. After that, two published release notes were compared
-with the change log of their project: 43 of 43 invented and 29 of 41 moved figures were noticed, and 17 of 68
-unchanged ones were reported, most of them because the change log really does not have them. The limit for unchanged
-figures is therefore still not shown to be met. Read the report as a list of places to look at.
+Every new set of texts was worse than the ones used for development (4 to 6%). A dense reference page says a value far
+from the name of the thing. Expect about one correct figure in six to be reported, and read the report as a list of
+places to look at. An earlier measurement on four texts gave 14 of 121 (12%).
 
 **HowlProof on the same texts.** The figures of a text with eleven planted errors were also handed to HowlProof as a
 claim bundle, with the material as acquired evidence and one `text_presence` check for each figure. It refuted
@@ -385,6 +384,43 @@ sealed evidence, not for this comparison, so HowlWriter has no export for it.
 
 ## Claims against the cited source
 
-A paper's claim counts as supported when the source that it cites was read, uses its words, has its percentage and is not weaker than it. This finds a claim that cites the wrong work or a work of which only the title is known. In eleven papers of our own, 49 of 203 claims that counted as supported before did not after this was corrected.
+`howlwriter paper` compares each claim with the source that it cites, in two steps.
 
-**It does not find an invented statement about a long source.** A standard of 100 pages uses the words of nearly every statement about its subject. Of 12 invented statements about six standards, 11 counted as supported, and so did "OAuth 2.1 removes the implicit grant" although the only source that names OAuth 2.1 says that it "will incorporate security recommendations". Looking for the words close together does not help: invented statements were as close to a passage (median 0.40) as true ones (0.40). Read "supported" as "not contradicted by these rules", and read the passage yourself.
+1. **Fixed rules** look for the few passages that come closest. They must share the rare words of the claim, contain
+   its figures, and have its requirement level ("must" or "may"). A number that belongs to a name, such as the 1.1 of
+   HTTP 1.1, only has to be known to the source.
+2. **A reviewing model** (the role `final_reviewer`) reads these passages for each claim. Its "supported" counts only
+   with a quotation that stands in the source. It can accept what the rules did not find, but not a figure that the
+   source does not have. Without a model the report says that only rules compared the claims.
+
+| Status | Meaning |
+| :--- | :--- |
+| `supported` | A passage says it, and the evidence quotes it. |
+| `partially_supported` | The source says less, or no single passage says it. |
+| `unsupported`, `contradicted` | The source does not say it, or says something else. |
+| `unverifiable` | The rules found nothing against it, and the reviewer did not answer. It does not count as supported. |
+
+**How much it notices (30 December 2026).** The test has true and false claims about ten long public standards and
+guides. A false claim is invented, has a wrong number, a changed condition, a reversed meaning or a wrong actor, or it is
+a true claim that cites another document. The limits were set before the rules were written. No claim of a test set was
+read before it was scored.
+
+| | Limit | Before | Rules alone | Rules and Claude |
+| :--- | ---: | ---: | ---: | ---: |
+| Set 1: false claims called supported | 15% | 86 of 91 (95%) | 45 of 91 (49%) | 3 of 91 (3%) |
+| Set 1: true claims not called supported | 15% | 0 of 53 | 10 of 53 (19%) | 14 of 53 (26%), **missed** |
+| Set 2: false claims called supported | 15% | 94 of 99 (95%) | 43 of 99 (43%) | 0 of 99 |
+| Set 2: true claims not called supported | 15% | 2 of 60 (3%) | 12 of 60 (20%) | 6 of 60 (10%) |
+
+After set 1 the reviewer got the last word on more claims, which set 2 then tested. For rules alone the limit for false
+claims was 50%. They miss the limit for true claims, and they notice nearly no reversed meaning and no wrong actor. Of
+twelve invented statements about six standards, 11 counted as supported before and none do with the review.
+
+**What it does not see.**
+
+- Only sentences with a number, a citation or a phrase such as "according to" are compared. In a paper of 500 words these
+  were 10 sentences. A false sentence without any of these is not noticed.
+- A claim without a citation is compared with the source that shares most words, which can be the wrong one.
+- The test claims were written by models (set 1 with Codex, set 2 with Antigravity) and not checked by a
+  person. Agreement of models is no proof. Read the quoted passage yourself before you rely on a claim.
+
