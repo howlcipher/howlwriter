@@ -47,6 +47,8 @@ _OUT_OF = re.compile(r"(?<![\w/.])(\d+)/(\d+)(?![\w/])")
 _GLUED = re.compile(r"(?<![\w&])#(?=\d)|(?<=\w)=(?=v?\d)")  # "#118" and "VERSION=v0.4.0"
 _PATH = re.compile(r"[^\W\d_].*[/<]|[/<].*[^\W\d_]")  # the name of a branch or a file is no figure
 _PERCENT_RANGE = re.compile(r"%\s?[-\N{EN DASH}]\s?(?=\d)")
+_RATE = re.compile(r"(?<=\d)/(?=(?:second|sec|minute|min|hour|day|week|month|year|request|user|[smhd])s?\b)")
+_SIZE = re.compile(r"(?<![\w.])(\d[\d,.]*)([KMGT]i?B|[kM]bit|\N{MULTIPLICATION SIGN})(?!\w)")  # "50MB", "2x"
 _HALVES = {"one": 1, **_SPELLED}
 _AND_A_HALF = re.compile(rf"\b(\d+|{'|'.join(_HALVES)}) and a half\b", re.I)
 _BLOCK = re.compile(r"\n[ \t]*\n|\n(?=\s*(?:[-*+|#]|\d+[.)]\s))")
@@ -57,6 +59,7 @@ _MUCH_CLOSER = 4
 _FIGURE = 6  # another figure in common
 _NEARBY = 0.5  # a word of the heading or of the columns
 _MUCH_LESS_CLOSE = 0.4  # further away than this is another subject
+_NOTHING = 0.1
 _AS_CLOSE = 0.9  # so close to the best that one word is enough
 _ROUND = {"100": "hundred", "1000": "thousand", "1000000": "million", "1000000000": "billion"}
 _UNDERLINE = re.compile(r"\s[=~^-]{4,}$")
@@ -128,6 +131,7 @@ def _read_figures(text: str) -> tuple[Figure, ...]:
     text = _GLUED.sub(" ", _OUT_OF.sub(r"\1 of \2", text))
     # A dash or a mark of code beside a number is no part of it. "25%-40%" is two figures.
     text = _PERCENT_RANGE.sub("% to ", text.replace("\N{EM DASH}", " \N{EM DASH} ").replace("`", " "))
+    text = _SIZE.sub(r"\1 \2", _RATE.sub(" per ", text))
     text = _AND_A_HALF.sub(lambda found: f"{_HALVES.get(found[1].lower(), found[1])}.5", text)
     return (*(figure for figure in figures_of(text) if not _PATH.search(figure.text)), *dates)
 
@@ -179,6 +183,9 @@ def _names_it(figure: Figure, other: Figure) -> bool:
 
 
 def has_figure(place: Statement, figure: Figure) -> bool:
+    glued = rf"(?<![\d.]){re.escape(figure.value)}(?!\w|\.\d)"
+    if figure.unit == "name" and re.search(glued, place.text, re.I):
+        return True  # also in "openssl-3.5.9" and in a link
     return any(_names_it(figure, other) for other in place.figures) or _is_written_otherwise(place, figure)
 
 
@@ -237,8 +244,8 @@ def _is_own_count(figure: Figure, said: Statement) -> bool:
 
 
 def _name_with(figure: Figure, place: Statement) -> str | None:
-    """The name that a number belongs to: "gate 4" for the 4 of "Gate 4 was missed"."""
-    found = re.search(rf"\b([A-Z]\w{{2,}} {re.escape(figure.text)})(?![\w,.]*\d)", place.text)
+    """The name that a number belongs to: "gate 4" for the 4 of "Gate 4 was missed", and "node.js 22"."""
+    found = re.search(rf"\b([A-Z][\w.]+ {re.escape(figure.text)})(?![\w,.]*\d)", place.text)
     return found[1].lower() if found else None
 
 
@@ -298,8 +305,8 @@ def _problem(figure: Figure, said: Statement, material: _Material) -> str | None
     holding = material.holding(figure)
     if not holding:
         return NOT_IN_MATERIAL
-    if figure.unit in ("name", "date"):
-        return None  # a version or a date is unmistakable
+    if figure.unit == "date":
+        return None  # a date is unmistakable
     places = material.places
     if (name := _name_with(figure, said)) and any(name == _name_with(figure, places[at]) for at in holding):
         return None
@@ -313,6 +320,8 @@ def _problem(figure: Figure, said: Statement, material: _Material) -> str | None
         return None  # "It limits the threads. The cap is 64." The second sentence says it about the first.
     fit = max(count[at] + bool(places[at].around & said.words) for at in holding)
     held = max(weight[at] for at in holding)
+    if figure.unit == "name":  # a version is wrong only where the material has nothing of the rest
+        return SAID_OF_SOMETHING_ELSE if held < _NOTHING * best else None
     if fit < _RELATED and not (held and held >= _AS_CLOSE * best):
         return SAID_OF_SOMETHING_ELSE
     # Another statement has much more of this one, and another figure in this place.

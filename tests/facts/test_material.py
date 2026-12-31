@@ -167,6 +167,39 @@ def test_a_wrong_figure_about_a_change_log_is_reported(document, wrong):
     assert found(document, CHANGES) == [(wrong, NOT_IN_MATERIAL)]
 
 
+SERVICE = """# Widget.js 22 manual
+
+The mail gateway needs tool 4.1.2 on its host.
+
+The upload limit is 50MB for each file.
+
+A signed-in user may send 5,000 requests per hour.
+
+Upgrade openssl-3.5.9 for the proxy.
+
+The index of the archive is rebuilt at night by the worker.
+"""
+
+
+@pytest.mark.parametrize("document", [
+    "Widget.js 22 has many parts.",
+    "The upload limit is 50 MB.",
+    "| Signed-in user | 5,000/hour |",
+    "The proxy needs OpenSSL 3.5.9.",
+    "The mail gateway needs 4.1.2.",
+])
+def test_names_sizes_and_rates_are_read(document):
+    assert found(document, SERVICE) == []
+
+
+@pytest.mark.parametrize("document, wrong", [
+    ("| Signed-in user | 7,310/hour |", ("7,310", NOT_IN_MATERIAL)),  # a rate used to be no figure at all
+    ("The worker rebuilds the index of the archive with 4.1.2.", ("4.1.2", SAID_OF_SOMETHING_ELSE)),
+])
+def test_a_wrong_rate_and_the_version_of_another_part_are_reported(document, wrong):
+    assert found(document, SERVICE) == [wrong]
+
+
 def test_a_figure_that_shares_only_common_words_is_said_of_something_else():
     material = "\n\n".join([
         *(f"The room of team {name} has a table." for name in ("Ash", "Birch", "Cedar", "Elm", "Fir")),
