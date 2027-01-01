@@ -423,10 +423,38 @@ twelve invented statements about six standards, 11 counted as supported before a
 
 **What it does not see.**
 
-- Only sentences with a number, a citation or a phrase such as "according to" are compared. In a paper of 500 words these
-  were 10 sentences. A false sentence without any of these is not noticed.
-- A claim without a citation is compared with the source that shares most words, which can be the wrong one.
+- A claim without a citation is compared with the source whose passages have most of its rare words. On 108 development
+  claims without their citation this was the right one of nine for 97, and 82 before. The reviewer also reads the next two.
 - The test claims were written by models (sets 1 and 3 with Codex, set 2 with Antigravity) and not checked by a
   person. Claude labelled set 3 again without seeing the labels and agreed on all 78 claims, but Claude is also the
   reviewer that was tested. Agreement of models is no proof. Read the quoted passage yourself before you rely on a claim.
 
+### Sentences without a number or a citation
+
+They are most of a paper: 17 of the 27 statements in a paper of 500 words. The reviewing model reads each of them
+with the sentence before it and the closest passages of up to three sources. One call takes up to 15 sentences.
+
+| Result | What the report does |
+| :--- | :--- |
+| `contradicted` | Holds the paper back, with the sentence of the source. |
+| `not_stated`, `partly` | Lists the sentence. It does not hold the paper back, since it can be your own conclusion. |
+| `supported`, `no_fact` | Counts it as compared. `no_fact` is an opinion, or a sentence about the paper itself. |
+| `not_compared` | Counts it. This is every such sentence if there is no model or no source. |
+
+In the JSON report these are `sentences_compared`, `sentences_not_compared` and `sentences_without_source`.
+
+**How much it notices (1 January 2027).** 138 sentences about six standards that no earlier claim test used, all six
+collected as sources. The limits were set before, and no sentence was read before it was scored. Before this change
+none of them was compared.
+
+| With Claude as reviewer | Limit | Result |
+| :--- | ---: | ---: |
+| False sentences that pass without a word | at most 15% | 0 of 72 |
+| Reversed, wrong actor or wrong condition, called contradicted | at least 60% | 47 of 54 (87%) |
+| True sentences called contradicted | at most 5% | 0 of 48 |
+| True sentences listed as without a source | at most 20% | 4 of 48 (8%) |
+| Conclusions of the author called contradicted | at most 5% | 0 of 18 |
+
+All 18 invented statements were listed as not stated, so they do not hold the paper back: read that list. Codex wrote
+the sentences and their labels, and no person checked them. They are short and name their subject, which makes them
+easier than some sentences of a real paper.

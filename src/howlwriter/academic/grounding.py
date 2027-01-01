@@ -228,7 +228,8 @@ class Library:
 def passages_of(claim: str, sources: list[Source], count: int = 8) -> list[str]:
     """The passages to read when several sources may say it: half of them from the first source."""
     if len(sources) < 2:
-        return [passage for source in sources for passage in closest_passages(claim, source.retrieved_text or "", count)]
+        return [passage for source in sources
+                for passage in closest_passages(claim, source.retrieved_text or "", count)]
     rest = max(1, count // 2 // (len(sources) - 1))
     return [passage for at, source in enumerate(sources)
             for passage in closest_passages(claim, source.retrieved_text or "", rest if at else count // 2)]
@@ -326,7 +327,8 @@ def review_claims(graph: ProvenanceGraph, sources: list[Source], ask: Any) -> Cl
             accepted.append((claim, rests_on[0]))
             reads[claim.id] = [by_id[rests_on[0]]] if rests_on[0] in by_id else []
             if rests_on[0].lower() not in claim.text.lower() and not cited_in(claim.text):
-                reads[claim.id] += [near for near in library.closest(claim.text) if near.id != rests_on[0]][:2]
+                others = [near for near in library.closest(claim.text) if near.id != rests_on[0]]
+                reads[claim.id] += others[:2]
     review = ClaimReview()
     batches: list[tuple[list[tuple[Claim, str]], list[str]]] = []
     room = 0

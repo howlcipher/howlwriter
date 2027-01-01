@@ -553,7 +553,7 @@ class WritingReport(DataClassSerializationMixin):
             ("Warnings:", self.warnings),
             ("Only you can add:", self.gaps),
             ("Check these facts, which the model added:", self.facts_to_check),
-            ("No source says these sentences, or only in part. Check them, unless they are your own conclusions:",
+            ("No source says these sentences, or only in part. Check them, unless they are your conclusions:",
              self.sentences_without_source),
             # Where nothing was compared, the count above says it.
             ("These sentences were not compared with any source:",
