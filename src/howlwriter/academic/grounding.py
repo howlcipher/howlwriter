@@ -21,6 +21,7 @@ import math
 import re
 from typing import Any
 
+from howlwriter.academic.citations import cited_sources_finder
 from howlwriter.domain.claim import Claim, VerificationStatus
 from howlwriter.domain.provenance import ProvenanceGraph
 from howlwriter.domain.source import Source
@@ -194,6 +195,49 @@ def closest_passages(claim: str, source_text: str, count: int = 8) -> list[str]:
             for at in sorted(chosen)]
 
 
+class Library:
+    """All sources of a paper, to find the ones that a sentence without a citation is about.
+
+    How rare a word is counts over all of them: "DPoP" in one standard of five points to that one. The source
+    with most words of a sentence is often only the longest.
+    """
+
+    def __init__(self, sources: Iterable[Source]) -> None:
+        self.read = [(source, _read(source.retrieved_text)) for source in sources if source.retrieved_text]
+        self._count = sum(len(text.statements) for _, text in self.read)
+        self._seen_in: Counter[str] = Counter()
+        for _, text in self.read:
+            self._seen_in.update(text.seen_in)
+
+    def closest(self, claim: str, count: int = 3) -> list[Source]:
+        """The sources with the passages that come closest, best first."""
+        said = _as_statement(claim)
+        if said is None:
+            return []
+        worth = {word: math.log(1 + self._count / (1 + self._seen_in[word])) for word in _stems(said.words)}
+        found = []
+        for source, text in self.read:
+            best = max((sum(value for word, value in worth.items()
+                            if any(word in words for words in text.words[at:at + _WINDOW]))
+                        for at in range(len(text.words))), default=0.0)
+            if best:
+                found.append((best, source))
+        return [source for _, source in sorted(found, key=lambda pair: -pair[0])[:count]]
+
+
+def passages_of(claim: str, sources: list[Source], count: int = 8) -> list[str]:
+    """The passages to read when several sources may say it: half of them from the first source."""
+    if len(sources) < 2:
+        return [passage for source in sources for passage in closest_passages(claim, source.retrieved_text or "", count)]
+    rest = max(1, count // 2 // (len(sources) - 1))
+    return [passage for at, source in enumerate(sources)
+            for passage in closest_passages(claim, source.retrieved_text or "", rest if at else count // 2)]
+
+
+def quoted_source(quote: str, sources: list[Source]) -> Source | None:
+    return next((source for source in sources if _is_quoted(quote, source.retrieved_text or "")), None)
+
+
 # --- The review by a model ---
 
 #: Claims in one prompt, and its bytes. A provider that takes its prompt as an argument refuses 128 KB.
@@ -237,14 +281,14 @@ def _is_quoted(quote: str, source_text: str) -> bool:
     return len(wanted.split()) >= 4 and f" {wanted} " in f" {_plain(source_text)} "
 
 
-def _answers(raw: str) -> dict[str, dict]:
+def read_answers(raw: str, allowed: Iterable[str] = tuple(_ANSWERS)) -> dict[str, dict]:
     start, end = raw.find("["), raw.rfind("]")
     try:
         rows = json.loads(raw[start:end + 1]) if 0 <= start < end else []
     except ValueError:
         return {}
     return {str(row["id"]): row for row in rows
-            if isinstance(row, dict) and row.get("id") and row.get("answer") in _ANSWERS}
+            if isinstance(row, dict) and row.get("id") and row.get("answer") in allowed}
 
 
 @dataclass
@@ -266,6 +310,10 @@ def review_claims(graph: ProvenanceGraph, sources: list[Source], ask: Any) -> Cl
     """
     texts = {source.id: source.retrieved_text or "" for source in sources}
     titles = {source.id: source.title for source in sources}
+    by_id = {source.id: source for source in sources}
+    cited_in = cited_sources_finder(sources)
+    library = Library(source for source in sources if source.is_usable and source.is_substantive_evidence)
+    reads: dict[str, list[Source]] = {}
     accepted: list[tuple[Claim, str]] = []
     for claim in graph.claims.values():
         rests_on = [item.source_id for item in graph.evidence_for_claim(claim.id)]
@@ -276,12 +324,15 @@ def review_claims(graph: ProvenanceGraph, sources: list[Source], ask: Any) -> Cl
             claim.id)[0].notes.endswith(f"{gap.reason}.")
         if undecided or claim.verification_status == VerificationStatus.SUPPORTED:
             accepted.append((claim, rests_on[0]))
+            reads[claim.id] = [by_id[rests_on[0]]] if rests_on[0] in by_id else []
+            if rests_on[0].lower() not in claim.text.lower() and not cited_in(claim.text):
+                reads[claim.id] += [near for near in library.closest(claim.text) if near.id != rests_on[0]][:2]
     review = ClaimReview()
     batches: list[tuple[list[tuple[Claim, str]], list[str]]] = []
     room = 0
     for claim, source_id in accepted:
         part = json.dumps({"id": claim.id, "claim": without_citations(claim.text),
-                           "passages": closest_passages(claim.text, texts.get(source_id, ""))},
+                           "passages": passages_of(claim.text, reads[claim.id])},
                           ensure_ascii=False)
         size = len(part.encode("utf-8")) + 1
         if not batches or size > room or len(batches[-1][0]) == BATCH:
@@ -293,7 +344,7 @@ def review_claims(graph: ProvenanceGraph, sources: list[Source], ask: Any) -> Cl
     repeats = 0
     for batch, parts in batches:  # a repeated question is added while this runs
         result = ask(_PROMPT + "\n".join(parts))
-        answers = _answers(getattr(result, "raw_output", None) or "") if result.success else {}
+        answers = read_answers(getattr(result, "raw_output", None) or "") if result.success else {}
         if not answers:
             review.error = (getattr(result, "error_message", None) or "") or "the answer could not be read"
         else:
@@ -319,13 +370,20 @@ def review_claims(graph: ProvenanceGraph, sources: list[Source], ask: Any) -> Cl
             review.reviewed += 1
             status, reason = _ANSWERS[row["answer"]], str(row.get("reason") or "").strip().rstrip(".")[:200]
             quote = str(row.get("quote") or "")
-            quoted = _is_quoted(quote, texts.get(source_id, ""))
+            said_by = quoted_source(quote, reads[claim.id])
+            quoted = said_by is not None
             if status in (VerificationStatus.SUPPORTED, VerificationStatus.CONTRADICTED) and not quoted:
                 status = VerificationStatus.PARTIALLY_SUPPORTED
                 reason = "the reviewer gave no quotation that stands in the source"
             evidence = graph.evidence_for_claim(claim.id)
             for item in evidence:
-                item.snippet = quote if quoted else item.snippet
+                if said_by is not None:
+                    item.snippet = quote
+                    if said_by.id != source_id:  # the claim cites nothing, and another source is about it
+                        item.source_id, item.notes = said_by.id, f"Corroborated by {said_by.title}"
+            if said_by is not None and said_by.id != source_id:
+                source_id = said_by.id
+                claim.supporting_sources[:] = [source_id] if claim.supporting_sources else []
             before, claim.verification_status = claim.verification_status, status
             if status == VerificationStatus.SUPPORTED:
                 if before != status:

@@ -34,9 +34,10 @@ class Model:
     def execute(self, request, custom_backend=None):
         self.requests.append(request)
         text = self.answers.get(request.role)
-        if (request.context or {}).get("stage") == "claim_review":
+        stage = (request.context or {}).get("stage")
+        if stage in ("claim_review", "statement_review"):
             confirmed = _confirm_all(request.prompt) if "final_reviewer" in self.answers else None
-            text = self.answers.get("claim_review", confirmed)
+            text = self.answers.get(stage, confirmed)
         if isinstance(text, list):
             text = text.pop(0)
         # As HowlPlane says it: a review is independent if it avoided another provider.
@@ -56,7 +57,8 @@ def model():
     """model(writer="Text.") answers that role with the text, a list one call after the other.
 
     A call for any other role fails. Where the final reviewer answers, the review of the claims
-    confirms all of them, unless `claim_review` has its answer. The role `without` has no model.
+    confirms all of them, unless `claim_review` has its answer, and so does the review of the
+    other sentences with `statement_review`. The role `without` has no model.
     """
 
     def configure(tokens: int | None = None, without: str = "", **answers: str | list[str]) -> Model:
