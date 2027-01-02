@@ -56,7 +56,7 @@ CHECKED = {"verify_sources": True, "citation_providers": [Records()], "integrity
 
 def paper(model, text=TEXT, edited=None, added="[]", meaning=PASSED, consistency=PASSED, freshness=None,
           read="A plan that nobody tried out is a guess.", about=None, more=(), options=None, without="",
-          claims=None,
+          claims=None, statements=None,
           **spec):
     def block(name, body):
         body = textwrap.indent(body, "  ")
@@ -64,7 +64,8 @@ def paper(model, text=TEXT, edited=None, added="[]", meaning=PASSED, consistency
 
     model(writer=block("body_markdown", text), humanizer=block("resulting_text", edited or text),
           final_reviewer=[meaning, consistency], without=without,
-          **({} if claims is None else {"claim_review": claims}))
+          **({} if claims is None else {"claim_review": claims}),
+          **({} if statements is None else {"statement_review": statements}))
     source = Source("S001", "Restores in practice", ["Lee, Ana"], publication_date=date(2024, 5, 1),
                     retrieved_text=read, freshness=freshness or SourceFreshness(),
                     **(about or {"doi": "10.5555/restores"}))
@@ -448,3 +449,26 @@ def test_the_paper_covers_a_text_of_the_outline_that_it_contains(model, kind, te
     reasons = paper(model, options={"outline": outline}).reasons
     assert [reason.title for reason in reasons if reason.title == "Requirements are not covered"] == (
         [title] if title else [])
+
+
+UNCITED = "Untested plans always work at the first attempt."
+
+
+@pytest.mark.parametrize("answer, listed, held", [
+    ("contradicted", False, True), ("not_stated", True, False), ("no_fact", False, False)])
+def test_a_sentence_without_a_citation_is_compared_too(model, answer, listed, held):
+    read = "A plan that nobody tried out is a guess. Untested plans fail at the first attempt."
+    quote = "Untested plans fail at the first attempt." if answer == "contradicted" else ""
+    report = paper(model, text=f"{TEXT} {UNCITED}", read=read, statements=(
+        f'[{{"id": "T001", "answer": "{answer}", "quote": "{quote}", "reason": "It fails"}}]'))
+    title = "Sentences without a citation that a source contradicts"
+    assert (title in {reason.title for reason in report.reasons}) is held
+    assert bool(report.sentences_without_source) is listed
+    assert report.sentences_compared == 1 and report.sentences_not_compared == []
+    assert ("No source says these sentences" in report.render_text()) is listed
+
+
+def test_without_a_reviewer_the_report_counts_what_nothing_compared(model):
+    report = paper(model, text=f"{TEXT} {UNCITED}", without="final_reviewer")
+    assert report.sentences_compared == 0 and report.sentences_not_compared == [UNCITED]
+    assert "0 compared, 1 not compared with any source" in report.render_text()

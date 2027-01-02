@@ -13,7 +13,8 @@ from howlwriter.academic.freshness import (
     FreshnessSeverity,
     evaluate_source_freshness_for_claim,
 )
-from howlwriter.academic.grounding import ClaimReview, find_gap
+from howlwriter.academic.grounding import ClaimReview, Library, find_gap
+from howlwriter.academic.statements import NOT_COMPARED, Statement, find_statements
 from howlwriter.academic.identifiers import find_ungrounded_identifiers
 from howlwriter.academic.telemetry import find_telemetry_mismatches_in_text
 from howlwriter.domain.claim import Claim, ClaimTemporalContext, ClaimType, VerificationStatus
@@ -54,6 +55,15 @@ class VerificationSummary(DataClassSerializationMixin):
     status: str = "PASS"  # "PASS" | "NEEDS_REVIEW" | "BLOCKED" | "REJECTED"
     #: None when only the rules compared the claims with their sources.
     model_review: ClaimReview | None = None
+    #: The sentences that are no claim of the above: no number, no citation, no "according to".
+    statements: list[Statement] = field(default_factory=list)
+
+    def statements_with(self, *results: str) -> list[Statement]:
+        return [statement for statement in self.statements if statement.result in results]
+
+    @property
+    def not_compared(self) -> list[Statement]:
+        return self.statements_with(NOT_COMPARED)
 
     def count_claims(self, graph: ProvenanceGraph) -> None:
         """Count again after a review withdrew support."""
@@ -75,6 +85,8 @@ class VerificationSummary(DataClassSerializationMixin):
             ]
         if isinstance(data.get("model_review"), dict):
             data["model_review"] = ClaimReview(**data["model_review"])
+        data["statements"] = [Statement.from_dict(one) if isinstance(one, dict) else one
+                              for one in data.get("statements") or []]
         return super().from_dict(data)
 
 
@@ -704,6 +716,7 @@ class AcademicVerifier:
         freshness_warnings: list[str] = []
 
         cited_in = cited_sources_finder(sources)
+        library = Library(sources)
 
         # 4. Verify each claim against source text
         for claim_id, claim in claim_map.items():
@@ -733,9 +746,10 @@ class AcademicVerifier:
             # Search source retrieved_text for keyword overlap
             if not matched_source:
                 claim_words = set(re.findall(r"\b\w{4,}\b", claim_lower))
-                best_overlap = 0
-                best_fit = False
-                for s in cited or sources:
+                best = (False, 0.0)
+                # Without a citation: the source that is about it, not the one that shares most words.
+                candidates = cited or library.closest(claim.text)
+                for place, s in enumerate(candidates):
                     s_text = (s.retrieved_text or "").lower()
                     if not s_text:
                         continue
@@ -745,8 +759,9 @@ class AcademicVerifier:
                         continue
                     # A source with a passage that says it comes before one with only more of the words.
                     fits = find_gap(claim.text, s.retrieved_text or "", s.title) is None
-                    if (fits, overlap) > (best_fit, best_overlap):
-                        best_fit, best_overlap = fits, overlap
+                    rank = (fits, overlap if cited else len(candidates) - place)
+                    if rank > best:
+                        best = rank
                         matched_source = s
                         matched_snippet = _best_snippet(claim.text, s.retrieved_text or "")
                 if cited and not matched_source:
@@ -950,6 +965,7 @@ class AcademicVerifier:
             freshness_findings=freshness_findings,
             freshness_warnings=freshness_warnings,
             status=overall_status,
+            statements=find_statements(document, extracted, sources),
         )
 
         return graph, summary

@@ -73,6 +73,7 @@ from howlwriter.provenance.assemble import (
     summarize_outline,
 )
 from howlwriter.academic.grounding import review_claims
+from howlwriter.academic.statements import review_statements
 from howlwriter.academic.verifier import AcademicVerifier, VerificationSummary
 from howlwriter.academic.writer import ModelAcademicWriter
 from howlwriter.config.defaults import default_config
@@ -620,13 +621,16 @@ def _run_academic_pipeline(
         spec=spec,
     )
     if can_use_models and bridge.is_role_configured(WritingRole.FINAL_REVIEWER):
-        verif_summary.model_review = review_claims(
-            provenance_graph, sources,
-            lambda prompt: bridge.execute_writing_role(
+        def ask_reviewer(prompt: str, stage: str = "claim_review") -> Any:
+            return bridge.execute_writing_role(
                 role=WritingRole.FINAL_REVIEWER, prompt=prompt, timeout_seconds=300, cwd=cwd,
-                custom_backend=custom_backend, context={"stage": "claim_review", "run_id": active_run_id},
-            ),
-        )
+                custom_backend=custom_backend, context={"stage": stage, "run_id": active_run_id},
+            )
+
+        verif_summary.model_review = review_claims(provenance_graph, sources, ask_reviewer)
+        if failure := review_statements(
+                verif_summary.statements, sources, lambda prompt: ask_reviewer(prompt, "statement_review")):
+            provenance.warnings.append(f"Sentences without a citation were not all compared: {failure}.")
         verif_summary.count_claims(provenance_graph)
         if claim_reviewer := verif_summary.model_review.provider:
             provenance.reviewer_independence_by_stage["claim_review"] = (
@@ -994,6 +998,9 @@ def _run_academic_pipeline(
             for claim in provenance_graph.claims.values()
             if claim.verification_status in (VerificationStatus.UNSUPPORTED, VerificationStatus.CONTRADICTED)
         ], "critical")
+    if contradicted := verif_summary.statements_with("contradicted"):
+        hold("SOURCE_CLAIM_SUPPORT", "Sentences without a citation that a source contradicts", [
+            f'{one.text} {one.source_id} says: "{one.quote}"' for one in contradicted], "critical")
     if verif_summary.partially_supported_claims:
         hold("SOURCE_CLAIM_SUPPORT", "Claims that the sources carry only in part", [
             " ".join([claim.text, *(item.notes for item in provenance_graph.evidence_for_claim(claim.id))])
@@ -1159,6 +1166,11 @@ def _run_academic_pipeline(
         partially_supported_claims=verif_summary.partially_supported_claims,
         unsupported_claims=verif_summary.unsupported_claims,
         contradicted_claims=verif_summary.contradicted_claims,
+        sentences_compared=len(verif_summary.statements) - len(verif_summary.not_compared),
+        sentences_not_compared=[one.text for one in verif_summary.not_compared],
+        sentences_without_source=[
+            f"{one.text} ({one.reason or 'no source says it'})"
+            for one in verif_summary.statements_with("not_stated", "partly")],
         quotation_warnings=len(verif_summary.quotation_warnings),
         identifier_warnings=len(verif_summary.identifier_warnings),
         freshness_warnings=len(verif_summary.freshness_warnings) or None,

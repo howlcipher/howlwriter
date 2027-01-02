@@ -70,6 +70,12 @@ class WritingReport(DataClassSerializationMixin):
     unsupported_claims: int | None = None
     contradicted_claims: int | None = None
     verified_claims: int | None = None
+    #: Sentences without a number or citation that a reviewer read beside the sources.
+    sentences_compared: int | None = None
+    #: The ones that nothing compared with any source.
+    sentences_not_compared: list[str] = field(default_factory=list)
+    #: The ones that no source says, or only in part. They can be conclusions of the author.
+    sentences_without_source: list[str] = field(default_factory=list)
     supported_claims: int | None = None
     partially_supported_claims: int | None = None
     sources_used: int | None = None
@@ -364,6 +370,9 @@ class WritingReport(DataClassSerializationMixin):
                 lines.append(f"  Unsupported:         {self.unsupported_claims}")
             if self.contradicted_claims is not None:
                 lines.append(f"  Contradicted:        {self.contradicted_claims}")
+            if self.sentences_compared is not None:
+                lines.append(f"  Other Sentences:     {self.sentences_compared} compared, "
+                             f"{len(self.sentences_not_compared)} not compared with any source")
             if self.quotation_warnings is not None:
                 lines.append(f"  Quotation Warnings:  {self.quotation_warnings}")
             if self.identifier_warnings is not None:
@@ -544,6 +553,11 @@ class WritingReport(DataClassSerializationMixin):
             ("Warnings:", self.warnings),
             ("Only you can add:", self.gaps),
             ("Check these facts, which the model added:", self.facts_to_check),
+            ("No source says these sentences, or only in part. Check them, unless they are your conclusions:",
+             self.sentences_without_source),
+            # Where nothing was compared, the count above says it.
+            ("These sentences were not compared with any source:",
+             self.sentences_not_compared if self.sentences_compared else []),
             ("HowlWriter does not check these rules, or only in part:", self.unchecked_requirements),
         ):
             if remarks:
